@@ -1,5 +1,4 @@
 import {join} from 'node:path';
-import {readFileSync} from 'node:fs';
 import {createRuntimeConfigReader} from 'openclaw/plugin-sdk/runtime-config-snapshot';
 import {toolPluginMetadataSymbol} from 'openclaw/plugin-sdk/tool-plugin';
 import {registerConfirmationBackend, scopeFromToolContext} from '../../packages/confirmation-core/dist/index.js';
@@ -9,6 +8,7 @@ import {createToolTrace} from '../../packages/observability/tool-trace.js';
 import {createFlyClaw} from './flyclaw.js';
 import {FlightError, TOOL} from './policy.js';
 import {createFlightQuery} from './query.js';
+import manifest from './openclaw.plugin.json' with {type: 'json'};
 import {FlightStore} from './store.js';
 import {createFlightTracking} from './tracking.js';
 
@@ -111,7 +111,6 @@ export function createFlightsPlugin({sourceFactory = cfg => cfg?.flyClawRoot ? c
       }
     }})}, {name: TOOL, optional: true});
   }};
-  const manifest = JSON.parse(readFileSync(new URL('./openclaw.plugin.json', import.meta.url), 'utf8'));
   Object.defineProperty(plugin, toolPluginMetadataSymbol, {value: {...manifest, tools: [{...tool, optional: true, replaySafe: false}]}});
   return plugin;
 }

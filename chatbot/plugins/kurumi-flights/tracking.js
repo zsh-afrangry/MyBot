@@ -14,6 +14,7 @@ export function normalizeObservation(flight, status, now) {
     throw new FlightError('dynamic_observation_unverified');
   }
   const airborne = status.airborne === true || status.landed === true;
+  if (status.cancelled === true) return {events: [], seen: new Set(), landed: false, cancelled: true};
   const events = [];
   if (!airborne && status.preDeparture === true && status.delayed === true) events.push('delayed');
   if (!airborne && status.boardingStarted === true) events.push('boarding');
@@ -22,8 +23,7 @@ export function normalizeObservation(flight, status, now) {
   if (airborne) {
     seen.add('delayed');
     seen.add('boarding');
-  } else if (status.boardingStarted === true) {
-    seen.add('boarding');
+
   }
   return {events, seen, landed: status.landed === true, cancelled: status.cancelled === true};
 }
@@ -48,7 +48,9 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
     signal?.throwIfAborted();
     if (!store.reserveQuery(dailyBudget)) throw new FlightError('dynamic_budget_exhausted');
     const bounded = AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
-    return normalizeObservation(flight, await source.observe(flight, bounded), now());
+    const status = await source.observe(flight, bounded);
+    bounded.throwIfAborted();
+    return normalizeObservation(flight, status, now());
   }
   async function poll() {
     store.expire(source.id, now() - 18 * HOUR);
@@ -85,6 +87,7 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
         const receipt = await deliver({cfg: config(), to: 'user:' + row.owner,
           text: flightText(row.flight) + ' · ' + labels[row.event], key, signal: controller.signal,
           assertDirectAdapterHandoff: check});
+        if (!receipt?.messageId) throw new FlightError('missing_qq_receipt');
         store.finishEvent(row.id, row.event, 'sent', receipt.messageId);
         record(row, 'flights.delivery', {status: 'sent', messageId: receipt.messageId}, row.event);
       } catch (error) {
@@ -97,7 +100,9 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
   return {
     start() {
       if (!source) return;
-      timer = setInterval(() => this.tick().catch(() => {}), interval);
+      timer = setInterval(() => this.tick().catch(() => {
+        if (!controller.signal.aborted) emit({source:'flights',kind:'flights.poll',data:{status:'failed'}});
+      }), interval);
       timer.unref();
     },
     async stop() {
@@ -128,6 +133,7 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
       if (row.source !== source.id) throw new FlightError('dynamic_source_changed');
       store.verifyGrant(row, scope, false);
       const baseline = await observe(row.flight, signal);
+      controller.signal.throwIfAborted();
       check();
       authorize(owner);
       if (baseline.cancelled) throw new FlightError('flight_cancelled');

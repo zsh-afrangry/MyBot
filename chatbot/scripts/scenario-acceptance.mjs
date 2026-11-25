@@ -20,6 +20,8 @@ const admin = (category, workload, requires = []) => ({
   args: ['--category', category], workload, requires, timeoutMs: 180000,
 });
 const scenarios = {
+  flights: {target: 'isolated', file: 'flights/acceptance-host.mjs',
+    workload: '航班消歧、两项提醒、三类动态通知、重启和回执', timeoutMs: 360000},
   confirmation: {target: 'isolated', file: 'backend-boundaries/acceptance-natural-confirmation-host.mjs',
     workload: '确认、提醒写入、拒收和到点回执（--model 仅测对话与确认）', timeoutMs: 420000, modelTimeoutMs: 360000},
   coding: {target: 'isolated', file: 'coding/acceptance-host.mjs', workload: '编码启动、续接、失败回传',

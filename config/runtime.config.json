@@ -69,6 +69,7 @@
             "knowledge_bill_add",
             "knowledge_bill_manage",
             "e7_data",
+            "kurumi_flights",
             "e7_image",
             "kurumi_code",
             "exec",
@@ -211,6 +212,7 @@
       "personal-planning",
       "personal-reminders",
       "kurumi-e7",
+      "kurumi-flights",
       "kurumi-coding",
       "kurumi-host-admin",
       "kurumi-files",
@@ -236,6 +238,7 @@
         "/home/afrangry/kurumi-fusion/chatbot/plugins/personal-planning",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/personal-reminders",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-e7",
+        "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-flights",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-coding",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-host-admin",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-files",
@@ -416,6 +419,12 @@
         "config": {
           "reminderBackend": "native-service",
           "reminderRunnerRoot": "/home/afrangry/kurumi-fusion/chatbot/plugins/personal-reminders"
+        }
+      },
+      "kurumi-flights": {
+        "enabled": true,
+        "config": {
+          "flyClawRoot": "/home/afrangry/.local/share/kurumi-fusion/FlyClaw"
         }
       },
       "kurumi-e7": {

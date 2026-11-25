@@ -10,9 +10,10 @@ const normalizeName = x => typeof x === 'string' ? x.trim().toLowerCase().replac
 const sources = new Set(['fr24', 'google_flights', 'skiplagged']);
 const catalogFilename = 'cache/airports.json';
 
-export function airportCatalog(records) {
+export function airportCatalog(records, inactive = []) {
+  const closed = new Set(inactive);
   const airports = new Map(Object.entries(records).filter(([iata, item]) => AIRPORT.test(iata)
-    && item?.iata === iata && item.country_cn === '中国' && !excluded.has(iata)));
+    && item?.iata === iata && item.country_cn === '中国' && !excluded.has(iata) && !closed.has(iata)));
   return {
     contains: code => airports.has(code),
     describe: code => {
@@ -60,12 +61,13 @@ function errorFromStderr(stderr) {
 
 export function createFlyClaw(root, {exec = runFile} = {}) {
   if (typeof root !== 'string' || !isAbsolute(root)) throw new FlightError('source_unconfigured');
-  const catalog = airportCatalog(JSON.parse(readFileSync(join(root, catalogFilename), 'utf8')));
-  async function request(args, signal) {
+  const readCatalog = name => JSON.parse(readFileSync(join(root, name), 'utf8'));
+  const catalog = airportCatalog(readCatalog(catalogFilename), Object.keys(readCatalog('cache/inactive_airports.json').airports));
+  async function request(args, signal, timeout = 24000) {
     let response;
     try {
       response = await exec(join(root, '.venv/bin/python'), [join(root, 'flyclaw.py'), ...args, '-o', 'json'], {
-        cwd: root, signal, timeout: 24000, maxBuffer: 1024 * 1024,
+        cwd: root, signal, timeout: Math.min(timeout, 24000), maxBuffer: 1024 * 1024,
         env: {PATH: '/usr/bin:/bin', TZ: 'Asia/Shanghai', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1'},
       });
     } catch (error) {
@@ -90,10 +92,15 @@ export function createFlyClaw(root, {exec = runFile} = {}) {
       const pairs = origins.flatMap(from => destinations.filter(to => to !== from).map(to => [from, to]));
       if (!pairs.length || pairs.length > 6) throw new FlightError('select_airports');
       const items = [], unavailablePairs = [];
+      let capped = false;
+      const deadline = Date.now() + 55000;
       for (const [from, to] of pairs) {
         try {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new FlightError('upstream_timeout');
           const rows = await request(['search', '--from', from, '--to', to, '--date', date,
-            '--stops', '0', '--limit', '10'], signal);
+            '--stops', '0', '--limit', '30', '--sort', 'departure', '--show-codeshare'], signal, remaining);
+          capped ||= rows.length >= 30;
           items.push(...rows.map(row => normalizeFlyClaw(row, 'route', catalog))
             .filter(item => item?.origin === from && item.destination === to));
         } catch (error) {
@@ -102,7 +109,7 @@ export function createFlyClaw(root, {exec = runFile} = {}) {
         }
       }
       if (unavailablePairs.length === pairs.length) throw new FlightError(unavailablePairs[0].code);
-      return {items, unavailablePairs};
+      return {items, unavailablePairs, capped};
     },
   };
 }

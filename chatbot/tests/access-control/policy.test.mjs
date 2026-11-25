@@ -37,10 +37,12 @@ test('Every current main tool is mapped; new tools and dangerous native/member o
  assert(hook(c,member,'session_status',{sessionKey:context(owner).sessionKey}));assert(hook(c,member,'session_status',{model:'costly/model'}));
  const source=JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../config/runtime.config.json',import.meta.url))));
  for(const name of source.agents.entries.main.tools.alsoAllow){
-  const args={action:({kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_task:'list',kurumi_code:'list',kurumi_access:'list',kurumi_host_admin:'list',kurumi_files:'roots',kurumi_lease:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
+  const args={action:({kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_task:'list',kurumi_code:'list',kurumi_access:'list',kurumi_host_admin:'list',kurumi_files:'roots',kurumi_lease:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes',kurumi_flights:'query'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
   assert(toolPermission(name,args),`Unmapped current tool: ${name}`);
   assert.equal(hook(c,owner,name,args),undefined,name);
  }
+ for(const action of ['query','reminder','track_propose','track_commit','track_list','track_status','track_cancel'])assert(hook(c,member,'kurumi_flights',{action}));
+ assert(hook(c,owner,'kurumi_flights',{action:'unknown'}));
  assert(hook(c,member,'e7_data',{action:'codes'}));
  for(const action of ['builds','reviews','rankings','content','gvg','fates','packs']){assert.equal(hook(c,owner,'e7_data',{action}),undefined);assert(hook(c,member,'e7_data',{action}));}
  for(const action of ['image','filter',undefined])assert(hook(c,owner,'e7_data',{action}));
