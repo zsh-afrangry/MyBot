@@ -1,0 +1,16 @@
+{
+  "id": "kurumi-flights",
+  "name": "Kurumi mainland flight information",
+  "version": "0.1.0",
+  "description": "Owner-only mainland flight lookup, reminder preparation and gated flight tracking",
+  "activation": {"onStartup": true},
+  "contracts": {"tools": ["kurumi_flights"]},
+  "toolMetadata": {"kurumi_flights": {"optional": true, "replaySafe": false}},
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "flyClawRoot": {"type": "string", "pattern": "^/[^/].*$"}
+    }
+  }
+}
