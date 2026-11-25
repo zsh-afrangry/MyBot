@@ -58,3 +58,33 @@ export function interactionFixture() {
     },
   }};
 }
+import {readFileSync} from 'node:fs';
+import {createInteractionService} from '../../plugins/kurumi-media/interaction.js';
+import {createMediaSchedule} from '../../plugins/kurumi-media/schedule.js';
+import {createMediaStore} from '../../plugins/kurumi-media/store.js';
+
+
+export function scheduleFixture({dbPath, clock, initialTime, probeId}) {
+  const intervalMs = 60000;
+  const control = {enabled: true, account: 'kurumi-test', intervalMs,
+    grant: {enabled: true, account: 'kurumi-test', revision: 'v1', actions: ['comment'], videos: [videoId],
+      expiresAt: initialTime + 3 * intervalMs, startHourUtc: 0, endHourUtc: 24, dailyLimit: 2}};
+  const getControl = () => control;
+  const now = () => Number(readFileSync(clock, 'utf8'));
+  const {connector} = interactionFixture();
+  const decide = async stage => {
+    if (stage === 'select') return videoId;
+    if (stage === 'understand') return {observation: subtitleFact, evidenceId: 'e1'};
+    return {action: 'comment', text: '这是定时窗口使用的合成评论。'};
+  };
+  return ({media, emit}) => ({getControl, now, async runWindow({windowStart, signal}) {
+    const store = createMediaStore(dbPath);
+    const trace = ({kind, runId, ...data}) => emit({source: 'media', kind, correlation: {runId}, data});
+    try {
+      const interactions = createInteractionService({connector, store, getGrant: () => control.grant, now, emit: trace});
+      const run = createMediaSchedule({media, interactions, store, getControl, decide, now, emit: trace});
+      const answer = await run({windowStart, signal});
+      trace({kind: 'media.timer', runId: probeId, windowStart, status: answer.status, executionId: answer.runId});
+    } finally {store.close();}
+  }});
+}

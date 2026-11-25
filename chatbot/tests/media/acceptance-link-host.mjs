@@ -28,6 +28,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-media-dialogue-'));
 const owner = '810101', bot = '810102', token = randomBytes(24).toString('hex');
 const workspace = path.join(root, 'workspace'), channel = path.join(root, 'channel');
 const report = {passed: false, cases: [], requests: 0};
+const initialTime = 1800000000000;
 let active, gateway, model, peer, modelError, step = 'gateway-start';
 
 function complete(response, request, message) {
@@ -84,13 +85,13 @@ try {
   const fixtureUrl = new URL('./fixture.mjs', import.meta.url).href;
   const runId = randomBytes(16).toString('hex');
   const dbPath = path.join(root, 'media.sqlite');
+  const clock = path.join(root, 'fixture-clock');
+  fs.writeFileSync(clock, String(initialTime), {mode: 0o600});
   fs.writeFileSync(path.join(fixturePlugin, 'index.js'), 'import {createMediaPlugin} from ' + JSON.stringify(pluginUrl)
-    + '; import {mediaFixture,interactionFixture} from ' + JSON.stringify(fixtureUrl)
+    + '; import {mediaFixture,interactionFixture,scheduleFixture} from ' + JSON.stringify(fixtureUrl)
     + '; export default createMediaPlugin({connector:{...mediaFixture(),...interactionFixture().connector},'
     + 'ownerInteraction:{dbPath:' + JSON.stringify(dbPath) + ',getPolicy:()=>({enabled:true,account:"kurumi-test",revision:"v1"})},'
-    + 'scheduleFactory:({media,emit})=>({getControl:()=>({enabled:true,intervalMs:60000}),'
-    + 'async runWindow({signal}){const result=await media.discover({signal});emit({source:"media",kind:"media.timer",'
-    + 'correlation:{runId:' + JSON.stringify(runId) + '},data:{status:result.status,candidateCount:result.items?.length}});}})});');
+    + 'scheduleFactory:scheduleFixture(' + JSON.stringify({dbPath, clock, initialTime, probeId: runId}) + ')});');
   fs.writeFileSync(path.join(root, 'token'), token, {mode: 0o600});
   fs.writeFileSync(path.join(workspace, 'AGENTS.md'), 'Use kurumi_media for Bilibili URLs. Cite only actual evidence.');
   peer = await createOneBotPeer({token, botId: bot, subjects: [owner]});
@@ -124,11 +125,16 @@ try {
   scenarioProgress(step, 'passed', 'environment');
   step = 'background-timer';
   scenarioProgress(step, 'started', 'check');
-  const timer = await waitForAcceptance(() => readLogEvents(repo, root, runId)
-    .find(event => event.kind === 'media.timer'), 'Bilibili host timer');
-  assert.equal(timer.data.status, 'listed');
-  assert.equal(timer.data.candidateCount, 2);
-  report.cases.push({label: step, passed: true, runId, logEvent: timer.eventRef});
+  const timerEvent = (windowStart, status, timeoutMs) => waitForAcceptance(() => readLogEvents(repo, root, runId)
+    .find(event => event.kind === 'media.timer' && event.data.windowStart === windowStart && event.data.status === status),
+  'Bilibili host window ' + status, {timeoutMs, pollMs: 1000});
+  const firstWindow = await timerEvent(initialTime, 'interaction', 15000);
+  const visible = event => readLogEvents(repo, root, event.data.executionId)
+    .some(row => row.kind === 'media.interaction' && row.data.status === 'visible');
+  assert(visible(firstWindow), 'The host timer did not produce an interaction receipt');
+  fs.writeFileSync(clock + '.next', String(initialTime + 60000), {mode: 0o600});
+  fs.renameSync(clock + '.next', clock);
+  report.cases.push({label: step, passed: true, runId: firstWindow.data.executionId, logEvent: firstWindow.eventRef});
   scenarioProgress(step, 'passed', 'check');
 
   const url = id => 'https://www.bilibili.com/video/' + id + '/';
@@ -205,6 +211,22 @@ try {
     report.cases.push({label: step, passed: true, dialogue: review, logEvent: receipts[0].eventRef});
     scenarioProgress(step, 'passed', 'check');
   }
+  step = 'gateway-restart-retains-window';
+  scenarioProgress(step, 'started', 'check');
+  const nextWindow = await timerEvent(initialTime + 60000, 'interaction', 75000);
+  assert(visible(nextWindow), 'The second host window did not produce an interaction receipt');
+  assert.equal(await gateway.close(), true, 'First Gateway did not stop gracefully');
+  for (const name of ['openclaw.json', 'gateway.log']) fs.renameSync(path.join(root, name), path.join(root, name + '.first'));
+  gateway = await startIsolatedGateway({repo, root, token, configure: () => config});
+  await gateway.ready();
+  const restart = await timerEvent(initialTime + 60000, 'duplicate_window', 15000);
+  const ledger = new DatabaseSync(dbPath, {readOnly: true});
+  try {
+    const rows = ledger.prepare('SELECT window_start, state FROM media_interaction ORDER BY window_start').all();
+    assert.deepEqual(rows.map(row => [row.window_start, row.state]), [[initialTime, 'visible'], [initialTime + 60000, 'visible']]);
+  } finally {ledger.close();}
+  report.cases.push({label: step, passed: true, runId, logEvents: [nextWindow.eventRef, restart.eventRef]});
+  scenarioProgress(step, 'passed', 'check');
   report.passed = true;
 } catch (error) {
   report.error = modelError ?? String(error.message);
