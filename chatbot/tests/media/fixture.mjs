@@ -28,3 +28,26 @@ export function mediaFixture() {
     },
   };
 }
+
+export function interactionFixture() {
+  const sent = [];
+  const state = {account: 'kurumi-test', accountStatus: 'ready', mode: 'visible', events: [], sent};
+  const posts = new Map();
+  return {state, connector: {
+    async account() {return {status: state.accountStatus, account: state.account};},
+    async notifications() {return state.events;},
+    async send(request, {checkCurrent}) {
+      await state.beforeDispatch?.();
+      checkCurrent();
+      sent.push(request);
+      if (state.mode === 'timeout') throw Error('fixture timeout after dispatch');
+      const row = {...request, commentId: 'comment-' + sent.length, status: state.mode};
+      posts.set(row.commentId, row);
+      return row;
+    },
+    async readComment({commentId}) {
+      const row = posts.get(commentId);
+      return state.mode === 'wrong_parent' ? {...row, status: 'visible', parent: 'another-floor'} : row;
+    },
+  }};
+}
