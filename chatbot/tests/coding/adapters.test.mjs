@@ -226,7 +226,7 @@ test('AcpClient passes string models unquoted and array models JSON-encoded; lau
       fs.mkdirSync(path.join(dshProfiles, 'acp'), {recursive: true});
       fs.mkdirSync(path.join(dshProfiles, 'web'), {recursive: true});
       fs.writeFileSync(path.join(dshProfiles, 'acp', 'cordis.patch.yml'), '[]\n');
-      fs.writeFileSync(path.join(dshProfiles, 'web', 'cordis.patch.yml'), '- id: ui\n  x: 1\n- id: llm-pi-ai\n  name: test\n  config:\n    providers:\n      volc-ark:\n        api: openai-completions\n- id: locale\n  x: 2\n');
+      fs.writeFileSync(path.join(dshProfiles, 'web', 'cordis.patch.yml'), '- id: ui\n  x: 1\n- id: llm-pi-ai\n  name: test\n  config:\n    providers:\n      volc-ark:\n        api: openai-completions\n        models:\n          - id: deepseek-v4-1-flash-economy-261017\n- id: locale\n  x: 2\n');
       const ocSrc = path.join(tmpBase, 'opencode.source.json');
       fs.writeFileSync(ocSrc, JSON.stringify({provider: {'volc-ark': {options: {baseURL: 'https://example.invalid/v1'}}}}, null, 2));
       pluginConfig.dsh.model = ['volc-ark', 'deepseek-v4-1-flash-economy-261017'];
@@ -257,4 +257,32 @@ test('AcpClient passes string models unquoted and array models JSON-encoded; lau
   assert.equal(staged.permission.webfetch, 'deny');
   const sourceAfter = JSON.parse(fs.readFileSync(path.join(tmpBase, 'opencode.source.json'), 'utf8'));
   assert.equal(sourceAfter.permission, undefined);
+});
+
+test('DSH projects private ACP provider config and imports only a missing configured Web route', async t => {
+  const f = await fixture(t);
+  const {home} = f.pluginConfig.dsh;
+  const acp = path.join(home, 'profiles', 'acp', 'cordis.patch.yml');
+  const web = path.join(home, 'profiles', 'web', 'cordis.patch.yml');
+  const local = {providers: {maomao: {models: [{id: 'keep'}]}}};
+  const route = {api: 'openai-completions', models: [{id: 'configured'}]};
+  const profile = (file, config) => {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, `- id: llm-pi-ai\n  config: ${JSON.stringify(config)}\n`);
+  };
+  profile(acp, local);
+  profile(web, {providers: {volc: route, other: {models: [{id: 'unused'}]}}});
+  const directory = path.join(f.pluginConfig.root, 'probe');
+  fs.mkdirSync(directory);
+  const launch = model => {
+    launchOptions({...f.pluginConfig, dsh: {...f.pluginConfig.dsh, model}}, {cwd: f.source, backend: DSH}, directory, {});
+    const file = path.join(directory, 'acp.patch.yml');
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    return JSON.parse(fs.readFileSync(file, 'utf8').split('- id: llm-pi-ai\n  config: ')[1]);
+  };
+  assert.deepEqual(launch(['volc', 'configured']).providers, {...local.providers, volc: route});
+  assert.deepEqual(launch(['volc', 'unregistered']), local);
+  const explicit = {providers: {volc: {models: [{id: 'operator-owned'}]}}};
+  profile(acp, explicit);
+  assert.deepEqual(launch(['volc', 'configured']), explicit);
 });

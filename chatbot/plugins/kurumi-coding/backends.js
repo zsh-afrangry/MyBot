@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {load, JSON_SCHEMA} from 'js-yaml';
 import {AcpClient} from '../../packages/coding-runtime/acp-client.js';
 import {CliClient} from '../../packages/coding-runtime/cli-client.js';
 import {CodexClient} from '../../packages/coding-runtime/codex-client.js';
@@ -45,6 +46,37 @@ function extractTopLevelYamlItem(yamlText, targetId) {
     }
   }
   return start >= 0 ? `${lines.slice(start, end).join('\n').trimEnd()}\n` : '';
+}
+
+function dshProviderConfig(home, profile) {
+  const file = path.join(home, 'profiles', profile, 'cordis.patch.yml');
+  if (!fs.existsSync(file)) return {};
+  const item = extractTopLevelYamlItem(fs.readFileSync(file, 'utf8'), 'llm-pi-ai');
+  if (!item) return {};
+  try {
+    const config = load(item, {schema: JSON_SCHEMA})[0].config ?? {};
+    if (typeof config !== 'object' || Array.isArray(config)
+      || (config.providers != null && (typeof config.providers !== 'object' || Array.isArray(config.providers)))) {
+      throw fail('invalid_dsh_provider_config');
+    }
+    return config;
+  } catch {
+    // YAML errors can contain excerpts from private provider configuration.
+    throw fail('invalid_dsh_provider_config');
+  }
+}
+
+function dshProviderPatch(home, [provider, model]) {
+  const config = dshProviderConfig(home, 'acp');
+  const providers = config.providers ?? {};
+  if (Object.hasOwn(providers, provider)) return `- id: llm-pi-ai\n  config: ${JSON.stringify(config)}\n`;
+  const webProviders = dshProviderConfig(home, 'web').providers ?? {};
+  const selected = Object.hasOwn(webProviders, provider) ? webProviders[provider] : undefined;
+  // Keep an explicit ACP route authoritative. Only import a missing route that advertises the configured model.
+  const merged = Array.isArray(selected?.models) && selected.models.some(entry => entry?.id === model)
+    ? {...config, providers: {...providers, [provider]: selected}}
+    : config;
+  return Object.keys(merged).length ? `- id: llm-pi-ai\n  config: ${JSON.stringify(merged)}\n` : '';
 }
 
 function validateExecutable(command, boundaryRoot, errorCode = 'invalid_coding_backend') {
@@ -294,13 +326,8 @@ export function launchOptions(config, task, directory, env) {
     const patch = path.join(directory, 'acp.patch.yml');
     const backendRoot = path.join(config.root, 'backend');
     const backendHome = fencedDirectory(boundary, path.relative(boundary.root, path.join(backendRoot, 'dsh-home')));
-    const acpPatchFile = path.join(home, 'profiles', 'acp', 'cordis.patch.yml');
-    const webPatchFile = path.join(home, 'profiles', 'web', 'cordis.patch.yml');
-    const acpPatchText = fs.existsSync(acpPatchFile) ? fs.readFileSync(acpPatchFile, 'utf8') : '';
-    const inheritedProviders = extractTopLevelYamlItem(acpPatchText, 'llm-pi-ai')
-      ? ''
-      : (fs.existsSync(webPatchFile) ? extractTopLevelYamlItem(fs.readFileSync(webPatchFile, 'utf8'), 'llm-pi-ai') : '');
-    fs.writeFileSync(patch, `- id: session-title-llm\n  disabled: true\n- id: credentials\n  config:\n    path: ${JSON.stringify(path.join(home, '.credentials.yaml'))}\n    watch: false\n- id: session-persistence-jsonl\n  config:\n    root: ${JSON.stringify(path.join(backendRoot, 'sessions'))}\n- id: storage-json\n  config:\n    root: ${JSON.stringify(path.join(backendRoot, 'storages'))}\n- id: attachment-local\n  config:\n    dshHome: ${JSON.stringify(backendRoot)}\n${inheritedProviders}`, {mode: 0o600});
+    const providerPatch = dshProviderPatch(home, model);
+    fs.writeFileSync(patch, `- id: session-title-llm\n  disabled: true\n- id: credentials\n  config:\n    path: ${JSON.stringify(path.join(home, '.credentials.yaml'))}\n    watch: false\n- id: session-persistence-jsonl\n  config:\n    root: ${JSON.stringify(path.join(backendRoot, 'sessions'))}\n- id: storage-json\n  config:\n    root: ${JSON.stringify(path.join(backendRoot, 'storages'))}\n- id: attachment-local\n  config:\n    dshHome: ${JSON.stringify(backendRoot)}\n${providerPatch}`, {mode: 0o600});
     const confined = confinedProcess(boundary, command, ['--profile', 'acp', '--patch', patch], task.cwd);
     return {
       backend,

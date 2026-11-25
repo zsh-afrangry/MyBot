@@ -9,7 +9,8 @@
     ]
   },
   "dependencies": {
+    "@kurumi/coding-runtime": "file:../../packages/coding-runtime",
     "@kurumi/confirmation-core": "file:../../packages/confirmation-core",
-    "@kurumi/coding-runtime": "file:../../packages/coding-runtime"
+    "js-yaml": "4.3.2"
   }
 }
