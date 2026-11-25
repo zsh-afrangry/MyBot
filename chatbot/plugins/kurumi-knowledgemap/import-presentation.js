@@ -38,17 +38,18 @@ export function billImportPresentation(files, preview, group) {
   const plans = group ? preview.files : [preview];
   if (group) {
     for (const [index, plan] of plans.entries()) {
-      facts.push(`第 ${index + 1} 份 · ${files[index].fileName}｜新增 ${plan.insert_count} 笔（支出 ${plan.total_expense} 元，收入 ${plan.total_income} 元），重复 ${plan.skipped_count} 笔，0 元 ${files[index].zeroAmountSkippedCount} 笔`);
+      const zero = files[index].zeroAmountSkippedCount;
+      facts.push(`第 ${index + 1} 份 · ${files[index].fileName}｜新增 ${plan.insert_count} 笔（支出 ${plan.total_expense} 元，收入 ${plan.total_income} 元），重复 ${plan.skipped_count} 笔${zero ? `，0 元 ${zero} 笔` : ''}`);
     }
     for (const matching of identicalBillFiles(files)) {
       facts.push(`第 ${matching.join('、')} 份文件内容相同。`);
     }
   }
   const tags = plans.flatMap(plan => plan.planned_new_tags ?? []);
-  facts.push('拟新增分类标签：' + labelsForTags(tags));
+  if (tags.length) facts.push('拟新增分类标签：' + labelsForTags(tags));
   const ids = new Set(plans.flatMap(plan => (plan.manual_overlap_hints ?? []).map(row => row.bill_id)));
   const hints = group ? ids.size : overlapCount(preview);
-  facts.push(`疑似手工同日同额重叠：${hints} 笔（仅提示，不自动合并）`);
+  if (hints) facts.push(`疑似手工同日同额重叠：${hints} 笔（仅提示，不自动合并）`);
   return freezeConfirmationFacts(facts);
 }
 

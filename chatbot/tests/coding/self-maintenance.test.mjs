@@ -179,7 +179,7 @@ test('autoPreviewOnReady reports blocked preview error without failing notificat
   const {selfRepo} = setupSyntheticFusion('self-autopv-blocked-');
   const seenFacts = [];
   const f = await fixture(t, {
-    composeNotice: async facts => { seenFacts.push(facts); return `blocked=${facts.mergePreview?.code}`; },
+    composeNotice: async facts => { seenFacts.push(facts); return facts.mergePreview?.userMessage; },
     configure: plugin => {
       plugin.autoPreviewOnReady = true;
       plugin.projects.push({
@@ -201,7 +201,9 @@ test('autoPreviewOnReady reports blocked preview error without failing notificat
   assert.equal(ready.state, 'ready');
   assert.equal(ready.delivery.state, 'platform_accepted');
   assert.equal(f.deliveries.length, 1);
-  assert.match(f.deliveries[0].text, /blocked=self_maintenance_protected_diff/);
+  assert.match(f.deliveries[0].text, /候选改动触及受保护的配置/);
+  assert.doesNotMatch(f.deliveries[0].text, /self_maintenance_protected_diff/);
+  assert(f.events.some(event => event.kind === 'coding.merge_preview_blocked' && event.data.code === 'self_maintenance_protected_diff'));
   assert.equal(seenFacts[0].mergePreview?.status, 'blocked');
   assert.equal(f.service.store.latestPreview(task.id), null);
 });

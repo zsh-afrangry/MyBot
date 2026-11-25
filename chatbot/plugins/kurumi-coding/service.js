@@ -16,16 +16,13 @@ import {projectPolicy, projectGit, createWorkspace, assertTaskLocation, assertCa
 import {digest, fail, taskText, taskTitle} from './policy.js';
 import {directoryState, directoryPlan, prepareDirectoryWriteback, runDirectoryWriteback, directoryWritebackState} from './directory-workspaces.js';
 import {DSH, createBackendClient, launchOptions, selectBackend, taskBackend} from './backends.js';
+import {operationFailureMessage} from '../../packages/response-core/operation-failure.js';
 
 const inFlight = new Set(['queued', 'running', 'checking', 'cancelling', 'merging']);
 const settings = ({projects: _projects, ...rest}) => rest;
 const sanitizePreviewLine = (value, max = 72) => {
   const text = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-};
-const summarizeSubject = subject => {
-  const match = /^Verified coding task ([a-f0-9]{8})-[a-f0-9-]{27}$/i.exec(String(subject ?? '').trim());
-  return match ? `已验证任务 ${match[1]}` : sanitizePreviewLine(subject, 42);
 };
 function parseNumstat(output) {
   const entries = [];
@@ -58,15 +55,8 @@ function gitLeadSummary(roGit, project, target, task, commits) {
     const aheadBefore = Number(roGit(project.root, 'rev-list', '--count', `${remoteRef}..${target.head}`).trim()) || 0;
     const behind = Number(roGit(project.root, 'rev-list', '--count', `${target.head}..${remoteRef}`).trim()) || 0;
     const aheadAfter = aheadBefore + commits.length;
-    const behindText = behind > 0 ? `；另落后 ${remoteRef} ${behind} 个提交` : '';
-    if (aheadBefore === 0) {
-      const detail = task.title ? `（仅本次任务：${sanitizePreviewLine(task.title, 48)}）` : '（仅包含本次任务改动）';
-      return `当前本地 ${project.branch} 与 ${remoteRef} 齐平，合入后将领先 ${aheadAfter} 个提交${detail}${behindText}`;
-    }
-    const prior = roGit(project.root, 'log', '--format=%s', '-n', '3', `${remoteRef}..${target.head}`)
-      .trim().split('\n').filter(Boolean).map(summarizeSubject);
-    const priorText = prior.length ? `；此前未推送提交包含：${prior.join('；')}${aheadBefore > prior.length ? ' 等' : ''}` : '';
-    return `当前本地 ${project.branch} 已领先 ${remoteRef} ${aheadBefore} 个提交，合入后将领先 ${aheadAfter} 个提交（含本次任务${priorText}）${behindText}`;
+    const behindText = behind > 0 ? `，另落后 ${behind}` : '';
+    return `对比 ${remoteRef}，领先 ${aheadBefore} → ${aheadAfter} 个提交${behindText}`;
   } catch {
     return `${shortBranch} 领先本地 ${project.branch} ${commits.length} 个提交`;
   }
@@ -459,7 +449,7 @@ export class CodingService {
         diffHash: digest(diff), candidateDir, checks, ...(directory ? {directoryPlan: plan} : {})};
       const scopeLine = directory ? '仅确认后目录回写；不包含push。'
         : project.selfMaintenance === true ? '仅确认后本地合入；不写.openclaw-fusion、不自动重启服务、不包含push。'
-        : `仅确认后本地合入到 ${project.branch}；不包含push（不改动远端）。`;
+        : '确认后仅本地合入，不包含push。';
       const checksSummary = checks.rows.map(r => r.name + (r.skipped ? '（不适用）' : '（通过）')).join('、');
       const titleLine = task.title ? `任务说明：${sanitizePreviewLine(task.title, 72)}\n` : '';
       const previewText = directory
@@ -587,11 +577,13 @@ export class CodingService {
       let result = readCodingResult(this.store, task, {limit: 1800});
       if (result.available && result.page.nextOffset !== null) result = readCodingResult(this.store, task, {offset: Math.max(0, result.page.totalChars - 1800), limit: 1800});
       if (!this.composeNotice) throw fail('assistant_notice_unavailable');
+      const previewMessage = operationFailureMessage(autoPreviewBlocked?.code);
+      const failureMessage = operationFailureMessage(task.reason);
       const mergePreview = autoPreview
         ? {status: 'pending', projectId: task.projectId, proposalId: autoPreview.proposalId}
-        : autoPreviewBlocked ? {status: 'blocked', code: autoPreviewBlocked.code} : undefined;
+        : autoPreviewBlocked ? {status: 'blocked', ...(previewMessage ? {userMessage:previewMessage} : {code:autoPreviewBlocked.code})} : undefined;
       const body = await this.composeNotice({taskId:task.id,projectId:task.projectId,backend:taskBackend(task),state:task.state,workspaceKind:task.workspaceKind,
-        roundId:task.executionRoundId,reason:task.reason,hostChecks:task.checks,verifiedCommit:task.verifiedCommit,
+        roundId:task.executionRoundId,...(failureMessage ? {userMessage:failureMessage} : {reason:task.reason}),hostChecks:task.checks,verifiedCommit:task.verifiedCommit,
         permissionSummary:task.permissionSummary,...(mergePreview ? {mergePreview} : {}),result},task.requester);
       // The plugin owns task identity: the header is composed here, so the model body never has to echo the full id.
       if(typeof body!=='string' || !body.trim() || body.length>3300)throw fail('assistant_notice_reply_missing');

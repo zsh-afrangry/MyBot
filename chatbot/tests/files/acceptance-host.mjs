@@ -528,7 +528,11 @@ try {
         name: 'kurumi_files',
         direct: true,
         args: {action: 'write', path: path.join(repoRo, 'hack.txt'), content: 'no'},
-        verify: result => assert.deepEqual({ok: result.ok, code: result.code}, {ok: false, code: 'files_t2_readonly_denied'}),
+        verify(result) {
+          assert.equal(result.ok, false);
+          assert.equal(result.code, 'files_t2_readonly_denied');
+          assert.match(result.userMessage, /只允许读取/);
+        },
       },
       {
         name: 'kurumi_files',
@@ -692,7 +696,11 @@ try {
         name: 'kurumi_files',
         direct: true,
         args: () => ({action: 'apply_leased', leaseId: activeLeaseId, operation: 'batch_delete', paths: [docProtected]}),
-        verify: result => assert.deepEqual({ok: result.ok, code: result.code}, {ok: false, code: 'lease_scope_violation'}),
+        verify(result) {
+          assert.equal(result.ok, false);
+          assert.equal(result.code, 'lease_scope_violation');
+          assert.match(result.userMessage, /超出了当前任务授权的范围/);
+        },
       },
       {
         name: 'kurumi_lease',

@@ -298,6 +298,9 @@ try {
     },
   ], '外部改动预览已就绪，确认后合入。');
   assert(pvExtTurn.map(textOfSend).join('\n').includes(extPreview.presentationFacts[0].slice(0, 20)));
+  const externalPreviewText = pvExtTurn.map(textOfSend).join('\n');
+  assert.doesNotMatch(externalPreviewText, /\b[a-f0-9]{40,64}\b/iu);
+  report.externalPreviewCharacters = Array.from(externalPreviewText).length;
 
   await qqTurn(owner, '确认', [
     {

@@ -3,6 +3,7 @@ import {AccessError} from '../../packages/access-control/index.js';
 import {registerConfirmationBackend} from '../../packages/confirmation-core/dist/index.js';
 import {createRuntimeTraceSink} from '../../packages/observability/index.js';
 import {createToolTrace} from '../../packages/observability/tool-trace.js';
+import {operationFailureMessage} from '../../packages/response-core/operation-failure.js';
 import {OfficeReaderError} from '../../packages/office-reader/index.js';
 import {
   ELIGIBLE_LEASE_ACTIONS,
@@ -118,7 +119,8 @@ const json = result => ({content: [{type: 'text', text: JSON.stringify(result)}]
 function handleKnownError(error, signal, fallbackCode, api, logLabel) {
   signal?.throwIfAborted();
   if (error instanceof FilesError || error instanceof ScopedLeaseError || error instanceof AccessError || error instanceof OfficeReaderError) {
-    return json({ok: false, code: error.code});
+    const userMessage = operationFailureMessage(error.code);
+    return json({ok: false, code: error.code, ...(userMessage && {userMessage})});
   }
   api.logger?.warn?.(logLabel);
   return json({ok: false, code: fallbackCode});

@@ -458,6 +458,7 @@ try {
   for (const name of ['上半月.xlsx', '整月.xlsx', '备份.xlsx', '第 1、3 份文件内容相同']) assert(delivered.includes(name));
   assert(!digests.some(digest => delivered.includes(digest)));
   assert.doesNotMatch(delivered, /sha256|哈希|GROUP_SHARED/iu);
+  report.groupPreviewCharacters = Array.from(delivered).length;
   assert.equal((await km.web('bills/')).total, 2);
   report.cases.push('group_preview_has_ordered_dedup_and_outbound_contains_only_display_facts');
 

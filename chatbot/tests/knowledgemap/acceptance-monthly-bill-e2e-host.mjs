@@ -421,6 +421,9 @@ try {
       async ({results, sends, events}) => {
         p1 = expectPreview(results, events, uid1, 2, 0);
         assert(sends.some(send => textOfSend(send).includes('oct-1-7.xlsx')), 'Preview did not identify the first attachment');
+        const previewText = sends.map(textOfSend).join('\n');
+        assert.doesNotMatch(previewText, /\b[a-f0-9]{40,64}\b|sha256/iu);
+        report.firstPreviewCharacters = Array.from(previewText).length;
         await totals(0);
       });
     await turn('mail-first-confirm', '确认导入刚才预览的第一份账单。', async ({results, events}) => {

@@ -225,7 +225,8 @@ test('autoPreview attaches non-developer remote-lead preview directly to ready n
   const delivered = f.deliveries[0].text;
   assert.match(delivered, /编码任务待确认合入（external-repo）/);
   assert.match(delivered, /任务说明：调整默认数值/);
-  assert.match(delivered, /当前本地 master 已领先 origin\/master 1 个提交，合入后将领先 2 个提交（含本次任务；此前未推送提交包含：Prior unpushed feature）/);
+  assert.match(delivered, /对比 origin\/master，领先 1 → 2 个提交/);
+  assert.doesNotMatch(delivered, /Prior unpushed feature/);
   assert.doesNotMatch(delivered, /\b[a-f0-9]{40,64}\b/i);
 
   const pvRow = f.service.store.latestPreview(started.id);
