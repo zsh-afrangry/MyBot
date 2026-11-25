@@ -2,7 +2,7 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {agentFor, QQ_ID, sessionFor} from '../access-control/index.js';
 import {transcriptEvents} from './source-adapters.js';
-import {callMembers, groupTurns} from './log-query-views.mjs';
+import {callMembers, groupTurns, messageTextMetrics} from './log-query-views.mjs';
 import {eventReference, paginateQueryContent, queryOutputFits} from './log-query-privacy.mjs';
 
 export function readQqTranscript(runtimeRoot, peer, from, to, options = {}) {
@@ -51,7 +51,8 @@ export function qqMessages({runtimeRoot, peer, from, to, direction, limit = 10, 
     if (direction && direction !== dir) continue;
     const preview = Array.from(String(event.data.text ?? '').replace(/\s+/gu,' ').trim());
     candidates.push({at:event.at, direction:dir, eventRef:eventReference(event), actions,
-      preview:preview.slice(0,100).join(''), previewTruncated:preview.length > 100});
+      preview:preview.slice(0,100).join(''), previewTruncated:preview.length > 100,
+      ...messageTextMetrics(event.data.text)});
   }
   candidates.reverse();
   const page = size => {

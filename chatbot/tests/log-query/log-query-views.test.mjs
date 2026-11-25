@@ -155,6 +155,10 @@ test('error view counts by code and keeps native WARN lines', () => withRoot((ro
   assert.equal(rendered.json.view, 'errors');
   assert.deepEqual(rendered.json.counts, found.counts);
   assert.match(rendered.lines[1], /^按错误码：/u);
+  const filtered = renderQuery(events, {...range, errors: true, tools: ['reminder_create'], businessOnly: true}).json;
+  assert.deepEqual(filtered.counts, {CONFIG_INVALID: 1});
+  assert.equal(filtered.recordCount, 1);
+  assert.equal(filtered.items[0].businessOutcome, 'error');
 }));
 
 test('audit flags denied tools and consecutive retries per turn', () => withRoot((root) => {

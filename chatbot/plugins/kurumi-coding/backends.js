@@ -260,10 +260,14 @@ export function launchOptions(config, task, directory, env) {
     });
     if (sandbox.status !== 0) {
       const diag = [sandbox.stdout, sandbox.stderr].filter(Boolean).join('\n').trim();
+      let stderrRecorded = false;
       if (diag) {
-        try { fs.appendFileSync(path.join(directory, 'codex.stderr'), `[sandbox-probe status=${sandbox.status}] ${diag}\n`, {mode: 0o600}); } catch {}
+        try {
+          fs.appendFileSync(path.join(directory, 'codex.stderr'), `[sandbox-probe status=${sandbox.status}] ${diag}\n`, {mode: 0o600});
+          stderrRecorded = true;
+        } catch { /* The task error remains actionable without private stderr. */ }
       }
-      throw fail('codex_sandbox_unavailable');
+      throw Object.assign(fail('codex_sandbox_unavailable'), {exitCode: sandbox.status, stderrRecorded});
     }
     const confined = confinedProcess(boundary, spec.command, ['app-server', '--listen', 'stdio://',
       '-c', 'check_for_update_on_startup=false', '-c', 'analytics.enabled=false', '-c', 'allow_login_shell=false',

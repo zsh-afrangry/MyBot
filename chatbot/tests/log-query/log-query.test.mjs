@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {
   attachRuntimeCorrelation,
   attachTurnCorrelation,
@@ -16,6 +18,27 @@ import {
 import {createTraceSink, normalizeTraceEvent, redactValue} from '../../packages/observability/index.js';
 
 const file = '/tmp/snowluma-test/snowluma-2026-10-11.log';
+
+test('CLI keeps SnowLuma out of isolated runs unless the source root is explicit', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'log-sources-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const cli = fileURLToPath(new URL('../../scripts/log-query.mjs', import.meta.url));
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, [cli, '--runtime-root', root, '--since', 'all', '--json', ...args], {encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert(!run().sourceStatus.some(row => row.source === 'snowluma'));
+  assert.deepEqual(run('--source', 'snowluma').sourceStatus, [{source: 'snowluma', status: 'not_configured'}]);
+  for (const [name, id] of [['left', -911], ['right', -912]]) {
+    const snow = path.join(root, name);
+    const logs = path.join(snow, 'runtime', 'logs');
+    fs.mkdirSync(logs, {recursive: true});
+    fs.writeFileSync(path.join(logs, 'snowluma-2026-01-01.log'), `01:12:35 OK    [1794511189] [Event] 私聊 [Test(900001)]: ID:${id} synthetic\n`);
+    const result = run('--source', 'snowluma', '--snowluma-root', snow);
+    assert.deepEqual(result.events.map(row => row.correlation.qqMessageId), [String(id)]);
+  }
+});
 
 test('SnowLuma adapter normalizes QQ ingress and reply target', () => {
   const inbound = parseSnowLumaLine('01:12:35 OK    [1794511189] [Event] 私聊 [L.Y.(365999865)]: ID:-1908656766 1分钟之后提醒我做测试', file, 23);

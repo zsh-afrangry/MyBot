@@ -223,7 +223,9 @@ export class CodingService {
         const current = this.store.get(task.id);
         this.store.save({...current, state: 'failed', reason: error.code ?? 'coding_execution_failed'});
         this.finishResult(this.store.get(task.id));
-        this.event(this.store.get(task.id), 'coding.failed', {code: error.code ?? 'coding_execution_failed'});
+        this.event(this.store.get(task.id), 'coding.failed', {status: 'failed', code: error.code ?? 'coding_execution_failed',
+          ...(Number.isInteger(error.exitCode) && {exitCode: error.exitCode}),
+          ...(error.stderrRecorded === true && {stderrRecorded: true})});
         return this.notify(this.store.get(task.id));
       }).finally(() => {clearInterval(entry.monitor); this.active.delete(task.id);});
     });
@@ -466,6 +468,11 @@ export class CodingService {
       const result = this.store.preview(task, payload, previewText, scope);
       this.store.save({...task, candidate}); this.event(task, 'coding.merge_preview', {candidate, proposalId: result.proposalId, payloadHash: result.payloadHash});
       return {...result,presentationFacts:[previewText]};
+    } catch (error) {
+      if (error.code === 'self_maintenance_protected_diff') {
+        this.event(task, 'coding.merge_preview_blocked', {status: 'failed', code: error.code});
+      }
+      throw error;
     } finally {
       try {
         if (inspectOnly && candidateDir && fs.existsSync(candidateDir)) {

@@ -53,10 +53,11 @@ function append(target, items) {
   for (const item of items) target.push(item);
 }
 
-export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, snowlumaRoot = DEFAULT_SNOWLUMA_ROOT, sources, expand = false, fullContent = false, messageId,peer,executionId} = {}) {
+export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, snowlumaRoot, sources, expand = false, fullContent = false, messageId,peer,executionId} = {}) {
   const wanted=sources?new Set(sources):undefined;
   if(wanted&&[...wanted].some(id=>!SOURCES.includes(id)))throw Error('Unknown log source');
   const include=name=>!wanted||wanted.has(name),events=[],windows=[],sourceStatus=[];
+  const snowRoot = snowlumaRoot ?? (path.resolve(runtimeRoot) === DEFAULT_RUNTIME_ROOT ? DEFAULT_SNOWLUMA_ROOT : undefined);
   const read=(source,file,fn)=>{
     const status={source,status:'available',...(file?{path:file}:{})};sourceStatus.push(status);
     if(file&&!fs.existsSync(file)){status.status='missing';return;}
@@ -66,7 +67,8 @@ export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, sno
   };
   if(include('cron-runs'))read('cron-runs',path.join(runtimeRoot,'state','openclaw.sqlite'),o=>readCronRuns(runtimeRoot,from,to,o));
   if(include('channel-delivery'))read('channel-delivery',path.join(runtimeRoot,'channel','channel.sqlite'),o=>readChannelDelivery(path.join(runtimeRoot,'channel','channel.sqlite'),from,to,{...o,messageId}));
-  if(include('snowluma'))read('snowluma',path.join(snowlumaRoot,'runtime','logs'),o=>readSnowLumaLogs(snowlumaRoot,from,to,o));
+  if (include('snowluma') && snowRoot) read('snowluma', path.join(snowRoot, 'runtime', 'logs'), o => readSnowLumaLogs(snowRoot, from, to, o));
+  else if (wanted?.has('snowluma')) sourceStatus.push({source:'snowluma', status:'not_configured'});
   if(include('openclaw-runtime'))read('openclaw-runtime',runtimeRoot,o=>{
     const list=[];for(const name of fs.readdirSync(runtimeRoot).filter(n=>/^runtime(?:\.\d+)?\.log$/u.test(n)).sort())append(list,readRuntimeLog(path.join(runtimeRoot,name),from,to,o));return list;
   });
@@ -77,7 +79,7 @@ export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, sno
     const databases=agentDatabases(runtimeRoot);
     if(!databases.length)sourceStatus.push({source:'openclaw-session',status:'missing'});
     for(const file of databases)read('openclaw-session',file,o=>{const value=transcriptEvents(file,from,to,o);append(windows,value.windows);return value.events;});
-  }else if(include('snowluma')){
+  }else if(include('snowluma') && snowRoot){
     const file=path.join(runtimeRoot,'agents','main','agent','openclaw-agent.sqlite');
     if(fs.existsSync(file))read('openclaw-session',file,o=>{append(windows,transcriptEvents(file,from,to,o).windows);return[];});
   }
@@ -92,7 +94,11 @@ export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, sno
     for(const file of files)read(source.id,file,o=>readTraceFile(file,from,to,o));
     if(source.paperRoot)read('papers',source.paperRoot,o=>readPaperHistory(source.paperRoot,from,to,{...o,executionId}));
   }
-  if(wanted?.has('snowluma-messages'))read('snowluma-messages',undefined,o=>readStoredQQMessages(snowlumaRoot,runtimeRoot,from,to,{messageId,peer,expand,previews:events.filter(e=>e.source==='snowluma'),...o}));
+  if (wanted?.has('snowluma-messages')) {
+    if (snowRoot) read('snowluma-messages', undefined, o => readStoredQQMessages(snowRoot, runtimeRoot, from, to,
+      {messageId, peer, expand, previews:events.filter(e=>e.source==='snowluma'), ...o}));
+    else sourceStatus.push({source:'snowluma-messages', status:'not_configured'});
+  }
   attachSessionCorrelation(events,windows);attachTurnCorrelation(events);attachRuntimeCorrelation(events);
   events.sort((a,b)=>a.epochMs-b.epochMs||a.source.localeCompare(b.source)||a.kind.localeCompare(b.kind));
   events.sourceStatus=sourceStatus;return events;
@@ -227,9 +233,11 @@ function usage() {
   --cron-job-id <ID> 按 Cron 任务 ID 查询任务历史
   --code <错误码>    精确筛选业务及嵌套异常码
   --errors            只看错误与拒绝，并按错误码计数
+  --tool <工具名>     与 --errors 合用，按实际工具名精确筛选，可重复
+  --business-only    与 --errors 合用，只看业务失败
   --audit             每回合被拒绝的工具与同一工具的连续重试
   --runtime-root <目录> 运行状态根目录
-  --snowluma-root <目录> SnowLuma 根目录
+  --snowluma-root <目录> SnowLuma 根目录；非默认运行根须显式提供
   --json              输出 JSON（默认视图另含 calls 与 hiddenRaw）
   --limit <数量>      最多输出多少条（默认 500）
   --help              显示本帮助
@@ -238,12 +246,12 @@ function usage() {
 `;
 }
 
-const VALUE_FLAGS = ['--from', '--to', '--contains', '--message-id', '--proposal-id', '--run-id', '--session-key', '--reminder-id', '--source', '--exclude-source', '--kind', '--exclude-kind', '--runtime-root', '--snowluma-root', '--limit', '--since', '--peer', '--last-turns', '--snapshot', '--format', '--fields', '--offset', '--interval','--keyword','--keyword-mode','--level','--context-before','--context-after','--output-bytes','--content-offset','--content-hash','--output-chars','--code','--event-key','--cron-job-id','--event-ref','--node-id','--execution-id','--detail','--interactions-for','--direction','--daily-feedback','--scheduled-at'];
-const LIST_FLAGS = {'--source': 'sources', '--exclude-source': 'excludeSources', '--kind': 'kinds', '--exclude-kind': 'excludeKinds','--keyword':'keywords','--level':'levels'};
-const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence'};
+const VALUE_FLAGS = ['--from', '--to', '--contains', '--message-id', '--proposal-id', '--run-id', '--session-key', '--reminder-id', '--source', '--exclude-source', '--kind', '--exclude-kind', '--runtime-root', '--snowluma-root', '--limit', '--since', '--peer', '--last-turns', '--snapshot', '--format', '--fields', '--offset', '--interval','--keyword','--keyword-mode','--level','--context-before','--context-after','--output-bytes','--content-offset','--content-hash','--output-chars','--code','--event-key','--cron-job-id','--event-ref','--node-id','--execution-id','--detail','--interactions-for','--direction','--daily-feedback','--scheduled-at','--tool'];
+const LIST_FLAGS = {'--source': 'sources', '--exclude-source': 'excludeSources', '--kind': 'kinds', '--exclude-kind': 'excludeKinds','--keyword':'keywords','--level':'levels','--tool':'tools'};
+const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence','--business-only':'businessOnly'};
 
 function parseArgs(argv) {
-  const result = {sources: [], excludeSources: [], kinds: [], excludeKinds: [], keywords:[], levels:[]};
+  const result = {sources: [], excludeSources: [], kinds: [], excludeKinds: [], keywords:[], levels:[], tools:[]};
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help') return {...result, help: true};
@@ -271,6 +279,8 @@ function parseArgs(argv) {
     if (Object.entries(result).some(([key,value]) => !allowed.includes(key) && (!Array.isArray(value) || value.length))) throw Error('Invalid QQ evidence query');
   } else if (result.direction !== undefined) throw Error('Direction requires --interactions-for or --qq-messages');
   if (['turns', 'errors', 'audit', 'stats', 'overview', 'tree', 'snapshot'].filter((name) => result[name]).length > 1) throw new Error('只能选择一个查询视图');
+  if ((result.tools.length || result.businessOnly) && !result.errors) throw Error('Tool and business filters require --errors');
+  if (result.tools.some(tool => !/^[a-zA-Z0-9_.:-]{1,128}$/u.test(tool))) throw Error('Invalid tool name');
   if(result.format&&!['text','table','markdown'].includes(result.format))throw Error('Invalid format');
   if((result.fields||result.format&&result.format!=='text')&&(result.turns||result.errors||result.audit||result.stats||result.overview||result.snapshot))throw Error('Table formatting requires event view');
   if(result.since&&result.from)throw Error('since and from are mutually exclusive');
@@ -310,7 +320,7 @@ export function runCli(argv = process.argv.slice(2), now = Date.now()) {
     console.log(JSON.stringify(result,null,2));return 0;
   }
   if(args.snapshot){const value=stateSnapshot(runtimeRoot,args.snapshot,{expand:args.expand,now});console.log(JSON.stringify(args.noText?noTextProjection(value):value,null,2));return 0;}
-  const read=(start,end)=>collectEvents({from:start,to:end,runtimeRoot,snowlumaRoot:args.snowlumaRoot??DEFAULT_SNOWLUMA_ROOT,sources:args.sources.length?args.sources:undefined,expand:Boolean(args.expand || args.fullContent),fullContent:Boolean(args.fullContent),messageId:args.messageId,peer:args.peer});
+  const read=(start,end)=>collectEvents({from:start,to:end,runtimeRoot,snowlumaRoot:args.snowlumaRoot,sources:args.sources.length?args.sources:undefined,expand:Boolean(args.expand || args.fullContent),fullContent:Boolean(args.fullContent),messageId:args.messageId,peer:args.peer});
   const emit=(events,start,end,following=false)=>{let offset=Number(args.offset??0);do{const rendered=renderQuery(events,{...args,offset,from:start,to:end});console.log(args.json?JSON.stringify(rendered.json,null,following?0:2):rendered.lines.join('\n'));offset=following?rendered.json.nextOffset:null;}while(offset!=null);};
   if(args.follow){
     const controller=new AbortController(),stop=()=>controller.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
@@ -387,7 +397,8 @@ function renderQueryInternal(events, options = {}) {
     };
   }
   if (errors) {
-    const found = collectErrors(values,undefined,{details:Boolean(options.fullContent || options.contextBefore || options.contextAfter),fullContent:Boolean(options.fullContent)});
+    const found = collectErrors(values, undefined, {details:Boolean(options.fullContent || options.contextBefore || options.contextAfter),
+      fullContent:Boolean(options.fullContent), tools:options.tools, businessOnly:options.businessOnly});
     const items = found.items.slice(offset,offset+limit);
     return {
       json: addQueryContext({schemaVersion: 1, view: 'errors', ...range, total: found.items.length, shown: items.length, counts: found.counts, hiddenKnown, ...page(found.items), items,recordCount:found.recordCount,correlationGroups:found.correlationGroups,countBasis:found.countBasis,

@@ -14,6 +14,9 @@ const WRAPPERS = new Set(['tool_call', 'dispatch_action']);
 const OUTCOME = {ok: '成功', error: '失败', deny: '拒绝', pending: '未返回'};
 // Member events stay out of the JSON form of a call; --expand reads them here.
 const MEMBERS = new WeakMap();
+export function messageTextMetrics(text = '') {
+  return {characters: Array.from(text).length, hasLongHash: /\b[a-f0-9]{40,64}\b/iu.test(text)};
+}
 
 /** Parse JSON-in-string layers (tool results are often JSON text inside JSON). */
 export function deepParseJson(value, layers = 0) {
@@ -60,7 +63,12 @@ export function classifyError(text) {
 }
 
 const failed = (item) => item && (item.data.isError === true || item.data.summary?.ok === false
-  || ['error', 'failed', 'rejected', 'blocked'].includes(item.data.summary?.status));
+  || item.data.businessOutcome === 'error' || ['error', 'failed', 'rejected', 'blocked'].includes(item.data.summary?.status));
+
+function explicitErrorCode(item) {
+  const code = item?.data.summary?.code ?? item?.data.error?.code ?? item?.data.summary?.error?.code;
+  return typeof code === 'string' && code ? code : undefined;
+}
 
 /**
  * One row per model tool call. The outer `toolCallId` keys the call and its
@@ -99,13 +107,13 @@ export function pairCalls(events) {
     const blocked = result?.data.hostStatus === 'blocked';
     const error = !denied && !blocked && (failed(result) || nested.some(failed));
     const outcome = denied || blocked ? 'deny' : error ? 'error' : result || nested.length ? 'ok' : 'pending';
+    const failedResults = [...nested, result].filter(failed);
     let errorCode;
     if (denied) errorCode = denied.data.code ?? 'denied';
     else if (blocked) errorCode = result?.data.summary?.code ?? nested.find(item => item.data.summary?.code)?.data.summary.code ?? 'blocked';
     else if (error) {
-      const source = nested.find(failed) ?? result;
-      const code = source?.data.summary?.code ?? source?.data.error?.code;
-      errorCode = typeof code === 'string' && code ? code : classifyError(errorText(source?.data.error ?? result?.data.error));
+      errorCode = failedResults.map(explicitErrorCode).find(Boolean)
+        ?? classifyError(errorText(failedResults[0]?.data.error ?? result?.data.error));
     }
     const nestedDuration = nested.map((item) => item.data.durationMs).filter(Number.isFinite);
     const durationMs = nestedDuration.length ? Math.max(...nestedDuration) : call && result ? result.epochMs - call.epochMs : undefined;
@@ -146,6 +154,7 @@ export function groupTurns(events, calls = pairCalls(events)) {
     kind: 'turn', at: item.at, epochMs: item.epochMs, session: sessionOf(item) ?? null,
     runId: item.correlation.runId ?? null, qqMessageId: item.correlation.qqMessageId ?? null,
     userText: item.data.text ?? '', replies: [], outbound: 0, calls: [], errors: 0, denied: 0, aborted: false,
+    inboundMetrics: messageTextMetrics(item.data.text), replyMetrics: [],
   }));
   const byRun = new Map(turns.filter((turn) => turn.runId).map((turn) => [turn.runId, turn]));
   const byMessage = new Map(turns.filter((turn) => turn.qqMessageId).map((turn) => [turn.qqMessageId, turn]));
@@ -175,7 +184,10 @@ export function groupTurns(events, calls = pairCalls(events)) {
     if (!['agent.reply', 'qq.outbound', 'agent.turn_aborted', 'agent.model_error', 'agent.prompt_error'].includes(item.kind)) continue;
     const turn = owner(item);
     if (!turn) { orphanEvents += 1; continue; }
-    if (item.kind === 'agent.reply') turn.replies.push(item.data.text ?? '');
+    if (item.kind === 'agent.reply') {
+      turn.replies.push(item.data.text ?? '');
+      turn.replyMetrics.push(messageTextMetrics(item.data.text));
+    }
     else if (item.kind === 'qq.outbound') turn.outbound += 1;
     else if (item.kind === 'agent.turn_aborted') turn.aborted = true;
     else turn.errors += 1;
@@ -217,10 +229,11 @@ export function eventError(item, {fullContent = false} = {}) {
 }
 
 /** Failed/denied calls plus host warnings and failed backend records, with counts by code. */
-export function collectErrors(events, calls = pairCalls(events), {details = false, fullContent = false} = {}) {
+export function collectErrors(events, calls = pairCalls(events), {details = false, fullContent = false, tools = [], businessOnly = false} = {}) {
   const items = calls.filter((call) => call.outcome === 'error' || call.outcome === 'deny').map((call) => ({
     type: call.outcome === 'deny' ? 'access_denied' : call.errorCode === 'validation' ? 'validation' : 'tool_error',
     code: call.errorCode, at: call.at, epochMs: call.epochMs, tool: call.tool, toolCallId: call.toolCallId, correlation: call.correlation,
+    businessOutcome: call.businessOutcome,
     eventRef:eventReference(callMembers(call).at(-1)??call),
     ...(details ? {groupId:'tool:'+call.toolCallId,details:callMembers(call)} : {}),
   }));
@@ -228,15 +241,20 @@ export function collectErrors(events, calls = pairCalls(events), {details = fals
     if (CALL_KINDS.has(item.kind) && item.correlation.toolCallId) continue;
     const found = eventError(item,{fullContent});
     if (found) items.push({...found, at: item.at, epochMs: item.epochMs, kind: item.kind, source: item.source, correlation: item.correlation, sourceRef: item.sourceRef,eventRef:eventReference(item),
+      ...(typeof item.data?.tool === 'string' && {tool:item.data.tool}),
+      ...(Number.isInteger(item.data?.exitCode) && {exitCode:item.data.exitCode}),
+      ...(item.data?.stderrRecorded === true && {stderrRecorded:true}),
       ...(item.data?.exceptionRecordedInAudit!==undefined?{exceptionRecordedInAudit:item.data.exceptionRecordedInAudit,validationRecordedInAudit:item.data.validationRecordedInAudit,generationReferenceRecorded:item.data.generationReferenceRecorded}:{}),
       ...(details ? {groupId:item.correlation.toolCallId?'tool:'+item.correlation.toolCallId:eventReference(item),details:[item]} : {})});
   }
-  items.sort((a, b) => a.epochMs - b.epochMs);
+  const matching = items.filter(item => (!tools.length || tools.includes(item.tool))
+    && (!businessOnly || item.type === 'business_error' || item.businessOutcome === 'error'));
+  matching.sort((a, b) => a.epochMs - b.epochMs);
   const counts = {};
-  for (const item of items) counts[item.code] = (counts[item.code] ?? 0) + 1;
-  const attempts=new Set(items.filter(i=>i.correlation?.eventKey).map(i=>JSON.stringify([i.source,i.correlation.eventKey])));
-  return {items, counts,recordCount:items.length,correlationGroups:new Set(items.map(i=>i.correlation?.toolCallId?'tool:'+i.correlation.toolCallId:i.eventRef)).size,countBasis:'records',
-    businessAttemptCount:attempts.size,businessAttemptBasis:'source+explicit_eventKey',unkeyedErrorRecords:items.filter(i=>!i.correlation?.eventKey).length};
+  for (const item of matching) counts[item.code] = (counts[item.code] ?? 0) + 1;
+  const attempts=new Set(matching.filter(i=>i.correlation?.eventKey).map(i=>JSON.stringify([i.source,i.correlation.eventKey])));
+  return {items:matching, counts,recordCount:matching.length,correlationGroups:new Set(matching.map(i=>i.correlation?.toolCallId?'tool:'+i.correlation.toolCallId:i.eventRef)).size,countBasis:'records',
+    businessAttemptCount:attempts.size,businessAttemptBasis:'source+explicit_eventKey',unkeyedErrorRecords:matching.filter(i=>!i.correlation?.eventKey).length};
 }
 
 /** Per turn: denied tools (overreach attempts) and consecutive retries of the same tool after a failure. */
@@ -336,7 +354,10 @@ export function formatTurns({timeline, orphanEvents}, {full = false} = {}) {
     lines.push(`${localTime(item.epochMs)} 回合${item.runId || item.qqMessageId ? ` (${idsText({runId: item.runId, qqMessageId: item.qqMessageId})})` : ''}`);
     lines.push(`  用户：${clip(item.userText, 200, full)}`);
     for (const call of item.calls) lines.push(`  工具：${callSummary(call)}`);
-    for (const reply of item.replies) lines.push(`  回复：${clip(reply, 200, full)}`);
+    for (const [index, reply] of item.replies.entries()) {
+      const metrics = item.replyMetrics?.[index] ?? messageTextMetrics(reply);
+      lines.push(`  回复：${clip(reply, 200, full)}（${metrics.characters} 字${metrics.hasLongHash ? '，含长哈希' : ''}）`);
+    }
     if (item.outbound) lines.push(`  QQ 发出 ${item.outbound} 条`);
     if (item.aborted) lines.push('  （本回合中断）');
   }
@@ -346,7 +367,7 @@ export function formatTurns({timeline, orphanEvents}, {full = false} = {}) {
 
 export function formatErrors({items, counts}) {
   const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([code, count]) => `${code}×${count}`).join('，');
-  return [`按错误码：${summary || '无'}`, ...items.map((item) => `${localTime(item.epochMs)} [${item.type}] ${item.code} ${item.tool ?? item.kind}${idsText(item.correlation, ['runId', 'qqMessageId', 'toolCallId']) ? ` (${idsText(item.correlation, ['runId', 'qqMessageId', 'toolCallId'])})` : ''}`)];
+  return [`按错误码：${summary || '无'}`, ...items.map((item) => `${localTime(item.epochMs)} [${item.type}] ${item.code} ${item.tool ?? item.kind}${item.exitCode !== undefined ? ` 退出码=${item.exitCode}` : ''}${item.stderrRecorded ? ' 私有 stderr 已记录' : ''}${idsText(item.correlation, ['runId', 'qqMessageId', 'toolCallId']) ? ` (${idsText(item.correlation, ['runId', 'qqMessageId', 'toolCallId'])})` : ''}`)];
 }
 
 /** Text lists only flagged turns; the JSON view keeps every row. */

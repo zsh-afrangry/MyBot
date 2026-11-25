@@ -3,7 +3,8 @@
 const containers = new Set(['events', 'calls', 'timeline', 'turns', 'items', 'access', 'nestedToolCallIds',
   'denied', 'retries', 'failures', 'recoveries', 'clarificationRetries', 'correlation', 'data', 'summary', 'evidence',
   'diagnostics', 'functions', 'schemas', 'tools', 'fingerprints', 'targetResults', 'modelTurns', 'models', 'usage', 'sources', 'settings', 'ids', 'contextEvents',
-  'nodes','node','detail','details','references','links','sourceStatus','issues','backgroundRequests','backgroundUsage','feedback','notification']);
+  'nodes','node','detail','details','references','links','sourceStatus','issues','backgroundRequests','backgroundUsage','feedback','notification',
+  'inboundMetrics', 'replyMetrics']);
 const identifiers = new Set(['id', 'receiptId', 'sessionId', 'sessionKey', 'session', 'runId', 'traceId', 'spanId', 'parentSpanId',
   'qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'taskId', 'conversationId',
   'senderId', 'recipientId', 'eventKey', 'draftId', 'grantId', 'itemId', 'confirmationMessageId', 'sourceMessageId', 'groupId',
@@ -20,7 +21,8 @@ const facts = new Set(['schemaVersion', 'epochMs', 'durationMs', 'count', 'total
   'part', 'parts', 'attempts', 'failures', 'outbound', 'errors', 'denied', 'aborted', 'pid', 'quoteLoaded', 'replyToAvailableToAgent',
   'replyToIsQuote', 'isTailDispatch', 'loadedSurfaceKnown', 'activeProcessVerified', 'createdAtMs', 'updatedAtMs', 'nextRunAtMs', 'lastRunAtMs', 'presentationOrder',
   'createdAtUtc', 'updatedAtUtc', 'committedAtUtc', 'expiresAtUtc', 'issuedAtUtc', 'consumedAtUtc', 'presentedAtUtc', 'sentAtUtc',
-  'scheduledAtUtc', 'dispatchedAtUtc', 'deliveredAtUtc', 'version', 'expectedVersion', 'generation', 'revision', 'revisionBefore', 'revisionAfter', 'summaries', 'bytes', 'nameVersion', 'available', 'metadataOnly', 'totalRows', 'hiddenKnown', 'failureRate', 'averageDurationMs', 'measured', 'startedAtMs', 'finishedAtMs', 'exitCodeAvailable', 'exitCode','historicalRecord','historyAvailable','generationSucceeded','notificationDelivered','listBodyPresent','bodyPresent', 'known', 'usageAvailable', 'input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens', 'inputTokens', 'outputTokens', 'fallbackKnown', 'cacheHit', 'stale', 'resultCount', 'missing', 'compacted', 'tokensBefore', 'tokensAfter', 'summaryChars']);
+  'scheduledAtUtc', 'dispatchedAtUtc', 'deliveredAtUtc', 'version', 'expectedVersion', 'generation', 'revision', 'revisionBefore', 'revisionAfter', 'summaries', 'bytes', 'nameVersion', 'available', 'metadataOnly', 'totalRows', 'hiddenKnown', 'failureRate', 'averageDurationMs', 'measured', 'startedAtMs', 'finishedAtMs', 'exitCodeAvailable', 'exitCode','historicalRecord','historyAvailable','generationSucceeded','notificationDelivered','listBodyPresent','bodyPresent', 'known', 'usageAvailable', 'input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens', 'inputTokens', 'outputTokens', 'fallbackKnown', 'cacheHit', 'stale', 'resultCount', 'missing', 'compacted', 'tokensBefore', 'tokensAfter', 'summaryChars',
+  'characters', 'hasLongHash', 'stderrRecorded']);
 // Summary is opt-in presentation, not an authorization boundary. Preserve
 // identifiers/codes verbatim: Unicode, slashes and spaces are valid diagnostics.
 const identifier = value => typeof value === 'string';

@@ -593,6 +593,15 @@ export function readChannelDelivery(file, from, to, options = {}) {
         data: {ledgerId: row.id, status: row.status, snapshotOfCurrentState: true, ...feedback},
         sourceRef: sourceRef(file, 0, row.delivery_key ? {table:'qq_reply_parts',id:row.id} : {table:'outbound'})});
     });
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbound'").get()) {
+      const failed = db.prepare("SELECT id, at FROM inbound WHERE status='failed' AND at BETWEEN ? AND ?");
+      for (const row of failed.iterate(from, to)) {
+        events.push(event({at: row.at, source: 'channel-delivery', kind: 'qq.inbound_failed',
+          correlation: correlationFrom({qqMessageId: row.id}),
+          data: {status: 'failed', code: 'qq_inbound_failed', snapshotOfCurrentState: true},
+          sourceRef: sourceRef(file, 0, {table: 'inbound', id: row.id})}));
+      }
+    }
     for (const image of readImageFeedback(db, from, to, options.messageId)) {
       events.push(event({...image, source: 'channel-delivery', kind: 'qq.image_feedback',
         sourceRef: sourceRef(file, 0, {table: 'qq_image_feedback', id: image.correlation.eventKey})}));

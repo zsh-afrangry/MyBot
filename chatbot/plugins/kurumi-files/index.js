@@ -134,7 +134,7 @@ export function createFilesPlugin(dependencies = {}) {
       const toolTrace = createToolTrace([FILES_TOOL, LEASE_TOOL]);
       if (typeof api.on === 'function') toolTrace.attach(api);
 
-      let filesStore, leaseStore, executeFiles, executeLease, unregisterFiles, unregisterLease;
+      let filesStore, leaseStore, executeFiles, executeLease, unregisterFiles, unregisterLease, trace;
 
       if (full) {
         api.registerService({
@@ -146,7 +146,7 @@ export function createFilesPlugin(dependencies = {}) {
               stateRoot,
               verifyRoots: dependencies.verifyRoots !== false,
             });
-            const trace = dependencies.trace ?? createRuntimeTraceSink('trace-events.jsonl', {stateRoot}).emit;
+            trace = dependencies.trace ?? createRuntimeTraceSink('trace-events.jsonl', {stateRoot}).emit;
             filesStore = new FilesStore(stateRoot, () => validateFilesConfig(readPluginCfg(), {
               stateRoot,
               verifyRoots: dependencies.verifyRoots !== false,
@@ -227,9 +227,10 @@ export function createFilesPlugin(dependencies = {}) {
           ].join(' '),
           parameters: filesParameters,
           async execute(callId, args, signal) {
+            let request;
             try {
               const config = ctx.getRuntimeConfig?.() ?? currentConfig();
-              const request = ownerFilesInvocation(ctx, config, FILES_TOOL, args, signal);
+              request = ownerFilesInvocation(ctx, config, FILES_TOOL, args, signal);
               if (!executeFiles) throw new FilesError('files_unavailable');
               const runId = toolTrace.resolve(ctx, callId, FILES_TOOL);
               request.correlation = {
@@ -240,6 +241,10 @@ export function createFilesPlugin(dependencies = {}) {
               };
               return json(await executeFiles(args, config, request));
             } catch (error) {
+              if (error instanceof ScopedLeaseError && error.code === 'lease_quota_exceeded' && request?.correlation) {
+                trace?.({source: 'files', kind: 'lease.exhausted', correlation: request.correlation,
+                  data: {status: 'failed', code: error.code, tool: FILES_TOOL}});
+              }
               return handleKnownError(error, signal, 'files_unavailable', api, 'File operation failed');
             }
           },
