@@ -54,3 +54,19 @@ test('rejects mismatched parts, preserves challenges, and checks cancellation af
     return connector.read(id);
   }}).read(url, {signal: controller.signal}), {name: 'AbortError'});
 });
+
+test('autonomous selection can stop, must use a listed video and cites actual evidence', async () => {
+  const {exploreMedia} = await import('../../plugins/kurumi-media/explore.js');
+  const media = createMediaService(mediaFixture());
+  assert.equal((await exploreMedia({media, decide: async () => null})).status, 'silent');
+  await assert.rejects(exploreMedia({media, decide: async () => restrictedId}), {code: 'invalid_selection'});
+  await assert.rejects(exploreMedia({media, decide: async stage => stage === 'select' ? videoId : {
+    observation: subtitleFact, evidenceId: 'invented',
+  }}), {code: 'invalid_evidence_reference'});
+  for (const [id, observation, kind] of [[videoId, subtitleFact, 'subtitle'], [visualId, visualFact, 'visual']]) {
+    const result = await exploreMedia({media, decide: async stage => stage === 'select' ? id : {observation, evidenceId: 'e1'}});
+    assert.equal(result.evidence[0].kind, kind);
+    assert(!result.video.description.includes(observation));
+    assert.equal(result.decision.observation, observation);
+  }
+});
