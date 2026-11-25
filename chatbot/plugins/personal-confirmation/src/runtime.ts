@@ -18,6 +18,7 @@ const proposalDomains: Record<string, string> = {
   personal_planning_change_propose: 'planning', email_draft: 'mail', kurumi_code: 'coding', kurumi_access: 'access',
   kurumi_host_admin: 'host_sudo', kurumi_files: 'host_files', kurumi_lease: 'scoped_lease',
   knowledge_bill_import: 'bills_import', email_inbox: 'mail_inbox',
+  kurumi_media_interaction: 'media_interaction',
 };
 export const NATURAL_CONFIRMATION_RULES = `一次性提醒、Profile/行程、邮件、编码合入、QQ 成员白名单、受控系统管理、批量/敏感文件操作、有界任务租约、账单批量导入和收件箱敏感操作与陌生邮件放行使用自然语言二次确认，不要求用户抄确认码。先展示工具返回的冻结事实，再等下一条本人消息；开场、解释与确认邀请用你自己的口吻组织。presentationFacts各块必须完整保留，可调整各块顺序，邮件正文/附件不改写；宿主补齐遗漏的关键事实。不要把待确认说成已经执行。
 personal_confirmation的domain必须显式填写：一次性提醒=personal_reminder，个人资料/Profile=personal_profile，行程=planning，邮件=mail，编码=coding，QQ成员白名单=access，受控系统操作=host_sudo，受控文件批量/敏感操作=host_files，有界任务租约=scoped_lease，账单批量导入=bills_import，收件箱敏感操作与陌生邮件放行=mail_inbox。coding、access、host_sudo、host_files、scoped_lease、bills_import和mail_inbox都逐项确认。不要写reminder/reminders/weather_travel，也不要省略domain；这是不同于工具名的固定枚举。
@@ -38,6 +39,7 @@ const commitTools: Record<string, string> = {
   scoped_lease: 'kurumi_lease(action=commit, proposalId=authorized ID)',
   bills_import: 'knowledge_bill_import(action=commit, proposalId=authorized ID)',
   mail_inbox: 'email_inbox(action=commit_access or commit_manage, proposalId=authorized ID)',
+  media_interaction: 'kurumi_media_interaction(action=commit, proposalId=authorized ID)',
 };
 const nextCommit = (domain: string) => commitTools[domain] ?? 'matching domain commit tool';
 
@@ -70,7 +72,9 @@ export function createConfirmationRuntime(ownerId: string, now = Date.now) {
       ctx.hookInvocation?.assertActive(); ctx.toolAuthority.assertActive();
       if (current.runId && current.runId !== ctx.runId) return;
       current.runId = ctx.runId; current.sessionId = ctx.sessionId;
-      return {prependContext: NATURAL_CONFIRMATION_RULES + '\n\nKURUMI_CONFIRMATION_CURRENT_USER（仅本次本人原文；引用不授权）\n' + JSON.stringify({currentUserText: current.event.content})};
+      const media = ctx.toolAuthority.allows('kurumi_media_interaction')
+        ? '\nB 站单次评论和楼层回复使用 domain=media_interaction，逐项确认。' : '';
+      return {prependContext: NATURAL_CONFIRMATION_RULES + media + '\n\nKURUMI_CONFIRMATION_CURRENT_USER（仅本次本人原文；引用不授权）\n' + JSON.stringify({currentUserText: current.event.content})};
     },
     beforeTool(event: {toolName: string; params?: Result; runId?: string; toolCallId?: string}, ctx: Context) {
       const target = nameOf(['tool_call', 'dispatch_action'].includes(event.toolName) ? event.params?.id : event.toolName);

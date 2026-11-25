@@ -1,5 +1,8 @@
 export const MEDIA_TOOL = 'kurumi_media';
+export const MEDIA_WRITE_TOOL = 'kurumi_media_interaction';
+export const MEDIA_CONFIRMATION_DOMAIN = 'media_interaction';
 export const VIDEO_ID = /^BV[0-9A-Za-z]{10}$/u;
+export const isMediaToken = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(value);
 export const SHORT_HOST = 'b23.tv';
 const VIDEO_HOST = 'www.bilibili.com';
 

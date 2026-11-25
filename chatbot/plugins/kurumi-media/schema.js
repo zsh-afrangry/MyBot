@@ -1,3 +1,4 @@
+export const schema = `
 CREATE TABLE IF NOT EXISTS media_window (
   account TEXT NOT NULL,
   window_start INTEGER NOT NULL,
@@ -16,3 +17,10 @@ CREATE TABLE IF NOT EXISTS media_interaction (
   PRIMARY KEY (account, operation)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS media_interaction_budget ON media_interaction(account, day);
+CREATE TABLE IF NOT EXISTS media_proposal (
+  id TEXT PRIMARY KEY,
+  plan TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  receipt TEXT
+) STRICT;
+`;

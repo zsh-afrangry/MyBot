@@ -85,9 +85,9 @@ const scenarios = {
     workload:'真实隔离网关与鉴权网站读取已确认所在地；网页选点独立',
     requires:['KnowledgeMap FastAPI test environment'], timeoutMs:90000},
   'bilibili-links': {target: 'isolated', file: 'media/acceptance-link-host.mjs',
-    workload: 'B 站链接、分 P、内容来源和受限状态的 OneBot 往返', timeoutMs: 250000},
+    workload: 'B 站链接、分 P、内容来源及主人确认互动的 OneBot 往返', timeoutMs: 250000},
   'bilibili-autonomy': {target: 'isolated', file: 'media/acceptance-autonomy.mjs',
-    workload: 'B 站自主选片、理解、评论与回复、限额、重启及撤权', timeoutMs: 90000, modelTimeoutMs: 480000},
+    workload: 'B 站自主选片、理解、评论与回复、限额、重启及撤权', timeoutMs: 90000, modelTimeoutMs: 480000, explicitModelOnly: true},
   media: {target: 'isolated', file: 'acceptance/acceptance-media-host.mjs',
     workload: '引用、图片、PDF 和单次回传', requires: ['Poppler', 'Bubblewrap'], timeoutMs: 90000},
   'scope-proof': {target: 'isolated', file: 'acceptance/acceptance-scope-host.mjs', workload: '同进程作用域技术验证', timeoutMs: 90000},
@@ -98,7 +98,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated [--scenario ID] [
 node chatbot/scripts/scenario-acceptance.mjs --target production [--scenario deployment] [--out PATH]
 
 --out 须位于仓库的 test-output/ 内，是尚不存在的报告文件。
---model 调用真实模型；不指定场景时运行全部支持真实模型的代表场景（含提醒到点）。
+--model 调用真实模型；不指定场景时运行代表场景（含提醒到点）。bilibili-autonomy 的模型验收须显式指定场景。
 --due 只运行确认、Cron 到点及回执场景。--live 仅用于 --model 的 web-dialogue，调用真实 Tavily 和公共网页。
 --diagnostic-fault 用于复现独立场景的受控失败：confirmation 可用 gateway-start 或 reminder-lookup，bills-feedback 可用 bills-assertion，host-admin 可用 host-fixture。
 生产目标目前只覆盖只读部署核验。`;
@@ -295,7 +295,8 @@ try {
         process.on('SIGTERM', stop);
         try {
           const selected = args.scenario ? [args.scenario] : Object.keys(scenarios)
-            .filter(id => scenarios[id].target === 'isolated' && (!args.model || scenarios[id].modelTimeoutMs));
+            .filter(id => scenarios[id].target === 'isolated'
+              && (!args.model || (scenarios[id].modelTimeoutMs && !scenarios[id].explicitModelOnly)));
           report.selected = selected;
           for (const id of selected) {
             if (controller.signal.aborted) break;

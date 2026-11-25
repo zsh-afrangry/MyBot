@@ -6,7 +6,7 @@ import { createConfirmationRuntime, type ConfirmationArguments } from './runtime
 
 // Narrow host-hook compatibility surface; the installed host has these public hooks.
 type HookApi = OpenClawPluginApi & {on(name: string, callback: (...args: any[]) => unknown, options?: Record<string, unknown>): void};
-const domains = ['personal_reminder', 'personal_profile', 'planning', 'mail', 'coding', 'access', 'host_sudo', 'host_files', 'scoped_lease', 'bills_import', 'mail_inbox'];
+const domains = ['personal_reminder', 'personal_profile', 'planning', 'mail', 'coding', 'access', 'host_sudo', 'host_files', 'scoped_lease', 'bills_import', 'mail_inbox', 'media_interaction'];
 const parameters = {
   type: 'object', additionalProperties: false, required: ['action', 'domain'],
   properties: {

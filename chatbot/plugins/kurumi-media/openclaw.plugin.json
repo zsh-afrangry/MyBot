@@ -3,7 +3,10 @@
   "name": "Kurumi media",
   "description": "Owner-only media discovery and evidence-based reading",
   "activation": {"onStartup": true},
-  "contracts": {"tools": ["kurumi_media"]},
-  "toolMetadata": {"kurumi_media": {"optional": true, "replaySafe": true}},
+  "contracts": {"tools": ["kurumi_media", "kurumi_media_interaction"]},
+  "toolMetadata": {
+    "kurumi_media": {"optional": true, "replaySafe": true},
+    "kurumi_media_interaction": {"optional": true}
+  },
   "configSchema": {"type": "object", "additionalProperties": false}
 }

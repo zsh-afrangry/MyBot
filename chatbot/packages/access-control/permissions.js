@@ -12,7 +12,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'reminders.read', 'reminders.manage', 'reminder-list.read', 'reminder-list.manage', 'reminder-list.schedule',
   'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.code', 'tasks.research', 'tasks.read',
   'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'files.read', 'files.manage', 'lease.read', 'lease.manage', 'logs.read',
-  'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read',
+  'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
 ]);
 export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMISSIONS]);
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
@@ -37,6 +37,7 @@ const CONFIRMATION = {
   access: ['access.manage', 'access.manage'], host_sudo: ['host.sudo.read', 'host.sudo.manage'],
   host_files: ['files.read', 'files.manage'], scoped_lease: ['lease.read', 'lease.manage'],
   bills_import: ['bills.read', 'bills.manage'], mail_inbox: ['mail.inbox.read', 'mail.inbox.manage'],
+  media_interaction: ['media.interact', 'media.interact'],
 };
 
 function actions(groups, fallback) {
@@ -48,7 +49,8 @@ function actions(groups, fallback) {
 }
 
 const POLICIES = {
-  kurumi_media: actions({'media.read': ['read', 'discover']}),
+  kurumi_media: actions({'media.read': ['read', 'discover', 'discussion']}),
+  kurumi_media_interaction: actions({'media.interact': ['propose', 'commit']}),
   email_outbox: actions({'mail.history': [undefined, null, 'list', 'audit', 'receipt', 'cancel']}),
   email_inbox: actions({
     'mail.inbox.read': ['folders', 'list', 'search', 'read', 'status', 'propose_access'],

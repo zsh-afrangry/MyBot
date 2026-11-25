@@ -1,8 +1,6 @@
 import {createHash} from 'node:crypto';
-import {MediaError, VIDEO_ID} from './policy.js';
+import {isMediaToken as isToken, MediaError, VIDEO_ID} from './policy.js';
 
-const TOKEN = /^[a-zA-Z0-9_-]{1,96}$/u;
-const isToken = value => typeof value === 'string' && TOKEN.test(value);
 const isVideo = value => typeof value === 'string' && VIDEO_ID.test(value);
 const VALID_RECEIPTS = new Set(['accepted', 'visible', 'pending_review', 'failed', 'unknown']);
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -39,13 +37,6 @@ export function readReplyNotifications(value, account, allowedVideos) {
 
 export function createInteractionService({connector, store, getGrant, now = Date.now, emit = () => {}}) {
   const trace = (data) => { try {emit(data);} catch {} };
-  async function verifyAccount(account, signal) {
-    signal?.throwIfAborted();
-    const state = await connector.account({signal});
-    signal?.throwIfAborted();
-    if (state?.status !== 'ready') throw new MediaError('account_unavailable');
-    if (state.account !== account) throw new MediaError('account_mismatch');
-  }
   function verifyGrant(grant, verify) {
     verify?.();
     const current = getGrant();
@@ -54,7 +45,7 @@ export function createInteractionService({connector, store, getGrant, now = Date
   return {
     async notifications(grant, {signal, verify} = {}) {
       verifyGrant(grant, verify);
-      await verifyAccount(grant.account, signal);
+      await verifyMediaAccount(connector, grant.account, signal);
       const rows = await connector.notifications({account: grant.account, signal});
       signal?.throwIfAborted();
       verifyGrant(grant, verify);
@@ -68,7 +59,7 @@ export function createInteractionService({connector, store, getGrant, now = Date
           || (action === 'reply' ? !isToken(parent) || !isToken(eventId) : parent != null || eventId != null)) {
         throw new MediaError('interaction_not_authorized');
       }
-      await verifyAccount(grant.account, signal);
+      await verifyMediaAccount(connector, grant.account, signal);
       signal?.throwIfAborted();
       verifyGrant(grant, verify);
       if (action === 'reply') {
@@ -84,34 +75,47 @@ export function createInteractionService({connector, store, getGrant, now = Date
       const reserved = store.reserve({...request, operation, windowStart, day, dailyLimit: grant.dailyLimit});
       let result = reserved;
       if (reserved.status === 'reserved') {
-        // The durable reservation starts unknown. Failure or exit after dispatch never permits retransmission.
-        try {
-          const checkCurrent = () => { signal?.throwIfAborted(); verifyGrant(grant, verify); };
-          checkCurrent();
-          const raw = await connector.send(request, {signal, checkCurrent});
-          result = receiptFor(raw, request);
-        } catch {
-          result = {status: 'unknown'};
-        }
-        // Preserve a verified identifier before a second network call. A read
-        // failure cannot erase evidence recorded at the dispatch boundary.
-        store.finish(grant.account, operation, result);
-        if (result.commentId) {
-          const {commentId} = result;
-          try {
-            const readback = await connector.readComment({account: request.account, id, commentId}, {signal});
-            result = {...receiptFor(readback, request, commentId), commentId};
-          } catch {
-            result = {status: 'unknown', commentId};
-          }
-          store.finish(grant.account, operation, result);
-        }
+        const checkCurrent = () => { signal?.throwIfAborted(); verifyGrant(grant, verify); };
+        result = await dispatchInteraction({connector, request, signal, checkCurrent,
+          record: receipt => store.finish(grant.account, operation, receipt)});
       }
-      trace({kind: 'media.interaction', runId, action, bvid: id, parent: parent ?? undefined,
+      trace({kind: 'media.interaction', runId, action, bvid: id, parentId: parent ?? undefined,
         status: result.status, commentId: result.commentId});
       return result;
     },
   };
+}
+
+export async function verifyMediaAccount(connector, account, signal) {
+  signal?.throwIfAborted();
+  const state = await connector.account({signal});
+  signal?.throwIfAborted();
+  if (state?.status !== 'ready') throw new MediaError('account_unavailable');
+  if (state.account !== account) throw new MediaError('account_mismatch');
+}
+
+// The caller durably reserves the operation before dispatch. Preserve a verified
+// identifier before readback so an interrupted read cannot lose it.
+export async function dispatchInteraction({connector, request, signal, checkCurrent, record}) {
+  let receipt;
+  try {
+    checkCurrent();
+    receipt = receiptFor(await connector.send(request, {signal, checkCurrent}), request);
+  } catch {
+    receipt = {status: 'unknown'};
+  }
+  record(receipt);
+  if (!receipt.commentId) return receipt;
+  const {account, id} = request;
+  const {commentId} = receipt;
+  try {
+    const row = await connector.readComment({account, id, commentId}, {signal});
+    receipt = {...receiptFor(row, request, commentId), commentId};
+  } catch {
+    receipt = {status: 'unknown', commentId};
+  }
+  record(receipt);
+  return receipt;
 }
 
 function receiptFor(row, request, commentId) {

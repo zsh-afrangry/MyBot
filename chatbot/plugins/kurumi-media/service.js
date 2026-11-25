@@ -1,4 +1,4 @@
-import {MediaError, READ_FAILURES, readEvidence, videoLink, videoRef} from './policy.js';
+import {isMediaToken, MediaError, READ_FAILURES, readEvidence, videoLink, videoRef} from './policy.js';
 
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const unavailable = reason => ({status: 'unavailable', reason});
@@ -6,6 +6,7 @@ const closedConnector = {
   async resolveShort() { return unavailable('provider_unavailable'); },
   async discover() { return unavailable('provider_unavailable'); },
   async read() { return unavailable('provider_unavailable'); },
+  async discussion() { return unavailable('provider_unavailable'); },
 };
 
 export function createMediaService(connector = closedConnector) {
@@ -19,6 +20,28 @@ export function createMediaService(connector = closedConnector) {
     return videoLink(result.location, {short: false});
   }
   return {
+    async discussion(url, {parent, signal} = {}) {
+      if (parent !== undefined && !isMediaToken(parent)) throw new MediaError('invalid_floor');
+      signal?.throwIfAborted();
+      const video = await resolve(url, {signal});
+      signal?.throwIfAborted();
+      if (!connector.discussion) return unavailable('provider_unavailable');
+      const result = await connector.discussion({id: video.id, parent, signal});
+      signal?.throwIfAborted();
+      checkResult(result);
+      if (result.status === 'unavailable') return unavailable(result.reason);
+      if (result.id !== video.id || !Array.isArray(result.items) || result.items.length > 30) {
+        throw new MediaError('invalid_response');
+      }
+      const seen = new Set();
+      const items = result.items.map(row => {
+        if (!isMediaToken(row?.id) || seen.has(row.id) || (parent !== undefined && row.id !== parent)
+            || !text(row.author, 100) || !text(row.text, 1000)) throw new MediaError('invalid_response');
+        seen.add(row.id);
+        return {id: row.id, author: text(row.author, 100), text: text(row.text, 1000)};
+      });
+      return {status: 'listed', video, items};
+    },
     async read(url, {signal} = {}) {
       const options = {signal};
       signal?.throwIfAborted();

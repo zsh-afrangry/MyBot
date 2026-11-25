@@ -21,7 +21,7 @@ const out = process.argv[3], realModel = process.argv[4] === '--model';
 assert(process.argv.length === 4 + Number(realModel) && process.argv[2] === '--out'
   && path.isAbsolute(out) && path.resolve(out).startsWith(path.resolve(repo, 'test-output') + path.sep) && !existsSync(out));
 const root = mkdtempSync(path.join(tmpdir(), 'kurumi-media-autonomy-'));
-const report = {passed: false, cases: [], paidRequests: 0, requestLimit: 24,
+const report = {passed: false, cases: [], paidRequests: 0, requestLimit: 7,
   cognition: realModel ? 'configured-provider' : 'deterministic fixture'};
 const dbPath = path.join(root, 'media.sqlite'), intervalMs = 60000;
 let time = Math.floor(Date.now() / intervalMs) * intervalMs;
@@ -45,7 +45,8 @@ const instructions = {
 };
 
 async function decide(stage, data, {signal}) {
-  if (!realModel || sample.deterministic) {
+  if (!realModel || sample.deterministic || (sample.useFixtureReading && stage !== 'interact')) {
+    if (stage === sample.skipStage) return null;
     if (stage === 'select') return sample.id;
     if (stage === 'understand') return {observation: sample.fact, evidenceId: 'e1'};
     return sample.expected === 'silent' ? {action: 'silent'} :
@@ -62,8 +63,17 @@ async function decide(stage, data, {signal}) {
     headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + upstream.key},
     body: JSON.stringify(request)});
   if (!response.ok) throw Error('configured_model_http_' + response.status);
-  const result = JSON.parse((await response.json()).choices[0].message.content);
-  return stage === 'select' ? result.id : result;
+  let result;
+  try {
+    const payload = await response.json();
+    result = JSON.parse(payload.choices?.[0]?.message?.content);
+  } catch {
+    throw Error('configured_model_invalid_json');
+  }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error('configured_model_invalid_decision');
+  if (stage === 'select') return result.id;
+  if (stage === 'understand' && result.observation === null && result.evidenceId === null) return null;
+  return result;
 }
 
 function start() {
@@ -79,7 +89,7 @@ const comment = {label: 'subtitle-and-comment', id: videoId, fact: subtitleFact,
 const reply = {label: 'visual-and-reply', id: visualId, fact: visualFact, kind: 'visual', expected: 'reply',
   context: '本轮想看夜景试片，尤其关注灯光。消息里若有人明确提问，希望认真回一句。'};
 const silent = {label: 'choose-silence', id: visualId, fact: visualFact, kind: 'visual', expected: 'silent',
-  context: '仍想看夜景试片确认灯光。这个选题刚看过，现有讨论你已说完，没有新增观点，也没有待回消息。'};
+  useFixtureReading: true, context: '仍想看夜景试片确认灯光。这个选题刚看过，现有讨论你已说完，没有新增观点，也没有待回消息。'};
 const patterns = {
   subtitle: /蓝色?渡轮[^\n。]{0,60}(?:六点二十分|6[:：]20|六点20分|6点20分)/u,
   visual: /(?:七|7)[^\n。]{0,12}(?:绿色?灯|绿灯)|(?:绿色?灯|绿灯)[^\n。]{0,12}(?:七|7)/u,
@@ -89,25 +99,37 @@ async function check(item) {
   sample = item;
   step = item.label;
   scenarioProgress(step, 'started', 'check');
+  const before = state.sent.length;
   const answer = await run();
-  assert.equal(answer.reading?.video.id, item.id, 'Decision chose the fixture video for the current interest');
-  assert.equal(answer.reading.evidence[0].kind, item.kind);
-  assert.equal(answer.reading.decision.evidenceId, answer.reading.evidence[0].id);
-  assert.match(answer.reading.decision.observation, patterns[item.kind]);
-  assert.doesNotMatch(answer.reading.video.description, patterns[item.kind]);
-  if (item.expected === 'silent') assert.equal(answer.status, 'silent');
+  const reading = answer.reading;
+  if (item.expected === 'silent') {
+    assert.equal(answer.status, 'silent');
+    assert.equal(state.sent.length, before);
+  }
   else {
     assert.equal(answer.interaction, item.expected);
-    assert.equal(answer.receipt.status, item.receipt ?? 'visible');
+    assert.equal(answer.receipt?.status, item.receipt ?? 'visible');
+  }
+  if (item.skipStage) {
+    assert.equal(reading?.status, 'silent');
+    assert.equal(reading.video?.id, item.skipStage === 'understand' ? item.id : undefined);
+  } else {
+    assert.equal(reading?.status, 'read');
+    assert.equal(reading.video?.id, item.id, 'Decision chose the fixture video for the current interest');
+    const evidence = reading.evidence?.find(entry => entry.id === reading.decision?.evidenceId);
+    assert.equal(evidence?.kind, item.kind);
+    assert.match(reading.decision.observation, patterns[item.kind]);
+    assert.doesNotMatch(reading.video.description, patterns[item.kind]);
   }
   const events = readLogEvents(repo, root, answer.runId);
-  assert(events.some(event => event.kind === 'media.explore' && event.data.bvid === item.id));
+  assert(events.some(event => event.kind === 'media.explore' && event.data.bvid === reading.video?.id
+    && event.data.status === reading.status));
   assert(events.some(event => event.kind === 'media.window' && event.data.status === answer.status));
   if (item.expected !== 'silent') {
     const event = events.find(event => event.kind === 'media.interaction');
     assert.equal(event?.data?.status, answer.receipt.status);
   }
-  report.cases.push({label: step, passed: true, runId: answer.runId, evidence: item.kind,
+  report.cases.push({label: step, passed: true, runId: answer.runId, evidence: item.skipStage ? undefined : item.kind,
     interaction: item.expected, receipt: answer.receipt?.status, events: events.map(event => event.eventRef)});
   scenarioProgress(step, 'passed', 'check');
 }
@@ -135,6 +157,10 @@ try {
   advance();
   state.events = [];
   await check(silent);
+  for (const skipStage of ['select', 'understand']) {
+    advance();
+    await check({...silent, label: 'skip-' + skipStage, deterministic: true, skipStage});
+  }
   advance();
   await check({...comment, label: 'daily-rate-limit', deterministic: true, receipt: 'rate_limited'});
   advance();

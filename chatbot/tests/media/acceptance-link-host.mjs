@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {compileAccessConfig} from '../../packages/access-control/config.js';
 import {readLogEvents} from './log-evidence.mjs';
@@ -43,8 +44,22 @@ function complete(response, request, message) {
 
 async function respond(req, res) {
   try {
-    assert(active && ++report.requests <= 30, 'Unexpected model request');
+    assert(active && ++report.requests <= 40, 'Unexpected model request');
     const request = await readFixtureJson(req);
+    if (active.tools) {
+      const prior = active.tools[active.calls - 1];
+      if (prior) {
+        const content = request.messages.findLast(message => message.role === 'tool')?.content;
+        const result = JSON.parse(typeof content === 'string' ? content : content?.[0]?.text);
+        prior.check(result);
+      }
+      const next = active.tools[active.calls++];
+      if (!next) return complete(res, request, {role: 'assistant', content: active.reply()});
+      return complete(res, request, {role: 'assistant', content: null, tool_calls: [{
+        id: 'media_call_' + report.requests, type: 'function',
+        function: {name: next.name, arguments: JSON.stringify(next.args())},
+      }]});
+    }
     if (active.calls++ === 0) return complete(res, request, {role: 'assistant', content: null, tool_calls: [{
       id: 'media_call_' + report.requests, type: 'function',
       function: {name: 'kurumi_media', arguments: JSON.stringify({action: 'read', url: active.url})},
@@ -68,8 +83,11 @@ try {
   const pluginUrl = pathToFileURL(path.join(plugin, 'index.js')).href;
   const fixtureUrl = new URL('./fixture.mjs', import.meta.url).href;
   const runId = randomBytes(16).toString('hex');
+  const dbPath = path.join(root, 'media.sqlite');
   fs.writeFileSync(path.join(fixturePlugin, 'index.js'), 'import {createMediaPlugin} from ' + JSON.stringify(pluginUrl)
-    + '; import {mediaFixture} from ' + JSON.stringify(fixtureUrl) + '; export default createMediaPlugin({connector:mediaFixture(),'
+    + '; import {mediaFixture,interactionFixture} from ' + JSON.stringify(fixtureUrl)
+    + '; export default createMediaPlugin({connector:{...mediaFixture(),...interactionFixture().connector},'
+    + 'ownerInteraction:{dbPath:' + JSON.stringify(dbPath) + ',getPolicy:()=>({enabled:true,account:"kurumi-test",revision:"v1"})},'
     + 'scheduleFactory:({media,emit})=>({getControl:()=>({enabled:true,intervalMs:60000}),'
     + 'async runWindow({signal}){const result=await media.discover({signal});emit({source:"media",kind:"media.timer",'
     + 'correlation:{runId:' + JSON.stringify(runId) + '},data:{status:result.status,candidateCount:result.items?.length}});}})});');
@@ -79,20 +97,22 @@ try {
   model = http.createServer(respond).listen(0, '127.0.0.1');
   await once(model, 'listening');
   const policy = ownerPolicy(owner);
-  const names = ['kurumi-qq', 'kurumi-media'];
+  const names = ['kurumi-qq', 'kurumi-media', 'personal-confirmation'];
   const config = withHostControl(compileAccessConfig({
     models: {catalogRefresh: {enabled: false}, providers: {fixture: {
       baseUrl: 'http://127.0.0.1:' + model.address().port + '/v1', api: 'openai-completions', apiKey: 'synthetic',
       models: [{id: 'fixture', name: 'fixture', reasoning: false, input: ['text'], contextWindow: FIXTURE_CONTEXT_WINDOW, maxTokens: 1200}],
     }}},
     agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model: {primary: 'fixture/fixture'},
-    }, entries: {main: {workspace, tools: {profile: 'full', allow: ['kurumi_media']}}}},
+    }, entries: {main: {workspace, tools: {profile: 'full', allow: ['kurumi_media', 'kurumi_media_interaction', 'personal_confirmation']}}}},
     channels: {'kurumi-qq': {enabled: true, httpUrl: peer.httpUrl, wsUrl: peer.wsUrl,
       httpTokenFile: path.join(root, 'token'), wsTokenFile: path.join(root, 'token'), stateDir: channel,
       mediaRoot: path.join(root, 'media'), testIngress: false, inboundDebounceMs: 200,
       inboundDebounceMaxWaitMs: 1000, dailySendLimit: 50, segmentDelayMs: 0}},
-    plugins: {allow: names, load: {paths: [path.join(repo, 'chatbot/plugins/kurumi-qq'), fixturePlugin]},
-      entries: {'kurumi-qq': {enabled: true}, 'kurumi-media': {enabled: true}}, slots: {memory: 'none'}},
+    plugins: {allow: names, load: {paths: [path.join(repo, 'chatbot/plugins/kurumi-qq'), fixturePlugin,
+      path.join(repo, 'chatbot/plugins/personal-confirmation')]}, entries: {'kurumi-qq': {enabled: true},
+      'kurumi-media': {enabled: true}, 'personal-confirmation': {enabled: true, hooks: {allowConversationAccess: true}}},
+    slots: {memory: 'none'}},
     session: {dmScope: 'per-channel-peer'}, cron: {enabled: false}, update: {checkOnStart: false},
     tools: {toolSearch: false, codeMode: false, deny: ['read', 'write', 'edit', 'exec', 'process', 'message', 'sessions_spawn']},
     logging: {file: path.join(root, 'runtime.log')},
@@ -119,25 +139,70 @@ try {
     {id: 'challenge', url: url('BV0000000000'), expected: 'challenge', reply: '站点要求验证，暂时读不到视频。', bvid: 'BV0000000000', part: 1},
     {id: 'invalid', url: 'https://b23.tv/outside', expected: 'invalid_link', reply: '这个链接没有指向有效的 B 站视频。'},
   ];
-  for (const sample of cases) {
-    step = sample.id;
-    scenarioProgress(step, 'started', 'check');
-    active = {...sample, calls: 0};
+  async function turn(input) {
     const start = Date.now(), before = peer.sends.length;
-    const event = peer.message(owner, '帮我看看 ' + sample.url);
+    const event = peer.message(owner, input);
     const inbound = await peer.send(event);
     await waitForOneBotTurn(channel, [inbound], {timeoutMs: 35000, check() {
       scenarioSignal.throwIfAborted(); peer.check(); assert(!modelError, modelError);
     }});
     const sends = peer.sends.slice(before);
     assert(sends.length && sends.every(send => send.accepted));
-    assert.equal(sends.map(textOfSend).join(''), sample.reply);
     const dialogue = captureDialogueEvidence({root, owner, startedAt: start, finishedAt: Date.now(), messageIds: [String(event.message_id)]});
-    const rows = readLogEvents(repo, root, dialogue.runId);
+    return {reply: sends.map(textOfSend).join(''), dialogue, rows: readLogEvents(repo, root, dialogue.runId)};
+  }
+  for (const sample of cases) {
+    step = sample.id;
+    scenarioProgress(step, 'started', 'check');
+    active = {...sample, calls: 0};
+    const {reply, dialogue, rows} = await turn('帮我看看 ' + sample.url);
+    assert.equal(reply, sample.reply);
     const media = rows.find(row => row.kind === 'media.read');
     assert(media && media.data.bvid === sample.bvid && media.data.part === sample.part, 'Missing correlated media evidence');
     report.cases.push({label: sample.id, passed: true, dialogue, logEvent: media.eventRef,
       status: media.data.status, reason: media.data.code});
+    scenarioProgress(step, 'passed', 'check');
+  }
+  for (const action of ['comment', 'reply']) {
+    step = 'owner-confirmed-' + action;
+    scenarioProgress(step, 'started', 'check');
+    const review = [], parent = action === 'reply' ? 'floor-original' : undefined;
+    const body = action === 'reply' ? '渡轮在六点二十分出发。' : '喜欢这段里的港口记录。';
+    let proposal;
+    const interaction = (args, check) => ({name: 'kurumi_media_interaction', args, check});
+    const commit = (status, check = () => {}) => interaction(() => ({action: 'commit', proposalId: proposal.proposalId}), result => {
+      assert.equal(result.status ?? result.code, status);
+      check(result);
+    });
+    active = {calls: 0, reply: () => '请确认以下外发内容。', tools: [
+      interaction(() => ({action: 'propose', url: url(videoId), parent, text: body}), row => {
+        assert.equal(row.status, 'pending');
+        proposal = row;
+      }),
+      commit('approval_required'),
+    ]};
+    const preview = await turn('请在 B 站' + (parent ? '回复楼层 ' + parent : '发表评论') + ' ' + url(videoId) + ' 正文 ' + body);
+    for (const fact of proposal.presentationFacts) assert(preview.reply.includes(fact), 'Preview fact was not delivered');
+    review.push(preview.dialogue);
+    const selection = {domain: 'media_interaction', proposalId: proposal.proposalId, payloadHash: proposal.payloadHash};
+    const confirmation = (action, check) => ({name: 'personal_confirmation', args: () => ({action, ...selection}), check});
+    active = {calls: 0, reply: () => '已收到 B 站回读。', tools: [
+      confirmation('confirm', result => assert.equal(result.ok, true, result.code)),
+      commit('visible', result => assert.match(result.receipt.commentId, /^comment-\d+$/u)),
+      commit('duplicate', result => assert.equal(result.receipt.status, 'visible')),
+    ]};
+    const sent = await turn('确认发送刚才展示的这条 B 站' + (parent ? '回复' : '评论'));
+    const receipts = sent.rows.filter(row => row.kind === 'media.interaction');
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].data.parentId, parent);
+    assert.equal(receipts[0].data.status, 'visible');
+    const db = new DatabaseSync(dbPath, {readOnly: true});
+    try {
+      const row = db.prepare('SELECT receipt FROM media_proposal WHERE id=?').get(proposal.proposalId);
+      assert.equal(JSON.parse(row.receipt).commentId, receipts[0].data.commentId);
+    } finally { db.close(); }
+    review.push(sent.dialogue);
+    report.cases.push({label: step, passed: true, dialogue: review, logEvent: receipts[0].eventRef});
     scenarioProgress(step, 'passed', 'check');
   }
   report.passed = true;

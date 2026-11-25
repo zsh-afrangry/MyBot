@@ -42,6 +42,17 @@ test('reading keeps access limitations separate from content evidence', async ()
   assert.equal((await createMediaService().discover()).reason, 'provider_unavailable');
 });
 
+test('discussion requires the requested video and floor, and reports missing floors', async () => {
+  const fixture = mediaFixture(), media = createMediaService(fixture);
+  const url = 'https://www.bilibili.com/video/' + videoId;
+  assert.equal((await media.discussion(url)).items[0].id, 'floor-original');
+  assert.deepEqual((await media.discussion(url, {parent: 'missing'})).items, []);
+  await assert.rejects(createMediaService({...fixture, discussion: () => fixture.discussion({id: videoId})})
+    .discussion(url, {parent: 'missing'}), {code: 'invalid_response'});
+  await assert.rejects(createMediaService({...fixture, discussion: () => fixture.discussion({id: visualId})})
+    .discussion(url), {code: 'invalid_response'});
+});
+
 test('rejects mismatched parts, preserves challenges, and checks cancellation after I/O', async () => {
   const url = 'https://www.bilibili.com/video/' + videoId;
   const connector = mediaFixture();

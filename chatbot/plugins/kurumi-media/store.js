@@ -1,7 +1,6 @@
-import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
+import {schema} from './schema.js';
 
-const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 
 export function createMediaStore(path) {
   const db = new DatabaseSync(path, {timeout: 5000});

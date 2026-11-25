@@ -26,6 +26,11 @@ export function mediaFixture() {
         description: '本片是拍摄练习。', evidence: [{kind: id === videoId ? 'subtitle' : 'visual',
           text: id === videoId ? subtitleFact : visualFact, fromSeconds: 10, toSeconds: 15}]};
     },
+    async discussion({id, parent}) {
+      const items = id === videoId && (!parent || parent === 'floor-original')
+        ? [{id: 'floor-original', author: '合成观众', text: '渡轮是几点出发的？'}] : [];
+      return {status: 'ok', id, items};
+    },
   };
 }
 
