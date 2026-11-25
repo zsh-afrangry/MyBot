@@ -52,11 +52,12 @@ export function createFlightQuery(source, now = Date.now) {
           : flight.flightNumber !== flightNumber && flight.operatingNumber !== flightNumber) continue;
         const key = legKey(flight) + '/' + flight.departure;
         const current = legs.get(key);
+        const numbers = [flight.flightNumber, ...(flight.marketingNumbers ?? [])];
         if (current) {
-          current.marketingNumbers.add(flight.flightNumber);
+          for (const number of numbers) current.marketingNumbers.add(number);
           continue;
         }
-        legs.set(key, {flight, marketingNumbers: new Set([flight.flightNumber])});
+        legs.set(key, {flight, marketingNumbers: new Set(numbers)});
       }
       for (const [id, entry] of candidates) if (entry.expiresAt <= now()) candidates.delete(id);
       const ordered = [...legs.values()].sort((a, b) => a.flight.departure - b.flight.departure);

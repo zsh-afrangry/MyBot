@@ -11,6 +11,7 @@ import {createFlightQuery} from './query.js';
 import manifest from './openclaw.plugin.json' with {type: 'json'};
 import {FlightStore} from './store.js';
 import {createFlightTracking} from './tracking.js';
+import {createVariflightConsumer} from './variflight-consumer.js';
 
 const short = {type: 'string', minLength: 1, maxLength: 80};
 const tool = {
@@ -46,22 +47,47 @@ export function createFlightsPlugin({sourceFactory = cfg => cfg?.flyClawRoot ? c
       id: 'kurumi-flights',
       start() {
         let source;
+        const consumerConfig = api.pluginConfig?.variflightConsumer;
         try { source = sourceFactory(api.pluginConfig); }
         catch { api.logger.warn('Flight query source unavailable'); }
-        query = createFlightQuery(source);
-        if (!dynamicSource) return;
-        store = new FlightStore(join(stateRoot, 'state', 'flights'));
+        if (!consumerConfig && !dynamicSource) {
+          query = createFlightQuery(source);
+          return;
+        }
         try {
+          store = new FlightStore(join(stateRoot, 'state', 'flights'));
+          let observer = dynamicSource;
+          let options = trackingOptions;
+          if (consumerConfig && !dynamicSource) {
+            const {dailyCallLimit, trackingIntervalMinutes} = consumerConfig;
+            let consumer;
+            if (source?.catalog && Number.isInteger(dailyCallLimit) && dailyCallLimit > 0) {
+              try {
+                consumer = createVariflightConsumer(source.catalog, {key: process.env.VARIFLIGHT_CONSUMER_MCP_KEY});
+              } catch { api.logger.warn('Variflight consumer source unavailable'); }
+            }
+            source = consumer && {catalog: consumer.catalog, async lookup(args, signal) {
+              signal?.throwIfAborted();
+              if (!store.reserveQuery(dailyCallLimit)) throw new FlightError('consumer_budget_exhausted');
+              return consumer.lookup(args, signal);
+            }};
+            if (consumer && Number.isInteger(trackingIntervalMinutes) && trackingIntervalMinutes > 0) {
+              observer = consumer;
+              options = {dailyBudget: dailyCallLimit, interval: trackingIntervalMinutes * 60000};
+            }
+          }
+          query = createFlightQuery(source);
+          if (!observer) return;
           const natural = store.natural();
           unregister = registerConfirmationBackend({id: 'kurumi-flights', open: () => ({
             natural, listInboundConfirmationCandidates: () => [],
             recordInboundConfirmation: () => false, close() {},
           })});
-          tracking = createFlightTracking({store, source: dynamicSource, config, emit, ...trackingOptions});
+          tracking = createFlightTracking({store, source: observer, config, emit, ...options});
           tracking.start();
         } catch (error) {
           unregister?.();
-          store.close();
+          store?.close();
           store = undefined;
           throw error;
         }
