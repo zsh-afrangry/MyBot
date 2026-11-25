@@ -1,0 +1,51 @@
+export const MEDIA_TOOL = 'kurumi_media';
+export const VIDEO_ID = /^BV[0-9A-Za-z]{10}$/u;
+export const SHORT_HOST = 'b23.tv';
+const VIDEO_HOST = 'www.bilibili.com';
+
+export class MediaError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+
+export function videoLink(input, {short = true} = {}) {
+  if (typeof input !== 'string' || input.length > 2048 || /[\\\s\u0000-\u001F\u007F]/u.test(input)) {
+    throw new MediaError('invalid_link');
+  }
+  let url;
+  try { url = new URL(input); } catch { throw new MediaError('invalid_link'); }
+  if (!/^https:\/\/(?:www\.bilibili\.com|b23\.tv)\//iu.test(input)
+      || /(?:^|\/)(?:\.{1,2}|%2e(?:%2e|\.)?|\.%2e)(?:\/|[?#]|$)/iu.test(input.split(/[?#]/u, 1)[0])
+      || url.protocol !== 'https:' || url.username || url.password || url.port) throw new MediaError('invalid_link');
+  if (short && url.hostname === SHORT_HOST && /^\/[A-Za-z0-9]{1,24}\/?$/u.test(url.pathname)) {
+    return {shortUrl: 'https://' + SHORT_HOST + url.pathname};
+  }
+  const match = /^\/(?:video)\/(BV[0-9A-Za-z]{10})\/?$/u.exec(url.pathname);
+  const parts = url.searchParams.getAll('p');
+  const part = parts[0] ?? '1';
+  if (url.hostname !== VIDEO_HOST || !match || parts.length > 1 || !/^[1-9][0-9]{0,5}$/u.test(part)) {
+    throw new MediaError('invalid_link');
+  }
+  return videoRef(match[1], Number(part));
+}
+
+export function videoRef(id, part) {
+  if (typeof id !== 'string' || !VIDEO_ID.test(id) || !Number.isInteger(part) || part < 1 || part > 999999) {
+    throw new MediaError('invalid_video');
+  }
+  return {id, part, url: 'https://' + VIDEO_HOST + '/video/' + id + '/' + (part === 1 ? '' : '?p=' + part)};
+}
+
+export const READ_FAILURES = new Set(['not_found', 'login_required', 'challenge', 'rate_limited', 'provider_unavailable']);
+const EVIDENCE_KINDS = new Set(['subtitle', 'visual', 'audio']);
+
+export function readEvidence(entries) {
+  if (!Array.isArray(entries)) throw new MediaError('invalid_response');
+  return entries.slice(0, 16).map((item, index) => {
+    if (!item || !EVIDENCE_KINDS.has(item.kind)
+        || !Number.isFinite(item.fromSeconds) || !Number.isFinite(item.toSeconds)
+        || item.fromSeconds < 0 || item.toSeconds < item.fromSeconds
+        || typeof item.text !== 'string' || !item.text.trim()) throw new MediaError('invalid_response');
+    return {id: 'e' + (index + 1), kind: item.kind, fromSeconds: item.fromSeconds,
+      toSeconds: item.toSeconds, text: item.text.slice(0, 2000)};
+  });
+}
