@@ -20,6 +20,20 @@ export function createMediaService(connector = closedConnector) {
     return videoLink(result.location, {short: false});
   }
   return {
+    async frames(url, {signal} = {}) {
+      signal?.throwIfAborted();
+      const ref = await resolve(url, {signal});
+      if (!connector.frames) return {...unavailable('provider_unavailable'), video: ref};
+      const result = await connector.frames({id: ref.id, part: ref.part}, {signal});
+      signal?.throwIfAborted();
+      checkResult(result);
+      if (result.status === 'unavailable') return {...unavailable(result.reason), video: ref};
+      if (result.id !== ref.id || result.part !== ref.part || !Number.isFinite(result.atSeconds) || result.atSeconds < 0
+          || typeof result.data !== 'string' || result.data.length > 160000 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/u.test(result.data)) {
+        throw new MediaError('invalid_response');
+      }
+      return {status: 'frame_available', video: ref, atSeconds: result.atSeconds, image: result.data};
+    },
     async discussion(url, {parent, signal} = {}) {
       if (parent !== undefined && !isMediaToken(parent)) throw new MediaError('invalid_floor');
       signal?.throwIfAborted();

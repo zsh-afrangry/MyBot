@@ -4,6 +4,7 @@ export const restrictedId = 'BV1d8pU6xEZX';
 export const shortUrl = 'https://b23.tv/KurumiA';
 export const subtitleFact = '蓝色渡轮在六点二十分出发';
 export const visualFact = '画面右下角有七盏绿色灯';
+const tinyJpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z';
 
 export function mediaFixture() {
   return {
@@ -17,6 +18,10 @@ export function mediaFixture() {
         {id: videoId, title: '港口纪事', author: '合成作者'},
         {id: visualId, title: '夜景试片', author: '合成作者'},
       ]};
+    },
+    async frames({id, part}) {
+      return id === visualId && part === 1 ? {status: 'ok', id, part, atSeconds: 12, data: tinyJpeg}
+        : {status: 'unavailable', reason: 'no_storyboard'};
     },
     async read({id, part}) {
       if (id === restrictedId) return {status: 'ok', id, part, title: '受限样本', author: '合成作者',

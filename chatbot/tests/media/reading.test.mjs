@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {resolveBilibiliShort} from '../../plugins/kurumi-media/bilibili.js';
 import {videoLink} from '../../plugins/kurumi-media/policy.js';
 import {createMediaService} from '../../plugins/kurumi-media/service.js';
 import {toolPermission} from '../../packages/access-control/permissions.js';
@@ -12,6 +13,25 @@ test('canonical links strip tracking and preserve part and video identity', asyn
   assert.equal(result.video.part, 4);
   assert.equal(result.evidence[0].text, subtitleFact);
   assert.equal(result.evidence[0].kind, 'subtitle');
+});
+
+test('dynamic links are canonical and short redirects stop before leaving Bilibili', async () => {
+  const url = 'https://www.bilibili.com/opus/100000000000000001';
+  assert.deepEqual(videoLink('https://t.bilibili.com/100000000000000001?share_source=qq'),
+    {id: 'opus-100000000000000001', part: 1, url});
+  assert.throws(() => videoLink(url + '?p=1'), {code: 'invalid_link'});
+  const requests = [];
+  const redirects = locations => async (requested, options) => {
+    requests.push(requested);
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, {status: 302, headers: {location: locations.shift()}});
+  };
+  assert.deepEqual(await resolveBilibiliShort('https://b23.tv/abc', {fetcher: redirects(['/next', url])}),
+    {status: 'ok', location: url});
+  assert.deepEqual(requests, ['https://b23.tv/abc', 'https://b23.tv/next']);
+  await assert.rejects(resolveBilibiliShort('https://b23.tv/abc', {fetcher: redirects(['https://example.net/'])}),
+    {code: 'invalid_link'});
+  assert.equal(requests.length, 3);
 });
 
 test('strict link and permission boundary rejects other origins and actions', async () => {
@@ -40,6 +60,17 @@ test('reading keeps access limitations separate from content evidence', async ()
   assert.equal(candidate.source, 'popular');
   assert.equal(candidate.items.length, 2);
   assert.equal((await createMediaService().discover()).reason, 'provider_unavailable');
+});
+
+test('a storyboard frame remains bound to its video and requested part', async () => {
+  const result = {status: 'ok', id: videoId, part: 1, atSeconds: 12, data: '/9j/AAAA'};
+  const media = createMediaService({frames: async () => result});
+  const url = 'https://www.bilibili.com/video/' + videoId;
+  assert.equal((await media.frames(url)).status, 'frame_available');
+  await assert.rejects(media.frames(url + '?p=2'), {code: 'invalid_response'});
+  result.data = 'data:image/png;base64,AAAA';
+  await assert.rejects(media.frames(url), {code: 'invalid_response'});
+  assert.equal(toolPermission('kurumi_media', {action: 'frames'}), 'media.read');
 });
 
 test('discussion requires the requested video and floor, and reports missing floors', async () => {

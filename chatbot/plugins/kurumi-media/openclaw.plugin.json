@@ -8,5 +8,21 @@
     "kurumi_media": {"optional": true, "replaySafe": true},
     "kurumi_media_interaction": {"optional": true}
   },
-  "configSchema": {"type": "object", "additionalProperties": false}
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "bilibili": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pythonPath", "workerPath", "sessionPath", "account"],
+        "properties": {
+          "pythonPath": {"type": "string", "minLength": 1},
+          "workerPath": {"type": "string", "minLength": 1},
+          "sessionPath": {"type": "string", "minLength": 1},
+          "account": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"}
+        }
+      }
+    }
+  }
 }

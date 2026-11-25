@@ -54,6 +54,24 @@ test('reads and validates notifications, distinguishes pending review and wrong 
   } finally { store.close(); }
 });
 
+test('dynamic notifications need an explicit post grant and retain the reply target', async () => {
+  const {state, connector} = interactionFixture();
+  const store = createMediaStore(':memory:');
+  const id = 'opus-100000000000000001';
+  const allowed = {...grant, posts: [id]};
+  let current = grant;
+  try {
+    const service = createInteractionService({connector, store, getGrant: () => current, now: () => now});
+    state.events = [{...notification, id}];
+    assert.deepEqual(await service.notifications(grant), []);
+    await assert.rejects(service.send(grant, {...reply, id}), {code: 'interaction_not_authorized'});
+    current = allowed;
+    assert.deepEqual(await service.notifications(allowed), [{eventId: reply.eventId, id, parent: reply.parent, text: notification.text}]);
+    assert.equal((await service.send(allowed, {...reply, id})).status, 'visible');
+    assert.equal(state.sent[0].parent, reply.parent);
+  } finally {store.close();}
+});
+
 test('unknown dispatch survives restart; idempotency and quota hold across connections', async () => {
   const {state, connector} = interactionFixture();
   const root = mkdtempSync(join(tmpdir(), 'kurumi-media-test-'));

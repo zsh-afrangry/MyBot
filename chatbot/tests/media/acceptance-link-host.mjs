@@ -63,11 +63,12 @@ async function respond(req, res) {
     }
     if (active.calls++ === 0) return complete(res, request, {role: 'assistant', content: null, tool_calls: [{
       id: 'media_call_' + report.requests, type: 'function',
-      function: {name: 'kurumi_media', arguments: JSON.stringify({action: 'read', url: active.url})},
+      function: {name: 'kurumi_media', arguments: JSON.stringify({action: active.action ?? 'read', url: active.url})},
     }]});
     const toolResult = request.messages.findLast(message => message.role === 'tool')?.content;
     assert(toolResult && JSON.stringify(toolResult).includes(active.expected), 'Expected media tool result absent');
     if (active.fact) assert(JSON.stringify(toolResult).includes(active.fact), 'Missing content evidence');
+    if (active.image) assert(JSON.stringify(request.messages).includes('data:image/jpeg;base64,'), 'Missing JPEG model input');
     complete(res, request, {role: 'assistant', content: active.reply});
   } catch (error) {
     modelError = error.message;
@@ -102,7 +103,7 @@ try {
   const config = withHostControl(compileAccessConfig({
     models: {catalogRefresh: {enabled: false}, providers: {fixture: {
       baseUrl: 'http://127.0.0.1:' + model.address().port + '/v1', api: 'openai-completions', apiKey: 'synthetic',
-      models: [{id: 'fixture', name: 'fixture', reasoning: false, input: ['text'], contextWindow: FIXTURE_CONTEXT_WINDOW, maxTokens: 1200}],
+      models: [{id: 'fixture', name: 'fixture', reasoning: false, input: ['text', 'image'], contextWindow: FIXTURE_CONTEXT_WINDOW, maxTokens: 1200}],
     }}},
     agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model: {primary: 'fixture/fixture'},
     }, entries: {main: {workspace, tools: {profile: 'full', allow: ['kurumi_media', 'kurumi_media_interaction', 'personal_confirmation']}}}},
@@ -141,6 +142,10 @@ try {
   const cases = [
     {id: 'long-link', url: url(visualId), expected: 'visual', fact: visualFact, reply: visualFact + '。' + url(visualId), bvid: visualId, part: 1},
     {id: 'short-p4', url: shortUrl, expected: 'subtitle', fact: subtitleFact, reply: subtitleFact + '。' + url(videoId) + '?p=4', bvid: videoId, part: 4},
+    {id: 'storyboard-image', url: url(visualId), action: 'frames', expected: 'frame_available', image: true,
+      reply: '已取得故事板。', bvid: visualId, part: 1, atSeconds: 12},
+    {id: 'storyboard-missing-part', url: url(visualId) + '?p=4', action: 'frames', expected: 'no_storyboard',
+      reply: '第 4 P 未取得故事板。', bvid: visualId, part: 4},
     {id: 'login-required', url: url(restrictedId), expected: 'login_required', reply: '目前只有简介，字幕需要登录。' + url(restrictedId), bvid: restrictedId, part: 1},
     {id: 'challenge', url: url('BV0000000000'), expected: 'challenge', reply: '站点要求验证，暂时读不到视频。', bvid: 'BV0000000000', part: 1},
     {id: 'invalid', url: 'https://b23.tv/outside', expected: 'invalid_link', reply: '这个链接没有指向有效的 B 站视频。'},
@@ -165,6 +170,7 @@ try {
     assert.equal(reply, sample.reply);
     const media = rows.find(row => row.kind === 'media.read');
     assert(media && media.data.bvid === sample.bvid && media.data.part === sample.part, 'Missing correlated media evidence');
+    assert.equal(media.data.frameAtSeconds, sample.atSeconds);
     report.cases.push({label: sample.id, passed: true, dialogue, logEvent: media.eventRef,
       status: media.data.status, reason: media.data.code});
     scenarioProgress(step, 'passed', 'check');
