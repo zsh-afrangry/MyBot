@@ -1,4 +1,3 @@
-import {readFileSync} from 'node:fs';
 import {wrapExternalContent} from 'openclaw/plugin-sdk/security-runtime';
 import {toolPluginMetadataSymbol} from 'openclaw/plugin-sdk/tool-plugin';
 import {assertToolAccess} from '../../packages/access-control/index.js';
@@ -6,6 +5,8 @@ import {createRuntimeTraceSink} from '../../packages/observability/index.js';
 import {createToolTrace} from '../../packages/observability/tool-trace.js';
 import {MEDIA_TOOL, MediaError} from './policy.js';
 import {createMediaService} from './service.js';
+import {createMediaTimer} from './schedule.js';
+import manifest from './openclaw.plugin.json' with {type: 'json'};
 
 const tool = {
   name: MEDIA_TOOL,
@@ -16,15 +17,21 @@ const tool = {
     url: {type: 'string', minLength: 1, maxLength: 2048},
   }},
 };
-const manifest = JSON.parse(readFileSync(new URL('./openclaw.plugin.json', import.meta.url), 'utf8'));
 
-export function createMediaPlugin({connector} = {}) {
+
+export function createMediaPlugin({connector, scheduleFactory} = {}) {
   const plugin = {id: manifest.id, name: manifest.name, register(api) {
     const media = createMediaService(connector);
     const trace = createToolTrace([MEDIA_TOOL]);
     trace.attach(api);
     const emit = (api.registrationMode === 'full' || api.registrationMode === undefined)
       ? createRuntimeTraceSink('trace-events.jsonl', {stateRoot: api.runtime?.state?.resolveStateDir?.()}).emit : () => {};
+    if (scheduleFactory) {
+      const scheduled = scheduleFactory({media, emit});
+      const timer = createMediaTimer({...scheduled,
+        onError: () => api.logger?.warn?.('Bilibili media schedule failed')});
+      api.registerService({id: 'kurumi-media-schedule', start: timer.start, stop: timer.stop});
+    }
     api.registerTool({contextVersion: 2, create: ctx => ({...tool, async execute(callId, args, signal) {
       const config = () => ctx.getRuntimeConfig?.() ?? api.config;
       const verify = () => {
@@ -46,10 +53,12 @@ export function createMediaPlugin({connector} = {}) {
             ? 'access_denied' : 'request_failed';
         result = {status: 'unavailable', reason};
       }
-      emit({kind: 'media.read', action: args?.action === 'read' ? 'read' : 'discover', runId,
-        sessionKey: ctx.sessionKey, toolCallId: callId, status: result.status, code: result.reason,
-        bvid: result.video?.id, part: result.video?.part,
-        evidenceKinds: result.evidence?.map(item => item.kind), candidateCount: result.items?.length});
+      try {
+        emit({source: 'media', kind: 'media.read', correlation: {runId, sessionKey: ctx.sessionKey, toolCallId: callId},
+          data: {action: args?.action === 'read' ? 'read' : 'discover', status: result.status, code: result.reason,
+            bvid: result.video?.id, part: result.video?.part,
+            evidenceKinds: result.evidence?.map(item => item.kind), candidateCount: result.items?.length}});
+      } catch { /* The technical log is best-effort. */ }
       const payload = JSON.stringify(result);
       return {content: [{type: 'text', text: result.video?.title || result.items
         ? wrapExternalContent(payload, {source: 'api', taskName: 'B 站作品资料', includeWarning: true}) : payload}]};

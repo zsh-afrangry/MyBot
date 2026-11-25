@@ -18,6 +18,7 @@ const mappingInputs = new Map([
   ['kurumi_lease', [{action: 'list'}]],
   ['kurumi_code', [{action: 'list'}]],
   ['kurumi_document', [{action: 'list'}]],
+  ['kurumi_media', [{action: 'read'}, {action: 'discover'}]],
   ['kurumi_memory', [{action: 'list'}]],
   ['kurumi_memory_raw', [{action: 'search'}]],
   ['kurumi_memory_records', [{action: 'search'}]],
@@ -92,4 +93,12 @@ test('Main alsoAllow and MEMBER_TOOLS require permission mappings for every tool
     const unmapped = tools.filter(name => !hasPermissionMapping(name));
     assert.deepEqual(unmapped, [], `${scope} contains tools without permission mappings`);
   }
+});
+
+test('Bilibili media stays out of production registration and member permissions', () => {
+  const runtime = readJson(runtimeConfig);
+  assert(!runtime.plugins.allow.includes('kurumi-media'));
+  assert.equal(runtime.plugins.entries['kurumi-media'], undefined);
+  assert(!runtime.agents.entries.main.tools.alsoAllow.includes('kurumi_media'));
+  assert(!MEMBER_TOOLS.includes('kurumi_media'));
 });

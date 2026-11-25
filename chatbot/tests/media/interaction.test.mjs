@@ -12,6 +12,7 @@ const grant = {enabled: true, account: 'kurumi-test', revision: 'initial', expir
   actions: ['comment', 'reply'], videos: [videoId], startHourUtc: 0, endHourUtc: 24, dailyLimit: 3};
 const candidate = {action: 'comment', id: videoId, text: '港口灯光真好看。', windowStart: now};
 const reply = {...candidate, action: 'reply', parent: 'floor-1', eventId: 'event-1'};
+const notification = {account: grant.account, eventId: reply.eventId, id: reply.id, parent: reply.parent, text: '好看'};
 
 test('account mismatch, expired grant, invalid target and in-flight revocation cannot dispatch', async () => {
   const {state, connector} = interactionFixture();
@@ -38,15 +39,17 @@ test('reads and validates notifications, distinguishes pending review and wrong 
   const store = createMediaStore(':memory:');
   try {
     const service = createInteractionService({connector, store, getGrant: () => grant, now: () => now});
-    const notification = {account: grant.account, eventId: reply.eventId, id: reply.id, parent: reply.parent, text: '好看'};
     state.events = [notification, notification];
     assert.equal((await service.notifications(grant)).length, 1);
     state.events = [{...notification, account: 'wrong-account'}];
     await assert.rejects(service.notifications(grant), {code: 'invalid_notifications'});
     state.mode = 'pending_review';
     assert.equal((await service.send(grant, candidate)).status, 'pending_review');
+    state.events = [notification];
+    await assert.rejects(service.send(grant, {...reply, parent: 'wrong-floor'}), {code: 'notification_target_mismatch'});
     state.mode = 'wrong_parent';
-    assert.equal((await service.send(grant, reply)).status, 'unknown');
+    const unknown = await service.send(grant, reply);
+    assert.deepEqual(unknown, {status: 'unknown', commentId: 'comment-2'});
     assert.equal(state.sent.at(-1).parent, reply.parent);
   } finally { store.close(); }
 });
@@ -57,6 +60,7 @@ test('unknown dispatch survives restart; idempotency and quota hold across conne
   const path = join(root, 'interactions.sqlite');
   let store = createMediaStore(path);
   try {
+    state.events = ['event-1', 'event-2', 'event-3'].map(eventId => ({...notification, eventId}));
     state.mode = 'timeout';
     let service = createInteractionService({connector, store, getGrant: () => grant, now: () => now});
     assert.equal((await service.send(grant, reply)).status, 'unknown');
@@ -75,4 +79,19 @@ test('unknown dispatch survives restart; idempotency and quota hold across conne
       assert.equal(state.sent.length, 3);
     } finally {secondStore.close();}
   } finally { store.close(); rmSync(root, {recursive: true, force: true}); }
+});
+
+
+test('readback failure retains the accepted comment identifier without allowing another send', async () => {
+  const {state, connector} = interactionFixture();
+  const store = createMediaStore(':memory:');
+  try {
+    const service = createInteractionService({connector, store, getGrant: () => grant, now: () => now});
+    state.mode = 'read_timeout';
+    const first = await service.send(grant, candidate);
+    const retry = await service.send(grant, candidate);
+    assert.deepEqual(first, {status: 'unknown', commentId: 'comment-1'});
+    assert.deepEqual({...retry.receipt}, first);
+    assert.equal(state.sent.length, 1);
+  } finally {store.close();}
 });

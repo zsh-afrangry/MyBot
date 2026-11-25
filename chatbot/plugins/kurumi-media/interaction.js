@@ -71,6 +71,13 @@ export function createInteractionService({connector, store, getGrant, now = Date
       await verifyAccount(grant.account, signal);
       signal?.throwIfAborted();
       verifyGrant(grant, verify);
+      if (action === 'reply') {
+        const rows = await connector.notifications({account: grant.account, signal});
+        signal?.throwIfAborted();
+        verifyGrant(grant, verify);
+        if (!readReplyNotifications(rows, grant.account, grant.videos).some(row =>
+          row.eventId === eventId && row.id === id && row.parent === parent)) throw new MediaError('notification_target_mismatch');
+      }
       const operation = hash(action === 'reply' ? [action, eventId] : [action, id, windowStart]);
       const request = {account: grant.account, action, id, parent: parent ?? null, text: text.trim()};
       const day = new Date(now()).toISOString().slice(0, 10);
@@ -83,14 +90,22 @@ export function createInteractionService({connector, store, getGrant, now = Date
           checkCurrent();
           const raw = await connector.send(request, {signal, checkCurrent});
           result = receiptFor(raw, request);
-          if (result.commentId) {
-            const readback = await connector.readComment({account: request.account, id, commentId: result.commentId}, {signal});
-            result = receiptFor(readback, request, result.commentId);
-          }
         } catch {
           result = {status: 'unknown'};
         }
+        // Preserve a verified identifier before a second network call. A read
+        // failure cannot erase evidence recorded at the dispatch boundary.
         store.finish(grant.account, operation, result);
+        if (result.commentId) {
+          const {commentId} = result;
+          try {
+            const readback = await connector.readComment({account: request.account, id, commentId}, {signal});
+            result = {...receiptFor(readback, request, commentId), commentId};
+          } catch {
+            result = {status: 'unknown', commentId};
+          }
+          store.finish(grant.account, operation, result);
+        }
       }
       trace({kind: 'media.interaction', runId, action, bvid: id, parent: parent ?? undefined,
         status: result.status, commentId: result.commentId});

@@ -41,11 +41,13 @@ export function interactionFixture() {
       checkCurrent();
       sent.push(request);
       if (state.mode === 'timeout') throw Error('fixture timeout after dispatch');
-      const row = {...request, commentId: 'comment-' + sent.length, status: state.mode};
+      const row = {...request, commentId: 'comment-' + sent.length,
+        status: state.mode === 'wrong_parent' || state.mode === 'read_timeout' ? 'accepted' : state.mode};
       posts.set(row.commentId, row);
       return row;
     },
     async readComment({commentId}) {
+      if (state.mode === 'read_timeout') throw Error('fixture readback timeout');
       const row = posts.get(commentId);
       return state.mode === 'wrong_parent' ? {...row, status: 'visible', parent: 'another-floor'} : row;
     },

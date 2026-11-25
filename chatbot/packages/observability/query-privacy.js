@@ -9,7 +9,7 @@ const identifiers = new Set(['id', 'receiptId', 'sessionId', 'sessionKey', 'sess
   'qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'taskId', 'conversationId',
   'senderId', 'recipientId', 'eventKey', 'draftId', 'grantId', 'itemId', 'confirmationMessageId', 'sourceMessageId', 'groupId',
   'presentationMessageId', 'messageId', 'eventRef', 'toolCallId', 'parentToolCallId', 'failedToolCallId', 'recoveredToolCallId',
-  'barrierToolCallId', 'loadId', 'sha256', 'resultFingerprint', 'ledgerId','executionId','spanId','parentSpanId','parentId']);
+  'barrierToolCallId', 'loadId', 'sha256', 'resultFingerprint', 'ledgerId','bvid','commentId','executionId','spanId','parentSpanId','parentId']);
 const labels = new Set(['source', 'kind', 'view', 'tool', 'declaredTool', 'outcome', 'errorCode', 'code',
   'type', 'level', 'subsystem', 'status', 'hostStatus', 'decision', 'permission', 'domain', 'business','relationship','captureStatus','scope','coverage','actionKind', 'action', 'failureCode',
   'consumptionResult', 'lastStatus', 'lastDeliveryStatus', 'scheduleKind', 'sessionTarget', 'correlationQuality',
@@ -18,7 +18,7 @@ const dates = new Set(['at', 'from', 'to', 'snapshotAt', 'scheduleAt', 'recorded
 const facts = new Set(['schemaVersion', 'epochMs', 'durationMs', 'count', 'total', 'shown', 'hiddenRaw', 'orphanEvents','childCount','executions','unassignedEvents','requests','unknownUsageRequests','missingRequestDetails','expectedRequests','reasoningTokens','cacheReadTokens','cacheWriteTokens','usageKnown',
   'flagged', 'textLength', 'displayTruncated', 'limit', 'offset', 'nextOffset', 'truncated', 'noText', 'enabled', 'ok', 'isError', 'idempotent','businessAttemptCount','unkeyedErrorRecords','errorRecords','exceptionRecordedInAudit','validationRecordedInAudit','generationReferenceRecorded',
   'requiresUserInput', 'resultConflict', 'structuredOutcome', 'snapshotOfCurrentState', 'partialPage','recordCount','correlationGroups','contextBefore','contextAfter','contextAnchors','contextWithinQueryWindow','detailsExpanded',
-  'part', 'parts', 'attempts', 'failures', 'outbound', 'errors', 'denied', 'aborted', 'pid', 'quoteLoaded', 'replyToAvailableToAgent',
+  'part', 'parts', 'windowStart', 'candidateCount', 'attempts', 'failures', 'outbound', 'errors', 'denied', 'aborted', 'pid', 'quoteLoaded', 'replyToAvailableToAgent',
   'replyToIsQuote', 'isTailDispatch', 'loadedSurfaceKnown', 'activeProcessVerified', 'createdAtMs', 'updatedAtMs', 'nextRunAtMs', 'lastRunAtMs', 'presentationOrder',
   'createdAtUtc', 'updatedAtUtc', 'committedAtUtc', 'expiresAtUtc', 'issuedAtUtc', 'consumedAtUtc', 'presentedAtUtc', 'sentAtUtc',
   'scheduledAtUtc', 'dispatchedAtUtc', 'deliveredAtUtc', 'version', 'expectedVersion', 'generation', 'revision', 'revisionBefore', 'revisionAfter', 'summaries', 'bytes', 'nameVersion', 'available', 'metadataOnly', 'totalRows', 'hiddenKnown', 'failureRate', 'averageDurationMs', 'measured', 'startedAtMs', 'finishedAtMs', 'exitCodeAvailable', 'exitCode','historicalRecord','historyAvailable','generationSucceeded','notificationDelivered','listBodyPresent','bodyPresent', 'known', 'usageAvailable', 'input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens', 'inputTokens', 'outputTokens', 'fallbackKnown', 'cacheHit', 'stale', 'resultCount', 'missing', 'compacted', 'tokensBefore', 'tokensAfter', 'summaryChars',
