@@ -1,4 +1,4 @@
-import {AIRPORT, FLIGHT_NUMBER, FlightError, chinaTime, dateInput, digest, legKey, scheduleTime} from './policy.js';
+import {AIRPORT, FLIGHT_NUMBER, FlightError, chinaTime, dateInput, digest, legKey, reminderRequest, scheduleTime} from './policy.js';
 
 const candidateLifetime = 30 * 60000;
 const minuteInput = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value);
@@ -17,6 +17,10 @@ export function createFlightQuery(source, now = Date.now) {
   };
   return {
     find,
+    reminder(args, owner) {
+      const flight = find(args.candidateId, owner);
+      return {ok: true, flight: show(flight), reminder: reminderRequest(flight, args, now())};
+    },
     async lookup(args, owner, signal, check) {
       if (!source) throw new FlightError('source_unconfigured');
       const {catalog} = source;

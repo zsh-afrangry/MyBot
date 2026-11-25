@@ -38,3 +38,21 @@ export function scheduleTime(value, local = false) {
 export function legKey({date, operatingNumber, flightNumber, origin, destination}) {
   return [date, operatingNumber ?? flightNumber, origin, destination].join('/');
 }
+
+export function reminderRequest(flight, {kind, localTime, minutesBefore}, now) {
+  if (!['leave', 'checkin'].includes(kind) || (localTime === undefined) === (minutesBefore === undefined)) {
+    throw new FlightError('invalid_reminder_time');
+  }
+  const at = localTime !== undefined
+    ? typeof localTime === 'string' && localTime.length === 16 && scheduleTime(localTime, true)
+    : Number.isInteger(minutesBefore) && minutesBefore >= 0 && minutesBefore <= 1440
+      && flight.departure - minutesBefore * 60000;
+  const minute = Math.floor(at / 60000) * 60000;
+  if (!Number.isFinite(at) || minute <= now || minute > flight.departure) throw new FlightError('invalid_reminder_time');
+  const content = [kind === 'leave' ? '出门' : '值机', flight.operatingNumber ?? flight.flightNumber,
+    flight.origin + '→' + flight.destination, chinaTime(flight.departure).slice(0, 16).replace('T', ' ') + ' 计划起飞'].join(' · ');
+  return {schema_version: 1, request: {
+    kind: 'reminder.create', content,
+    schedule: {local_date_time: chinaTime(minute).slice(0, 16), timezone: TIMEZONE},
+  }};
+}

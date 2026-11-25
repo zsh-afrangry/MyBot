@@ -41,3 +41,20 @@ test('filters wrong dates and airports, and surfaces a shared flight and multipl
   assert.equal((await query.lookup({date, flightNumber: 'MU5101', fromTime: '03:00'}, 'owner', undefined, check)).status, 'no_matching_leg');
   await assert.rejects(query.lookup({date: '2026-02-30', flightNumber: 'MU5101'}, 'owner', undefined, check), {code: 'invalid_date'});
 });
+
+test('prepares explicit offsets and wall times for the existing reminder confirmation contract', async () => {
+  const query = createFlightQuery({catalog, lookup: async () => ({items: [early]})},
+    () => Date.parse('2026-11-26T15:00Z'));
+  const {items: [{candidateId}]} = await query.lookup({date, flightNumber: 'MU5101'}, 'owner', undefined, check);
+  const leave = query.reminder({candidateId, kind: 'leave', minutesBefore: 150}, 'owner').reminder;
+  assert.deepEqual(leave, {schema_version: 1, request: {
+    kind: 'reminder.create', content: '出门 · MU5101 · SHA→PEK · 2026-11-27 02:00 计划起飞',
+    schedule: {local_date_time: '2026-11-26T23:30', timezone: 'Asia/Shanghai'},
+  }});
+  assert.equal(query.reminder({candidateId, kind: 'checkin', localTime: '2026-11-27T00:21'}, 'owner')
+    .reminder.request.schedule.local_date_time, '2026-11-27T00:21');
+  for (const args of [{minutesBefore: 200}, {minutesBefore: 30, localTime: '2026-11-27T00:21'},
+    {localTime: '2026-11-27T02:01'}, {localTime: '2026-02-30T01:00'}]) {
+    assert.throws(() => query.reminder({candidateId, kind: 'leave', ...args}, 'owner'), {code: 'invalid_reminder_time'});
+  }
+});

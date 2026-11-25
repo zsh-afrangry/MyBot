@@ -71,7 +71,7 @@ const POLICIES = {
   kurumi_lease: actions({'lease.read': ['list', 'status'], 'lease.manage': ['propose', 'commit', 'revoke', 'revoke_all']}),
   kurumi_proactive: actions({'proactive.read': ['status', 'records'], 'proactive.manage': ['pause', 'resume', 'record_put', 'record_remove'],
     'proactive.use': ['query', 'remember', 'forget', 'sources'], 'proactive.notify': ['notify']}),
-  kurumi_flights: actions({'flights.read': ['query']}),
+  kurumi_flights: actions({'flights.read': ['query', 'reminder']}),
   e7_data: actions({'e7.read': ['search', 'hero', 'artifact', 'dictionary', 'codes', 'news', 'builds', 'reviews', 'rankings', 'content', 'gvg', 'fates', 'packs']}),
   personal_reminder_list_manage: actions({'reminder-list.schedule': ['schedule', 'pause', 'resume']}, 'reminder-list.manage'),
   kurumi_memory: actions({'memory.read': ['list', 'search']}, 'memory.manage'),
