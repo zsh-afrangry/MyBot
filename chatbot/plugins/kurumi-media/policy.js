@@ -6,7 +6,9 @@ export const DYNAMIC_ID = /^opus-([1-9][0-9]{0,19})$/u;
 export const isBilibiliId = value => typeof value === 'string' && (VIDEO_ID.test(value) || DYNAMIC_ID.test(value));
 export const isMediaToken = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(value);
 export const SHORT_HOST = 'b23.tv';
+export const DISCOVERY_SOURCES = ['popular', 'recommendations', 'following', 'search'];
 const VIDEO_HOST = 'www.bilibili.com';
+const VIDEO_HOSTS = new Set([VIDEO_HOST, 'm.bilibili.com', 'bilibili.com']);
 
 export class MediaError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -18,14 +20,14 @@ export function videoLink(input, {short = true} = {}) {
   }
   let url;
   try { url = new URL(input); } catch { throw new MediaError('invalid_link'); }
-  if (!/^https:\/\/(?:www\.bilibili\.com|t\.bilibili\.com|b23\.tv)\//iu.test(input)
+  if (!/^https:\/\/(?:(?:www\.|m\.|t\.)?bilibili\.com|b23\.tv)\//iu.test(input)
       || /(?:^|\/)(?:\.{1,2}|%2e(?:%2e|\.)?|\.%2e)(?:\/|[?#]|$)/iu.test(input.split(/[?#]/u, 1)[0])
       || url.protocol !== 'https:' || url.username || url.password || url.port) throw new MediaError('invalid_link');
   if (short && url.hostname === SHORT_HOST && /^\/[A-Za-z0-9]{1,24}\/?$/u.test(url.pathname)) {
     return {shortUrl: 'https://' + SHORT_HOST + url.pathname};
   }
   const dynamicPath = url.hostname === 't.bilibili.com' ? /^\/([1-9][0-9]{0,19})\/?$/u
-    : url.hostname === VIDEO_HOST ? /^\/opus\/([1-9][0-9]{0,19})\/?$/u : null;
+    : VIDEO_HOSTS.has(url.hostname) ? /^\/opus\/([1-9][0-9]{0,19})\/?$/u : null;
   const dynamic = dynamicPath?.exec(url.pathname);
   if (dynamic && !url.searchParams.has('p')) {
     return {id: 'opus-' + dynamic[1], part: 1, url: 'https://' + VIDEO_HOST + '/opus/' + dynamic[1]};
@@ -33,7 +35,7 @@ export function videoLink(input, {short = true} = {}) {
   const match = /^\/(?:video)\/(BV[0-9A-Za-z]{10})\/?$/u.exec(url.pathname);
   const parts = url.searchParams.getAll('p');
   const part = parts[0] ?? '1';
-  if (url.hostname !== VIDEO_HOST || !match || parts.length > 1 || !/^[1-9][0-9]{0,5}$/u.test(part)) {
+  if (!VIDEO_HOSTS.has(url.hostname) || !match || parts.length > 1 || !/^[1-9][0-9]{0,5}$/u.test(part)) {
     throw new MediaError('invalid_link');
   }
   return videoRef(match[1], Number(part));
@@ -46,7 +48,17 @@ export function videoRef(id, part) {
   return {id, part, url: 'https://' + VIDEO_HOST + '/video/' + id + '/' + (part === 1 ? '' : '?p=' + part)};
 }
 
-export const READ_FAILURES = new Set(['not_found', 'login_required', 'challenge', 'rate_limited', 'provider_unavailable', 'no_storyboard']);
+export function mediaDiscovery({source = 'popular', keyword} = {}) {
+  const clean = typeof keyword === 'string' ? keyword.trim() : '';
+  if (!DISCOVERY_SOURCES.includes(source)
+      || (source === 'search' ? !clean || Array.from(clean).length > 80 : keyword !== undefined)) {
+    throw new MediaError('invalid_discovery');
+  }
+  return source === 'search' ? {source, keyword: clean} : {source};
+}
+
+export const READ_FAILURES = new Set(['not_found', 'login_required', 'challenge', 'rate_limited', 'provider_unavailable',
+  'no_storyboard', 'audio_unavailable']);
 const EVIDENCE_KINDS = new Set(['subtitle', 'visual', 'audio']);
 
 export function readEvidence(entries) {

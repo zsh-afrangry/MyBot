@@ -22,7 +22,10 @@ export function createMediaSchedule({media, interactions, store, getControl, dec
       throw new MediaError('invalid_schedule_window');
     }
     verify();
-    if (!store.claimWindow(control.account, windowStart)) return {status: 'duplicate_window'};
+    if (!store.claimWindow(control.account, windowStart)) {
+      trace({kind: 'media.window', runId, windowStart, status: 'duplicate_window'});
+      return {status: 'duplicate_window'};
+    }
     trace({kind: 'media.window', runId, windowStart, status: 'started'});
     const choose = async (stage, data) => {
       verify();
@@ -31,9 +34,9 @@ export function createMediaSchedule({media, interactions, store, getControl, dec
       return result;
     };
     try {
-      const reading = await exploreMedia({media, decide: choose, signal});
+      const reading = await exploreMedia({media, decide: choose, discovery: control.discovery, signal});
       trace({kind: 'media.explore', runId, windowStart, status: reading.status, bvid: reading.video?.id,
-        evidenceKinds: reading.evidence?.map(item => item.kind)});
+        code: reading.reason, source: control.discovery?.source, evidenceKinds: reading.evidence?.map(item => item.kind)});
       const finish = (status, fields = {}) => {
         trace({kind: 'media.window', runId, windowStart, status});
         return {status, runId, reading, ...fields};
@@ -41,10 +44,12 @@ export function createMediaSchedule({media, interactions, store, getControl, dec
       const grant = control.grant;
       if (grant?.account !== control.account || !grantActive(grant, now())) return finish('read_only');
       const options = {signal, verify, runId};
-      const notifications = await interactions.notifications(grant, options);
+      await interactions.reconcile?.(grant, options);
       const allowComment = grant.actions.includes('comment') && reading.status === 'read' && grant.videos.includes(reading.video.id);
-      const eligible = grant.actions.includes('reply') ? notifications : [];
-      const choices = eligible.map((note, index) => ({choice: index + 1, text: note.text}));
+      const eligible = grant.actions.includes('reply') ? await interactions.notifications(grant, options) : [];
+      if (!allowComment && !eligible.length) return finish('silent');
+      const choices = eligible.map((note, index) => ({choice: index + 1, text: note.text, inReplyTo: note.inReplyTo,
+        author: note.author}));
       const decision = await choose('interact', {video: allowComment ? reading : null, notifications: choices});
       if (decision?.action === 'silent') return finish('silent');
       let target;

@@ -78,7 +78,8 @@ test('unknown dispatch survives restart; idempotency and quota hold across conne
   const path = join(root, 'interactions.sqlite');
   let store = createMediaStore(path);
   try {
-    state.events = ['event-1', 'event-2', 'event-3'].map(eventId => ({...notification, eventId}));
+    state.events = [notification, {...notification, eventId: 'event-copy'},
+      {...notification, eventId: 'event-2', parent: 'floor-2'}, {...notification, eventId: 'event-3', parent: 'floor-3'}];
     state.mode = 'timeout';
     let service = createInteractionService({connector, store, getGrant: () => grant, now: () => now});
     assert.equal((await service.send(grant, reply)).status, 'unknown');
@@ -90,12 +91,37 @@ test('unknown dispatch survives restart; idempotency and quota hold across conne
       const second = createInteractionService({connector, store: secondStore, getGrant: () => grant, now: () => now});
       const retry = await Promise.all([service.send(grant, reply), second.send(grant, {...reply, windowStart: now - 60000})]);
       assert.deepEqual(retry.map(result => result.receipt.status), ['unknown', 'unknown']);
+      assert.equal((await second.send(grant, {...reply, eventId: 'event-copy'})).status, 'duplicate');
       state.mode = 'visible';
       assert.equal((await service.send(grant, candidate)).status, 'visible');
-      assert.equal((await service.send(grant, {...reply, eventId: 'event-2'})).status, 'visible');
-      assert.equal((await service.send(grant, {...reply, eventId: 'event-3'})).status, 'rate_limited');
+      assert.equal((await service.send(grant, {...reply, eventId: 'event-2', parent: 'floor-2'})).status, 'visible');
+      assert.equal((await service.send(grant, {...reply, eventId: 'event-3', parent: 'floor-3'})).status, 'rate_limited');
       assert.equal(state.sent.length, 3);
     } finally {secondStore.close();}
+  } finally { store.close(); rmSync(root, {recursive: true, force: true}); }
+});
+
+test('known unknown receipts reconcile by exact public readback after a restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kurumi-media-readback-'));
+  const path = join(root, 'interactions.sqlite');
+  const {state, connector} = interactionFixture();
+  const publicRead = connector.readComment;
+  let store = createMediaStore(path);
+  const service = () => createInteractionService({connector, store, getGrant: () => grant, now: () => now});
+  try {
+    state.mode = 'read_timeout';
+    const first = await service().send(grant, candidate);
+    assert.equal(first.status, 'unknown');
+    store.close();
+    store = createMediaStore(path);
+    state.mode = 'visible';
+    connector.readComment = async request => ({...await publicRead(request), status: 'visible', text: '另一条评论'});
+    await service().reconcile(grant);
+    assert.equal((await service().send(grant, candidate)).receipt.status, 'unknown');
+    connector.readComment = async request => ({...await publicRead(request), status: 'visible'});
+    await service().reconcile(grant);
+    assert.deepEqual({...((await service().send(grant, candidate)).receipt)}, {status: 'visible', commentId: first.commentId});
+    assert.equal(state.sent.length, 1);
   } finally { store.close(); rmSync(root, {recursive: true, force: true}); }
 });
 

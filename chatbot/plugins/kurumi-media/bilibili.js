@@ -6,8 +6,10 @@ import {MediaError, SHORT_HOST, videoLink} from './policy.js';
 const defaultWorkerPath = fileURLToPath(new URL('./python/bilibili_worker.py', import.meta.url));
 const unavailable = reason => ({status: 'unavailable', reason});
 
-export function createBilibiliConnector({pythonPath, sessionPath, account, workerPath = defaultWorkerPath, allowWrites = false}) {
+export function createBilibiliConnector({pythonPath, sessionPath, account, workerPath = defaultWorkerPath,
+  speechModelPath, allowWrites = false}) {
   if (![pythonPath, sessionPath, workerPath].every(value => typeof value === 'string' && path.isAbsolute(value)) || !/^[1-9][0-9]{0,19}$/u.test(account)
+      || (speechModelPath !== undefined && (typeof speechModelPath !== 'string' || !path.isAbsolute(speechModelPath)))
       || typeof account !== 'string' || typeof allowWrites !== 'boolean') throw new Error('Invalid Bilibili connector configuration');
 
   function request(operation, args, signal) {
@@ -28,9 +30,10 @@ export function createBilibiliConnector({pythonPath, sessionPath, account, worke
   return {
     resolveShort: resolveBilibiliShort,
     account: ({signal} = {}) => request('account', {}, signal),
-    discover: ({signal} = {}) => request('discover', {}, signal),
+    discover: ({source, keyword, signal} = {}) => request('discover', {source, keyword}, signal),
     read: ({id, part}, {signal} = {}) => request('read', {id, part}, signal),
     frames: ({id, part}, {signal} = {}) => request('frames', {id, part}, signal),
+    audio: speechModelPath && (({id, part}, {signal} = {}) => request('audio', {id, part, speechModelPath}, signal)),
     discussion: ({id, parent, signal}) => request('discussion', {id, parent}, signal),
     async notifications({account: actor, ids, signal}) {
       if (actor !== account) throw new MediaError('account_mismatch');

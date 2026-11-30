@@ -88,6 +88,8 @@ const scenarios = {
     requires:['KnowledgeMap FastAPI test environment'], timeoutMs:90000},
   'bilibili-links': {target: 'isolated', file: 'media/acceptance-link-host.mjs',
     workload: 'B 站链接、分 P、内容来源及主人确认互动的 OneBot 往返', timeoutMs: 250000},
+  'bilibili-platform': {target: 'isolated', file: 'media/acceptance-link-host.mjs', args: ['--platform'],
+    workload: '专用账号 B 站只读、回复通知、外发预览和宿主后台浏览', timeoutMs: 180000, explicitOnly: true},
   'bilibili-autonomy': {target: 'isolated', file: 'media/acceptance-autonomy.mjs',
     workload: 'B 站自主选片、理解、评论与回复、限额、重启及撤权', timeoutMs: 90000, modelTimeoutMs: 480000, explicitModelOnly: true},
   media: {target: 'isolated', file: 'acceptance/acceptance-media-host.mjs',
@@ -297,7 +299,7 @@ try {
         process.on('SIGTERM', stop);
         try {
           const selected = args.scenario ? [args.scenario] : Object.keys(scenarios)
-            .filter(id => scenarios[id].target === 'isolated'
+            .filter(id => scenarios[id].target === 'isolated' && !scenarios[id].explicitOnly
               && (!args.model || (scenarios[id].modelTimeoutMs && !scenarios[id].explicitModelOnly)));
           report.selected = selected;
           for (const id of selected) {

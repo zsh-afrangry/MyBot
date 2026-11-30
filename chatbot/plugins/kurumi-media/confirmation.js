@@ -4,7 +4,7 @@ import {
   checkApprovalGrant, createNaturalConfirmationBackend, markConfirmationProposalCommitted,
   registerConfirmationProposal,
 } from '../../packages/confirmation-core/dist/index.js';
-import {dispatchInteraction, verifyMediaAccount} from './interaction.js';
+import {dispatchInteraction, needsReadback, readPublicReceipt, verifyMediaAccount} from './interaction.js';
 import {isMediaToken, MEDIA_CONFIRMATION_DOMAIN as domain, MediaError} from './policy.js';
 import {schema} from './schema.js';
 
@@ -57,7 +57,7 @@ export function createMediaConfirmation({dbPath, connector, media, getPolicy, em
   function approve(db, proposalId, scope, consume) {
     const row = db.prepare('SELECT plan, payload_hash, receipt FROM media_proposal WHERE id=?').get(proposalId);
     if (!row || hash(row.plan) !== row.payload_hash) return refusal('invalid_proposal');
-    if (row.receipt) return {ok: true, status: 'duplicate', receipt: JSON.parse(row.receipt)};
+    if (row.receipt) return {ok: true, status: 'duplicate', receipt: JSON.parse(row.receipt), previous: row};
     const authorization = checkApprovalGrant(db, {proposalId, domain, subjectId, payloadHash: row.payload_hash,
       scope, nowUtc: nowUtc(), consume});
     if (!authorization.ok) return authorization;
@@ -102,6 +102,27 @@ export function createMediaConfirmation({dbPath, connector, media, getPolicy, em
       const {scope, signal, runId} = options;
       if (typeof proposalId !== 'string' || !/^[a-f0-9-]{36}$/u.test(proposalId)) return refusal('invalid_proposal');
       const candidate = withDb(db => approve(db, proposalId, scope, false));
+      if (candidate.previous) {
+        let {receipt} = candidate;
+        const {plan, receipt: prior} = candidate.previous;
+        if (needsReadback(receipt)) {
+          const request = JSON.parse(plan);
+          verifyCurrent(request, options);
+          const recovered = await readPublicReceipt({connector, request, commentId: receipt.commentId, signal});
+          verifyCurrent(request, options);
+          if (recovered?.status === 'visible') {
+            const saved = withDb(db => db.prepare('UPDATE media_proposal SET receipt=? WHERE id=? AND receipt=?')
+              .run(JSON.stringify(recovered), proposalId, prior));
+            receipt = recovered;
+            if (saved.changes) {
+              try {emit({source: 'media', kind: 'media.reconcile', correlation: {runId},
+                data: {bvid: request.id, parentId: request.parent ?? undefined, status: receipt.status,
+                  commentId: receipt.commentId}});} catch {}
+            }
+          }
+        }
+        return {ok: true, status: 'duplicate', receipt};
+      }
       if (!candidate.plan) return candidate;
       const {plan} = candidate;
       const checkCurrent = () => verifyCurrent(plan, options);
@@ -111,7 +132,10 @@ export function createMediaConfirmation({dbPath, connector, media, getPolicy, em
       await verifyMediaAccount(connector, plan.account, signal);
       checkCurrent();
       const authorization = withDb(db => approve(db, proposalId, scope, true), true);
-      if (!authorization.plan) return authorization;
+      if (!authorization.plan) {
+        const {previous, ...result} = authorization;
+        return result;
+      }
       const {account, action, id, parent, text} = plan;
       const receipt = await dispatchInteraction({connector, request: {account, action, id, parent, text}, signal, checkCurrent,
         record: value => withDb(db => db.prepare('UPDATE media_proposal SET receipt=? WHERE id=?').run(JSON.stringify(value), proposalId))});

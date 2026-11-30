@@ -4,6 +4,7 @@ import {DYNAMIC_ID, isBilibiliId, isMediaToken as isToken, MediaError, VIDEO_ID}
 const isVideo = value => typeof value === 'string' && VIDEO_ID.test(value);
 const VALID_RECEIPTS = new Set(['accepted', 'visible', 'pending_review', 'failed', 'unknown']);
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const needsReadback = receipt => receipt?.commentId && ['accepted', 'unknown', 'pending_review'].includes(receipt.status);
 
 export function validMediaGrant(grant) {
   return grant?.enabled === true && isToken(grant.account) && isToken(grant.revision)
@@ -30,9 +31,14 @@ export function readReplyNotifications(value, account, allowedIds) {
   for (const row of value) {
     if (row?.account !== account || !isToken(row.eventId) || !isToken(row.parent) || !isBilibiliId(row.id)
         || typeof row.text !== 'string') throw new MediaError('invalid_notifications');
-    if (!allowedIds.includes(row.id) || seen.has(row.eventId)) continue;
+    if ((allowedIds && !allowedIds.includes(row.id)) || seen.has(row.eventId)) continue;
     seen.add(row.eventId);
-    results.push({eventId: row.eventId, id: row.id, parent: row.parent, text: row.text.slice(0, 1000)});
+    const item = {eventId: row.eventId, id: row.id, parent: row.parent, text: row.text.slice(0, 1000)};
+    if (isToken(row.root)) item.root = row.root;
+    if (isToken(row.authorId)) item.authorId = row.authorId;
+    if (typeof row.author === 'string') item.author = row.author.slice(0, 100);
+    if (typeof row.inReplyTo === 'string') item.inReplyTo = row.inReplyTo.slice(0, 1000);
+    results.push(item);
   }
   return results;
 }
@@ -45,6 +51,20 @@ export function createInteractionService({connector, store, getGrant, now = Date
     if (!grantActive(current, now()) || hash(current) !== hash(grant)) throw new MediaError('authorization_changed');
   }
   return {
+    async reconcile(grant, {signal, verify, runId} = {}) {
+      verifyGrant(grant, verify);
+      const allowed = [...grant.videos, ...(grant.posts ?? [])];
+      const rows = store.pendingReadbacks(grant.account, allowed, grant.actions);
+      for (const row of rows) {
+        signal?.throwIfAborted();
+        const {operation, commentId, id, parent} = row;
+        const receipt = await readPublicReceipt({connector, request: {...row, account: grant.account}, commentId, signal});
+        verifyGrant(grant, verify);
+        if (receipt?.status !== 'visible') continue;
+        store.finish(grant.account, operation, receipt);
+        trace({kind: 'media.reconcile', runId, bvid: id, parentId: parent ?? undefined, commentId, status: receipt.status});
+      }
+    },
     async notifications(grant, {signal, verify} = {}) {
       verifyGrant(grant, verify);
       await verifyMediaAccount(connector, grant.account, signal);
@@ -76,7 +96,8 @@ export function createInteractionService({connector, store, getGrant, now = Date
       const operation = hash(action === 'reply' ? [action, eventId] : [action, id, windowStart]);
       const request = {account: grant.account, action, id, parent: parent ?? null, text: text.trim()};
       const day = new Date(now()).toISOString().slice(0, 10);
-      const reserved = store.reserve({...request, operation, windowStart, day, dailyLimit: grant.dailyLimit});
+      const reserved = store.reserve({...request, operation, windowStart, day, dailyLimit: grant.dailyLimit,
+        textHash: hash(request.text)});
       let result = reserved;
       if (reserved.status === 'reserved') {
         const checkCurrent = () => { signal?.throwIfAborted(); verifyGrant(grant, verify); };
@@ -110,16 +131,28 @@ export async function dispatchInteraction({connector, request, signal, checkCurr
   }
   record(receipt);
   if (!receipt.commentId) return receipt;
-  const {account, id} = request;
   const {commentId} = receipt;
-  try {
-    const row = await connector.readComment({account, id, commentId, parent: request.parent}, {signal});
-    receipt = {...receiptFor(row, request, commentId), commentId};
-  } catch {
-    receipt = {status: 'unknown', commentId};
+  const proof = await readPublicReceipt({connector, request, commentId, signal});
+  if (proof?.status === 'unavailable' && receipt.status !== 'visible') return receipt;
+  if (proof?.status === 'unavailable') {
+    receipt = {status: 'accepted', commentId};
+    record(receipt);
+    return receipt;
   }
+  receipt = proof ?? {status: 'unknown', commentId};
   record(receipt);
   return receipt;
+}
+
+export async function readPublicReceipt({connector, request, commentId, signal}) {
+  const {account, id, parent} = request;
+  try {
+    const row = await connector.readComment({account, id, commentId, parent}, {signal});
+    if (row?.status === 'unavailable' && row.reason === 'not_found') return {status: 'unavailable'};
+    return {...receiptFor(row, request, commentId), commentId};
+  } catch {
+    return undefined;
+  }
 }
 
 function receiptFor(row, request, commentId) {
@@ -127,6 +160,7 @@ function receiptFor(row, request, commentId) {
       || row.id !== request.id || (row.parent ?? null) !== request.parent
       || (commentId && row.commentId !== commentId)) return {status: 'unknown'};
   if (row.status === 'failed' || row.status === 'unknown') return {status: row.status};
-  if (!isToken(row.commentId) || row.text !== request.text) return {status: 'unknown'};
+  if (!isToken(row.commentId) || typeof row.text !== 'string'
+      || (request.textHash ? hash(row.text) !== request.textHash : row.text !== request.text)) return {status: 'unknown'};
   return {status: row.status, commentId: row.commentId};
 }

@@ -7,8 +7,10 @@ import {toolPermission} from '../../packages/access-control/permissions.js';
 import {mediaFixture, restrictedId, shortUrl, subtitleFact, videoId, visualId, visualFact} from './fixture.mjs';
 
 test('canonical links strip tracking and preserve part and video identity', async () => {
-  assert.deepEqual(videoLink('https://www.bilibili.com/video/' + videoId + '/?p=2&share_source=qq#ignored'),
-    {id: videoId, part: 2, url: 'https://www.bilibili.com/video/' + videoId + '/?p=2'});
+  for (const host of ['www.bilibili.com', 'm.bilibili.com', 'bilibili.com']) {
+    assert.deepEqual(videoLink('https://' + host + '/video/' + videoId + '/?p=2&share_source=qq#ignored'),
+      {id: videoId, part: 2, url: 'https://www.bilibili.com/video/' + videoId + '/?p=2'});
+  }
   const result = await createMediaService(mediaFixture()).read(shortUrl);
   assert.equal(result.video.part, 4);
   assert.equal(result.evidence[0].text, subtitleFact);
@@ -60,6 +62,67 @@ test('reading keeps access limitations separate from content evidence', async ()
   assert.equal(candidate.source, 'popular');
   assert.equal(candidate.items.length, 2);
   assert.equal((await createMediaService().discover()).reason, 'provider_unavailable');
+});
+
+test('discovery binds the requested source and supplies a keyword only for search', async () => {
+  const queries = [];
+  const media = createMediaService({async discover({signal, ...query}) {
+    queries.push(query);
+    return {status: 'ok', source: query.source, items: [{id: videoId, title: '港口纪事', author: '拍摄者'}]};
+  }});
+  for (const source of ['popular', 'recommendations', 'following']) assert.equal((await media.discover({source})).source, source);
+  assert.equal((await media.discover({source: 'search', keyword: ' 渡轮 '})).source, 'search');
+  for (const args of [{source: 'search'}, {source: 'following', keyword: '渡轮'}, {source: 'other'}]) {
+    await assert.rejects(media.discover(args), {code: 'invalid_discovery'});
+  }
+  assert.deepEqual(queries, [{source: 'popular'}, {source: 'recommendations'}, {source: 'following'}, {source: 'search', keyword: '渡轮'}]);
+  await assert.rejects(createMediaService(mediaFixture()).discover({source: 'following'}), {code: 'invalid_response'});
+});
+
+test('no-subtitle reading uses timed local audio or a frame without claiming a transcript', async () => {
+  const fixture = mediaFixture();
+  const result = async ({id, part}) => ({
+    status: 'ok', id, part, title: '画面试片', author: '合成作者', evidence: [], evidenceReason: 'no_subtitles',
+  });
+  const media = createMediaService({...fixture, read: result});
+  const url = 'https://www.bilibili.com/video/' + visualId;
+  const frame = await media.read(url, {fallbacks: true});
+  assert.equal(frame.status, 'frame_available');
+  assert.equal(frame.atSeconds, 12);
+  assert.deepEqual(frame.evidence, []);
+  const missing = await media.read(url + '?p=4', {fallbacks: true});
+  assert.equal(missing.status, 'metadata_only');
+  assert.equal(missing.fallback.frame, 'no_storyboard');
+  const withAudio = createMediaService({...fixture, read: result, audio: async ({id, part}) => ({
+    status: 'ok', id, part, evidence: [{kind: 'audio', fromSeconds: 2, toSeconds: 4, text: '这是转写证据。'}],
+  })});
+  const audio = await withAudio.read(url + '?p=4', {fallbacks: true});
+  assert.equal(audio.status, 'read');
+  assert.deepEqual(audio.evidence[0], {id: 'e1', kind: 'audio', fromSeconds: 2, toSeconds: 4, text: '这是转写证据。'});
+  assert.equal(toolPermission('kurumi_media', {action: 'notifications'}), 'media.read');
+});
+
+test('automatic browsing uses image bytes for a frame description and cites its original timestamp', async () => {
+  const {exploreMedia} = await import('../../plugins/kurumi-media/explore.js');
+  const fixture = mediaFixture();
+  const media = createMediaService({...fixture, async read({id, part}) {
+    return {status: 'ok', id, part, title: '夜景试片', author: '合成作者', evidence: [], evidenceReason: 'no_subtitles'};
+  }});
+  const stages = [];
+  const reading = await exploreMedia({media, async decide(stage, data) {
+    stages.push(stage);
+    if (stage === 'select') return visualId;
+    if (stage === 'describe') {
+      assert.equal(data.atSeconds, 12);
+      assert.match(data.image, /^\/9j/u);
+      return visualFact;
+    }
+    assert.equal(data.image, undefined);
+    return {evidenceId: data.evidence[0].id, observation: visualFact};
+  }});
+  assert.deepEqual(stages, ['select', 'describe', 'understand']);
+  assert.equal(reading.decision.observation, visualFact);
+  assert.deepEqual(reading.evidence[0], {id: 'e1', kind: 'visual', text: visualFact, fromSeconds: 12, toSeconds: 12});
 });
 
 test('a storyboard frame remains bound to its video and requested part', async () => {
