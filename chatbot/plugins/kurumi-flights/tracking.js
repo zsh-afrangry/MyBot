@@ -3,9 +3,13 @@ import {sendPayload} from '../../packages/qq-delivery/index.js';
 import {FlightError, chinaTime, legKey} from './policy.js';
 
 const HOUR = 3600000;
+const pollingLead = 4 * HOUR;
+const pollingEnd = 18 * HOUR;
+const pollingStart = flight => flight.departure - pollingLead;
+const timeText = at => chinaTime(at).slice(0, 16).replace('T', ' ') + ' 北京时间';
 const labels = {delayed: '起飞前延误', boarding: '开始登机', landed: '已落地'};
 const flightText = flight => [flight.operatingNumber ?? flight.flightNumber, flight.origin + '→' + flight.destination,
-  chinaTime(flight.departure).slice(0, 16).replace('T', ' ') + ' 北京时间'].join(' · ');
+  timeText(flight.departure) + '计划起飞'].join(' · ');
 const publicSub = row => ({subscriptionId: row.id, state: row.state, flight: flightText(row.flight), source: row.source});
 
 export function normalizeObservation(flight, status, now) {
@@ -17,21 +21,19 @@ export function normalizeObservation(flight, status, now) {
   if (status.cancelled === true) return {events: [], seen: new Set(), landed: false, cancelled: true};
   const events = [];
   if (!airborne && status.preDeparture === true && status.delayed === true) events.push('delayed');
-  if (!airborne && status.boardingStarted === true) events.push('boarding');
+  if (!airborne && status.preDeparture === true && status.boardingStarted === true) events.push('boarding');
   if (status.landed === true) events.push('landed');
   const seen = new Set(events);
   if (airborne) {
     seen.add('delayed');
     seen.add('boarding');
-
   }
   return {events, seen, landed: status.landed === true, cancelled: status.cancelled === true};
 }
 
-// The injected source must be qualified for every event and provide trustworthy
-// explicit states. The production plugin deliberately supplies no dynamic adapter.
+// The configured source must provide explicit states for every notification.
 export function createFlightTracking({store, source, config, emit, now = Date.now,
-  interval = 60000, dailyBudget = 48, deliver = sendPayload}) {
+  interval = 60000, deliver = sendPayload}) {
   let timer, running;
   const controller = new AbortController();
   const authorize = owner => {
@@ -44,24 +46,25 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
     source: 'flights', kind, correlation: {...row.correlation, proposalId: row.id,
       eventKey: event ? 'flight:' + row.id + ':' + event : row.id}, data,
   });
+  const bound = signal => AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
   async function observe(flight, signal) {
-    signal?.throwIfAborted();
-    if (!store.reserveQuery(dailyBudget)) throw new FlightError('dynamic_budget_exhausted');
-    const bounded = AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(signal ? [signal] : [])]);
+    const bounded = bound(signal);
     const status = await source.observe(flight, bounded);
     bounded.throwIfAborted();
     return normalizeObservation(flight, status, now());
   }
   async function poll() {
-    store.expire(source.id, now() - 18 * HOUR);
-    for (const row of store.due(source.id, now() - 18 * HOUR, now() + 4 * HOUR, 4)) {
+    const at = now();
+    store.expire(source.id, at - pollingEnd);
+    for (const row of store.due(source.id, at - pollingEnd, at + pollingLead, 4)) {
       controller.signal.throwIfAborted();
       try { authorize(row.owner); }
       catch { store.end(row.id, row.owner, 'revoked'); continue; }
       try {
+        const startedAt = now();
         const observation = await observe(row.flight, controller.signal);
         controller.signal.throwIfAborted();
-        store.observe(row, observation, now() + interval);
+        store.observe(row, observation, startedAt + interval);
         record(row, 'flights.observation', {events: observation.events, status: 'observed'});
       } catch (error) {
         controller.signal.throwIfAborted();
@@ -102,7 +105,7 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
       if (!source) return;
       timer = setInterval(() => this.tick().catch(() => {
         if (!controller.signal.aborted) emit({source:'flights',kind:'flights.poll',data:{status:'failed'}});
-      }), interval);
+      }), Math.min(15000, interval));
       timer.unref();
     },
     async stop() {
@@ -115,14 +118,21 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
       running ??= poll().finally(() => { running = undefined; });
       return running;
     },
-    propose(flight, owner, scope, correlation) {
+    async propose(flight, owner, scope, correlation, signal, check) {
       requireSource();
       authorize(owner);
-      if (!flight.operatingNumber || flight.departure < now() - 18 * HOUR || flight.departure > now() + 4 * HOUR) {
-        throw new FlightError('flight_tracking_window_or_operator_unknown');
+      if (flight.departure < now() - pollingEnd) throw new FlightError('flight_tracking_window_closed');
+      if (!flight.operatingNumber) {
+        const bounded = bound(signal);
+        flight = await source.confirmOperator(flight, bounded);
+        bounded.throwIfAborted();
+        check();
+        authorize(owner);
       }
       const preview = store.propose(owner, flight, source.id, scope, correlation);
-      const previewText = '接机跟踪 · ' + flightText(flight) + ' · 起飞前延误、开始登机、落地时通知';
+      const start = pollingStart(flight);
+      const window = start > now() ? '计划从 ' + timeText(start) + ' 开始轮询。' : '';
+      const previewText = '接机跟踪 · ' + flightText(flight) + ' · 起飞前延误、开始登机、落地时通知。' + window;
       record({id: preview.proposalId, correlation}, 'flights.proposal', {status: 'pending'});
       return {ok: true, status: 'pending', ...preview, previewText, presentationFacts: [previewText]};
     },
@@ -139,7 +149,8 @@ export function createFlightTracking({store, source, config, emit, now = Date.no
       if (baseline.cancelled) throw new FlightError('flight_cancelled');
       const result = store.activate(id, owner, scope, baseline, correlation);
       record(result, 'flights.subscription', {status: result.state});
-      return {ok: true, ...publicSub(result)};
+      return {ok: true, ...publicSub(result), preexistingEvents: baseline.events,
+        ...(pollingStart(row.flight) > now() && {pollingStartsAt: chinaTime(pollingStart(row.flight)) + '+08:00'})};
     },
     list(owner) { return {ok: true, items: store.list(owner).map(publicSub)}; },
     status(id, owner) {

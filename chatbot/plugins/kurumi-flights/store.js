@@ -40,6 +40,9 @@ export class FlightStore {
         ) STRICT;
         CREATE TABLE IF NOT EXISTS flight_poll_budget (
           day TEXT PRIMARY KEY, calls INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS flight_consumer_credit_holds (
+          period TEXT PRIMARY KEY
         ) STRICT;`);
       ensureConfirmationGateSchema(this.db);
     } catch (error) {
@@ -110,7 +113,9 @@ export class FlightStore {
       markConfirmationProposalCommitted(this.db, {proposalId: id, subjectId: 'owner', atUtc: seconds(now)});
       this.db.prepare('UPDATE flight_subscriptions SET state=?,correlation=? WHERE id=?')
         .run(baseline.landed ? 'completed' : 'active', JSON.stringify(correlation), id);
-      for (const event of baseline.seen) this.addEvent(id, event, 'preexisting', now);
+      for (const event of baseline.seen) {
+        this.addEvent(id, event, baseline.events.includes(event) ? 'preexisting' : 'missed', now);
+      }
       return this.get(id, owner);
     });
   }
@@ -141,10 +146,23 @@ export class FlightStore {
       AND CAST(json_extract(flight, '$.departure') AS INTEGER) < ?`).run(source, before);
   }
 
-  reserveQuery(limit) {
-    const day = chinaTime(this.now()).slice(0,10);
-    return this.db.prepare(`INSERT INTO flight_poll_budget VALUES (?,1)
-      ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<?`).run(day, limit).changes === 1;
+  reserveQuery(dailyLimit, totalLimit = null) {
+    const day = chinaTime(this.now()).slice(0, 10);
+    const period = totalLimit === null ? day : 'total:' + totalLimit;
+    return this.transaction(() => {
+      if (this.db.prepare('SELECT 1 FROM flight_consumer_credit_holds WHERE period=?').get(period)) {
+        throw new FlightError('consumer_credits_exhausted');
+      }
+      const reserved = this.db.prepare(`INSERT INTO flight_poll_budget (day,calls)
+        SELECT ?,1 WHERE ? IS NULL OR (SELECT COALESCE(SUM(calls),0) FROM flight_poll_budget) < ?
+        ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<?`).run(day, totalLimit, totalLimit, dailyLimit);
+      if (reserved.changes !== 1) throw new FlightError('consumer_budget_exhausted');
+      return period;
+    });
+  }
+
+  holdConsumerCredits(period) {
+    this.db.prepare('INSERT OR IGNORE INTO flight_consumer_credit_holds VALUES (?)').run(period);
   }
 
   defer(row, nextAt, failures, code = null) {
@@ -163,7 +181,9 @@ export class FlightStore {
       const subscriptions = this.db.prepare("SELECT id FROM flight_subscriptions WHERE leg=? AND source=? AND state='active'")
         .all(row.leg, row.source);
       for (const {id} of subscriptions) {
-        for (const event of observation.events) this.addEvent(id, event, 'pending', this.now());
+        for (const event of observation.seen) {
+          this.addEvent(id, event, observation.events.includes(event) ? 'pending' : 'missed', this.now());
+        }
         if (observation.landed || observation.cancelled) this.db.prepare('UPDATE flight_subscriptions SET state=? WHERE id=?')
           .run(observation.landed ? 'completed' : 'flight_cancelled', id);
       }

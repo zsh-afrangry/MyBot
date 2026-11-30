@@ -16,7 +16,9 @@
         "additionalProperties": false,
         "required": ["dailyCallLimit"],
         "properties": {
+          "useForQueries": {"type": "boolean"},
           "dailyCallLimit": {"type": "integer", "minimum": 1, "maximum": 10000},
+          "totalCallLimit": {"type": "integer", "minimum": 1},
           "trackingIntervalMinutes": {"type": "integer", "minimum": 1, "maximum": 60}
         }
       }

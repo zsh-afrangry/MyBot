@@ -107,6 +107,7 @@ const sql = (file,query,...args) => {
 };
 const trackingDb = join(root,'state/flights/flights.sqlite');
 const events = id => sql(trackingDb,'SELECT event,state,message_id FROM flight_events WHERE subscription_id=? ORDER BY rowid',id);
+const consumerCalls = () => sql(trackingDb,'SELECT COALESCE(SUM(calls),0) AS calls FROM flight_poll_budget')[0].calls;
 const flightSends = () => peer.sends.filter(row=>textOfSend(row).startsWith('MU5101 ·'));
 const step = async (name, fn, phase='check') => {
   checkName={name,phase};
@@ -129,7 +130,7 @@ const turn = async (text, steps, sender=owner) => {
 };
 const ok = result => assert.equal(result?.ok,true,JSON.stringify(result));
 const no = code => result => {assert.equal(result?.ok,false);if(code)assert.equal(result.code,code);};
-const queryArgs={action:'query',date:chinaTime(fixture.departure).slice(0,10),flightNumber:'MU5101'};
+const queryArgs={action:'query',date:chinaTime(fixture.departure).slice(0,10),flightNumber:'HO5324'};
 const select = result => ({domain:result.domain??'personal_reminder',proposalId:result.proposalId,payloadHash:result.payloadHash});
 let sha,pvg,sub,secondary;
 const flights='kurumi_flights';
@@ -139,7 +140,10 @@ const boot = async () => {
   const policy=ownerPolicy(owner);
   policy.subjects.push({qq:member,kind:'user',role:'member',enabled:true,permissions:{'chat.use':true,'qq.reply':true},mailRecipients:[]});
   const entries={
-    'kurumi-qq':{enabled:true}, 'kurumi-flights':{enabled:true},
+    'kurumi-qq':{enabled:true},
+    'kurumi-flights':{enabled:true,config:{variflightConsumer:{
+      useForQueries:false,dailyCallLimit:1000,totalCallLimit:1000,trackingIntervalMinutes:1,
+    }}},
     'personal-reminders':{enabled:true,config:{reminderBackend:'native-service',reminderRunnerRoot:join(repo,'chatbot/plugins/personal-reminders')}},
     'personal-confirmation':{enabled:true,hooks:{allowConversationAccess:true}},
   };
@@ -155,7 +159,7 @@ const boot = async () => {
     tools:{toolSearch:false,codeMode:false,web:{search:{enabled:false},fetch:{enabled:false}}},
     session:{dmScope:'per-channel-peer'},cron:{enabled:true},update:{checkOnStart:false},logging:{file:join(root,'runtime.log')},
   },policy),repo);
-  gateway=await startIsolatedGateway({repo,root,token,configure:()=>cfg});
+  gateway=await startIsolatedGateway({repo,root,token,configure:()=>cfg,env:{VARIFLIGHT_CONSUMER_MCP_KEY:'fixture-key'}});
   await gateway.ready();
   await waitForAcceptance(peer.connected,'OneBot connection');
   report.configSha256=gateway.configSha256;
@@ -166,9 +170,10 @@ try {
     loseLanding && textOfSend(row).includes('已落地') ? 'lose-receipt' : undefined});
   await step('gateway-start',boot,'environment');
   await step('query-and-disambiguation',async()=>{
-    await turn('查一下这一天的 MU5101。',[[flights,queryArgs,result=>{
+    await turn('查一下这一天的 HO5324。',[[flights,queryArgs,result=>{
       ok(result);assert.equal(result.needsSelection,true);assert.equal(result.items.length,2);
       assert(result.items.every(item=>item.departure.endsWith('+08:00')&&item.destination==='PEK'));
+      assert(result.items.every(item=>item.operatingNumber===null&&item.source==='FlyClaw/fixture'));
       sha=result.items.find(item=>item.origin==='SHA').candidateId;
       pvg=result.items.find(item=>item.origin==='PVG').candidateId;
     }]]);
@@ -178,11 +183,12 @@ try {
     }]]);
     for (const code of ['upstream_access_denied','rate_limited','upstream_timeout']) {
       fixture.lookupError=code;save();
-      await turn('再查一下 MU5101。',[[flights,queryArgs,no(code)]]);
+      await turn('再查一下 HO5324。',[[flights,queryArgs,no(code)]]);
     }
     delete fixture.lookupError;save();
     await turn('查当天的 CA1234。',[[flights,{...queryArgs,flightNumber:'CA1234'},r=>{ok(r);assert.equal(r.status,'no_matching_leg');}]]);
     await turn('成员请求查航班。',[],member);
+    assert.equal(consumerCalls(),0);
   });
   await step('freeze-and-confirm-two-reminders',async()=>{
     const requests=[], proposals=[];
@@ -207,14 +213,18 @@ try {
     assert(registered.every(j=>Date.parse(j.schedule.at)===due&&j.delivery.to==='user:'+owner));
     report.cronJobs=registered.map(j=>j.id);
   });
-  const subscribe=async candidateId=>{
+  const subscribe=async (candidateId, startsAt)=>{
     let proposal;
     const preview=await turn('跟踪我刚选的这班，先给我预览。',[[flights,{action:'track_propose',candidateId},r=>{ok(r);proposal=select(r);}]]);
     assert(preview.some(r=>textOfSend(r).includes('接机跟踪')));
-    assert.equal(sql(trackingDb,'SELECT state FROM flight_subscriptions WHERE id=?',proposal.proposalId)[0].state,'pending');
+    const [stored]=sql(trackingDb,'SELECT state,leg FROM flight_subscriptions WHERE id=?',proposal.proposalId);
+    assert.equal(stored.state,'pending');
+    assert.match(stored.leg,/\/MU5101\/(SHA|PVG)\/PEK$/u);
     await turn('确认。',[
       ['personal_confirmation',()=>({action:'confirm',...proposal}),ok],
-      [flights,()=>({action:'track_commit',proposalId:proposal.proposalId}),r=>{ok(r);assert.equal(r.state,'active');}],
+      [flights,()=>({action:'track_commit',proposalId:proposal.proposalId}),r=>{
+        ok(r);assert.equal(r.state,'active');assert.equal(r.pollingStartsAt,startsAt);
+      }],
     ]);
     return proposal.proposalId;
   };
@@ -272,6 +282,32 @@ try {
     const rows=collectEvents({runtimeRoot:root,from:Date.parse(report.at),to:Date.now()+1000,sources:['flights'],expand:true});
     assert(rows.some(r=>r.kind==='flights.delivery'&&r.correlation.eventKey==='flight:'+id+':landed'&&r.data.status==='unresolved'));
     report.unknownReceipt={eventKey:'flight:'+id+':landed',status:'unresolved'};
+  });
+  await step('future-subscription-and-exhausted-credits',async()=>{
+    fixture.departure+=86400000;
+    fixture.state={preDeparture:true};save();
+    const nextDay={...queryArgs,date:chinaTime(fixture.departure).slice(0,10)};
+    let futureCandidate;
+    const lookup=()=>turn('查明天的 HO5324。',[[flights,nextDay,r=>{
+      ok(r);futureCandidate=r.items.find(item=>item.origin==='SHA').candidateId;
+    }]]);
+    await lookup();
+    const before=consumerCalls();
+    const future=await subscribe(futureCandidate,chinaTime(fixture.departure-4*3600000)+'+08:00');
+    await delay(2200);
+    assert.equal(consumerCalls(),before+2);
+    assert.deepEqual(events(future),[]);
+    await turn('取消明天这班。',[[flights,{action:'track_cancel',subscriptionId:future},
+      r=>{ok(r);assert.equal(r.state,'cancelled');}]]);
+    fixture.dynamicError='consumer_credits_exhausted';save();
+    const propose=()=>turn('重新跟踪明天这班。',[[flights,{action:'track_propose',candidateId:futureCandidate},
+      no('consumer_credits_exhausted')]]);
+    await propose();
+    assert.equal(consumerCalls(),before+3);
+    await propose();
+    await lookup();
+    assert.equal(consumerCalls(),before+3);
+    report.consumerCreditHold={futureBaselineAndOperatorCalls:2,blockedFollowup:true,flyClawRemainedAvailable:true};
   });
   report.passed=true;
 } catch (error) {

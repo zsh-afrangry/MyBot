@@ -15,7 +15,8 @@ function flightTime(value) {
 
 function sourceError(code) {
   if (['401', '403', 'UNAUTHORIZED', 'FORBIDDEN'].includes(String(code))) return new FlightError('upstream_access_denied');
-  if (['429', 'RATE_LIMITED', 'INSUFFICIENT_CREDITS'].includes(String(code))) return new FlightError('rate_limited');
+  if (['402', 'INSUFFICIENT_CREDITS'].includes(String(code))) return new FlightError('consumer_credits_exhausted');
+  if (['429', 'RATE_LIMITED'].includes(String(code))) return new FlightError('rate_limited');
   return new FlightError('upstream_unavailable');
 }
 
@@ -25,7 +26,7 @@ function resultRows(result) {
     const block = result.content?.find(item => item.type === 'text');
     try { data = JSON.parse(block?.text); } catch { throw new FlightError('invalid_upstream_response'); }
   }
-  if (data?.error || result.isError) throw sourceError(data?.error?.code);
+  if (data?.error || data?.kind === 'error' || result.isError) throw sourceError(data?.error?.code ?? data?.code);
   if (data?.kind !== 'collection' || !Array.isArray(data.items) || data.items.length > 1000
     || !data.items.every(object)) throw new FlightError('invalid_upstream_response');
   return data.items;
@@ -73,9 +74,17 @@ function normalizeFlight(row, details, catalog) {
   return {flightNumber, operatingNumber, origin, destination, date, departure, arrival, marketingNumbers, source: sourceName};
 }
 
-export function createVariflightConsumer(catalog, {key, call = callConsumer, now = Date.now} = {}) {
+export function createVariflightConsumer(catalog, {key, call = callConsumer, now = Date.now, reserve, onCreditsExhausted} = {}) {
   if (typeof key !== 'string' || !key.trim() || /\s/u.test(key)) throw new FlightError('source_unconfigured');
-  const read = async (name, args, signal) => resultRows(await call(key, name, args, signal));
+  const read = async (name, args, signal) => {
+    signal?.throwIfAborted();
+    const period = reserve?.();
+    try { return resultRows(await call(key, name, args, signal)); }
+    catch (error) {
+      if (error instanceof FlightError && error.code === 'consumer_credits_exhausted') onCreditsExhausted?.(period);
+      throw error;
+    }
+  };
   return {
     id: sourceName,
     catalog,
@@ -85,6 +94,21 @@ export function createVariflightConsumer(catalog, {key, call = callConsumer, now
       const rows = await read(details ? statusTool : listTool, details
         ? {date, fnum: flightNumber} : {date, dep: origins.join(','), arr: destinations.join(',')}, signal);
       return {items: rows.map(row => normalizeFlight(row, details, catalog)).filter(Boolean)};
+    },
+    async confirmOperator(flight, signal) {
+      const {date, flightNumber, origin, destination, departure} = flight;
+      const rows = await read(statusTool, {date, fnum: flightNumber, dep: origin, arr: destination}, signal);
+      const operators = new Set();
+      for (const row of rows) {
+        const leg = normalizeFlight(row, true, catalog);
+        if (leg?.operatingNumber && (leg.flightNumber === flightNumber || leg.operatingNumber === flightNumber)
+          && leg.origin === origin && leg.destination === destination && leg.date === date
+          && Math.floor(leg.departure / 60000) === Math.floor(departure / 60000)) {
+          operators.add(leg.operatingNumber);
+        }
+      }
+      if (operators.size !== 1) throw new FlightError('flight_operator_unverified');
+      return {...flight, operatingNumber: operators.values().next().value};
     },
     async observe(flight, signal) {
       const items = await read(statusTool, {

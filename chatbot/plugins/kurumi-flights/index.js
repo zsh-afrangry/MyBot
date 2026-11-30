@@ -31,7 +31,10 @@ const tool = {
 };
 const json = result => ({content: [{type: 'text', text: JSON.stringify(result)}], details: result});
 
-export function createFlightsPlugin({sourceFactory = cfg => cfg?.flyClawRoot ? createFlyClaw(cfg.flyClawRoot) : undefined, dynamicSource, trackingOptions} = {}) {
+export function createFlightsPlugin({
+  sourceFactory = cfg => cfg?.flyClawRoot ? createFlyClaw(cfg.flyClawRoot) : undefined,
+  consumerCall, trackingIntervalMs,
+} = {}) {
   const plugin = {id: 'kurumi-flights', name: 'Kurumi mainland flight information', register(api) {
     const full = api.registrationMode === undefined || api.registrationMode === 'full';
     const trace = createToolTrace([TOOL]);
@@ -50,40 +53,33 @@ export function createFlightsPlugin({sourceFactory = cfg => cfg?.flyClawRoot ? c
         const consumerConfig = api.pluginConfig?.variflightConsumer;
         try { source = sourceFactory(api.pluginConfig); }
         catch { api.logger.warn('Flight query source unavailable'); }
-        if (!consumerConfig && !dynamicSource) {
+        if (!consumerConfig) {
           query = createFlightQuery(source);
           return;
         }
         try {
           store = new FlightStore(join(stateRoot, 'state', 'flights'));
-          let observer = dynamicSource;
-          let options = trackingOptions;
-          if (consumerConfig && !dynamicSource) {
-            const {dailyCallLimit, trackingIntervalMinutes} = consumerConfig;
-            let consumer;
-            if (source?.catalog && Number.isInteger(dailyCallLimit) && dailyCallLimit > 0) {
-              try {
-                consumer = createVariflightConsumer(source.catalog, {key: process.env.VARIFLIGHT_CONSUMER_MCP_KEY});
-              } catch { api.logger.warn('Variflight consumer source unavailable'); }
-            }
-            source = consumer && {catalog: consumer.catalog, async lookup(args, signal) {
-              signal?.throwIfAborted();
-              if (!store.reserveQuery(dailyCallLimit)) throw new FlightError('consumer_budget_exhausted');
-              return consumer.lookup(args, signal);
-            }};
-            if (consumer && Number.isInteger(trackingIntervalMinutes) && trackingIntervalMinutes > 0) {
-              observer = consumer;
-              options = {dailyBudget: dailyCallLimit, interval: trackingIntervalMinutes * 60000};
-            }
+          const {dailyCallLimit, totalCallLimit, trackingIntervalMinutes, useForQueries} = consumerConfig;
+          let consumer;
+          if (source?.catalog && Number.isInteger(dailyCallLimit) && dailyCallLimit > 0) {
+            try {
+              consumer = createVariflightConsumer(source.catalog, {
+                key: process.env.VARIFLIGHT_CONSUMER_MCP_KEY,
+                call: consumerCall,
+                reserve: () => store.reserveQuery(dailyCallLimit, totalCallLimit),
+                onCreditsExhausted: period => store.holdConsumerCredits(period),
+              });
+            } catch { api.logger.warn('Variflight consumer source unavailable'); }
           }
-          query = createFlightQuery(source);
-          if (!observer) return;
+          query = createFlightQuery(useForQueries === false ? source : consumer);
+          if (!consumer || !Number.isInteger(trackingIntervalMinutes) || trackingIntervalMinutes <= 0) return;
           const natural = store.natural();
           unregister = registerConfirmationBackend({id: 'kurumi-flights', open: () => ({
             natural, listInboundConfirmationCandidates: () => [],
             recordInboundConfirmation: () => false, close() {},
           })});
-          tracking = createFlightTracking({store, source: observer, config, emit, ...options});
+          tracking = createFlightTracking({store, source: consumer, config, emit,
+            interval: trackingIntervalMs ?? trackingIntervalMinutes * 60000});
           tracking.start();
         } catch (error) {
           unregister?.();
@@ -119,7 +115,8 @@ export function createFlightsPlugin({sourceFactory = cfg => cfg?.flyClawRoot ? c
           const scope = scopeFromToolContext(ctx);
           if (!scope) throw new FlightError('tracking_requires_owner_chat');
           switch (args.action) {
-            case 'track_propose': return json(tracking.propose(query.find(args.candidateId, actor.id), actor.id, scope, correlation));
+            case 'track_propose': return json(await tracking.propose(
+              query.find(args.candidateId, actor.id), actor.id, scope, correlation, signal, check));
             case 'track_commit': return json(await tracking.commit(args.proposalId, actor.id, scope, correlation, signal, check));
             case 'track_list': return json(tracking.list(actor.id));
             case 'track_status': return json(tracking.status(args.subscriptionId, actor.id));
