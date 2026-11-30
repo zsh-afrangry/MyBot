@@ -12,13 +12,23 @@ const closedConnector = {
 
 export function createMediaService(connector = closedConnector) {
   async function resolve(url, options) {
-    const start = videoLink(url);
-    if (!start.shortUrl) return start;
-    const result = await connector.resolveShort(start.shortUrl, options);
+    let ref = videoLink(url);
+    if (ref.shortUrl) {
+      const result = await connector.resolveShort(ref.shortUrl, options);
+      checkResult(result);
+      if (result.status === 'unavailable') throw new MediaError(result.reason);
+      // The connector must validate every hop before issuing the next request.
+      ref = videoLink(result.location, {short: false});
+    }
+    if (!ref.aid) return ref;
+    if (!connector.resolveAid) throw new MediaError('provider_unavailable');
+    const result = await connector.resolveAid(ref.aid, options);
     checkResult(result);
     if (result.status === 'unavailable') throw new MediaError(result.reason);
-    // The connector must validate every hop before issuing the next request.
-    return videoLink(result.location, {short: false});
+    if (result.aid !== ref.aid || typeof result.id !== 'string' || !VIDEO_ID.test(result.id)) {
+      throw new MediaError('invalid_response');
+    }
+    return videoRef(result.id, ref.part);
   }
 
   async function frame(ref, signal) {

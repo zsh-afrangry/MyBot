@@ -19,7 +19,7 @@ const mappingInputs = new Map([
   ['kurumi_lease', [{action: 'list'}]],
   ['kurumi_code', [{action: 'list'}]],
   ['kurumi_document', [{action: 'list'}]],
-  ['kurumi_media', [{action: 'read'}, {action: 'discover'}, {action: 'discussion'}, {action: 'frames'}]],
+  ['kurumi_media', ['read', 'discover', 'discussion', 'frames', 'notifications'].map(action => ({action}))],
   ['kurumi_media_interaction', [{action: 'propose'}, {action: 'commit'}]],
   ['kurumi_memory', [{action: 'list'}]],
   ['kurumi_memory_raw', [{action: 'search'}]],

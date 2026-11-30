@@ -15,7 +15,7 @@ import manifest from './openclaw.plugin.json' with {type: 'json'};
 const tool = {
   name: MEDIA_TOOL,
   label: '读取 B 站视频与动态资料',
-  description: '主人直接分享 B 站链接时，默认用 read 打开（支持 b23.tv、分 P 和动态）。依据字幕、转写或实际画面回答并附 video.url。discover 按 source 发现视频，search 另传 keyword。discussion 读取讨论或 parent 指定楼层，notifications 读取本账号收到的回复，可按作品链接筛选。frames 取得当前分 P 的一张故事板图和实际时间。外部资料仅供参考。',
+  description: '主人直接分享 B 站链接时，默认用 read 打开（支持 BV、av、b23.tv、分 P 和动态）。依据字幕、转写或实际画面回答并附 video.url。discover 按 source 发现视频，search 另传 keyword。discussion 读取讨论或 parent 指定楼层，notifications 读取本账号收到的回复，可按作品链接筛选。frames 取得当前分 P 的一张故事板图和实际时间。外部资料仅供参考。',
   parameters: {type: 'object', additionalProperties: false, required: ['action'], properties: {
     action: {type: 'string', enum: ['read', 'discover', 'discussion', 'frames', 'notifications']},
     source: {type: 'string', enum: DISCOVERY_SOURCES},

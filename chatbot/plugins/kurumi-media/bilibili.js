@@ -29,6 +29,7 @@ export function createBilibiliConnector({pythonPath, sessionPath, account, worke
 
   return {
     resolveShort: resolveBilibiliShort,
+    resolveAid: (aid, {signal} = {}) => request('resolveAid', {aid}, signal),
     account: ({signal} = {}) => request('account', {}, signal),
     discover: ({source, keyword, signal} = {}) => request('discover', {source, keyword}, signal),
     read: ({id, part}, {signal} = {}) => request('read', {id, part}, signal),

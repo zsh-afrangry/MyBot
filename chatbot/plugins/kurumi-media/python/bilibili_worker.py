@@ -13,7 +13,7 @@ import sys
 from urllib.parse import urlsplit
 
 import aiohttp
-from bilibili_api import Credential, comment, dynamic, homepage, hot, request_settings, search, session, user, video
+from bilibili_api import Credential, aid2bvid, comment, dynamic, homepage, hot, request_settings, search, session, user, video
 from bilibili_api.exceptions import ResponseCodeException
 from PIL import Image
 
@@ -392,7 +392,13 @@ async def reply_notifications(credential, account, ids):
 
 
 async def execute(request):
-    operation, account = request["operation"], number(request["account"])
+    operation = request["operation"]
+    if operation == "resolveAid":
+        aid = number(request["aid"])
+        if int(aid) >= 2**51:
+            raise Unavailable("not_found")
+        return {"status": "ok", "aid": aid, "id": aid2bvid(int(aid))}
+    account = number(request["account"])
     credential, generation = private_session(request["sessionPath"], account)
     if operation == "account":
         await check_account(credential, account)

@@ -36,6 +36,27 @@ test('dynamic links are canonical and short redirects stop before leaving Bilibi
   assert.equal(requests.length, 3);
 });
 
+test('legacy av links and short redirects use the same canonical BV and part', async () => {
+  const legacy = 'https://www.bilibili.com/video/av86616901/?p=4';
+  const short = 'https://b23.tv/av86616901';
+  const media = createMediaService({...mediaFixture(),
+    resolveShort: url => resolveBilibiliShort(url, {fetcher: async () => new Response(null, {
+      status: 302, headers: {location: legacy + '&share_source=qq'},
+    })}),
+    resolveAid: async aid => {
+      assert.equal(aid, '86616901');
+      return {status: 'ok', aid, id: videoId};
+    },
+  });
+  for (const input of [legacy, short]) {
+    const {video} = await media.read(input);
+    assert.equal(video.url, 'https://www.bilibili.com/video/' + videoId + '/?p=4');
+  }
+  await assert.rejects(createMediaService({resolveAid: async () => ({status: 'ok', aid: '1', id: videoId})})
+    .read(legacy), {code: 'invalid_response'});
+  assert.throws(() => videoLink('https://www.bilibili.com/video/av9999999999999999'), {code: 'invalid_link'});
+});
+
 test('strict link and permission boundary rejects other origins and actions', async () => {
   for (const input of ['http://b23.tv/x', 'https://b23.tv@localhost/x', 'https://b23.tv.attacker.test/x',
     'https://www.bilibili.com/video/' + videoId + '?p=1&p=2', 'https://www.bilibili.com/a/../video/' + videoId,

@@ -9,6 +9,7 @@ export const SHORT_HOST = 'b23.tv';
 export const DISCOVERY_SOURCES = ['popular', 'recommendations', 'following', 'search'];
 const VIDEO_HOST = 'www.bilibili.com';
 const VIDEO_HOSTS = new Set([VIDEO_HOST, 'm.bilibili.com', 'bilibili.com']);
+const MAX_AID = 2 ** 51 - 1;
 
 export class MediaError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -32,13 +33,18 @@ export function videoLink(input, {short = true} = {}) {
   if (dynamic && !url.searchParams.has('p')) {
     return {id: 'opus-' + dynamic[1], part: 1, url: 'https://' + VIDEO_HOST + '/opus/' + dynamic[1]};
   }
-  const match = /^\/(?:video)\/(BV[0-9A-Za-z]{10})\/?$/u.exec(url.pathname);
+  const match = /^\/video\/(BV[0-9A-Za-z]{10}|av([1-9][0-9]{0,15}))\/?$/u.exec(url.pathname);
   const parts = url.searchParams.getAll('p');
   const part = parts[0] ?? '1';
   if (!VIDEO_HOSTS.has(url.hostname) || !match || parts.length > 1 || !/^[1-9][0-9]{0,5}$/u.test(part)) {
     throw new MediaError('invalid_link');
   }
-  return videoRef(match[1], Number(part));
+  const [, id, aid] = match;
+  if (aid) {
+    if (Number(aid) > MAX_AID) throw new MediaError('invalid_link');
+    return {aid, part: Number(part), url: 'https://' + VIDEO_HOST + '/video/' + id + '/' + (part === '1' ? '' : '?p=' + part)};
+  }
+  return videoRef(id, Number(part));
 }
 
 export function videoRef(id, part) {

@@ -49,10 +49,11 @@ export function createMediaHost({api, bilibili, media, connector, emit}) {
     const {config, owner} = active();
     const schedule = config?.schedule;
     if (!schedule?.enabled || owner.permissions['media.read'] !== true) return {enabled: false};
+    const grant = schedule.grant;
     return {enabled: true, paused: schedule.paused, intervalMs: schedule.intervalMs, account, owner: owner.qq,
       discovery: mediaDiscovery(schedule.discovery ?? {source: 'recommendations'}),
       visionModel: schedule.visionModel, persona: schedule.persona,
-      grant: schedule.grant?.enabled && owner.permissions['media.interact'] === true ? {...schedule.grant, account} : undefined};
+      grant: grant?.enabled && grant.account === account && owner.permissions['media.interact'] === true ? grant : undefined};
   }
   const trace = ({kind, runId, ...data}) => emit({source: 'media', kind, correlation: {runId}, data});
   async function decide(stage, data, {signal}) {
