@@ -1,5 +1,5 @@
 // Public synthetic text-layer PDFs; no private documents or parser substitutes.
-export function longPdf(pages, {empty = [], special = {}} = {}) {
+export function longPdf(pages, {empty = [], special = {}, columns = {}} = {}) {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
   const children = [];
   for (let page = 1; page <= pages; page++) {
@@ -7,8 +7,10 @@ export function longPdf(pages, {empty = [], special = {}} = {}) {
     children.push(pageId + ' 0 R');
     const lines = special[page] ?? Array.from({length: 36}, (_, line) =>
       `Page ${page} section ${line + 1}: General operational background and ordinary reference material.`);
-    const content = empty.includes(page) ? '0.5 g 70 500 120 80 re f' : 'BT /F1 9 Tf 40 750 Td 16 TL\n' + lines.map((text, i) =>
+    const block = (lines,x,leading=16) => 'BT /F1 9 Tf '+x+' 750 Td '+leading+' TL\n' + lines.map((text, i) =>
       (i ? 'T* ' : '') + '(' + text.replace(/[()\\]/g, c => '\\' + c) + ') Tj').join('\n') + '\nET';
+    const content = empty.includes(page) ? '0.5 g 70 500 120 80 re f' : columns[page]
+      ? columns[page].map((column,index)=>block(column,40+index*280,10)).join('\n') : block(lines,40);
     objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + streamId + ' 0 R >>',
       `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
   }

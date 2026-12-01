@@ -47,6 +47,16 @@ test('pages paginate within a page and all the way across requested boundaries w
   do {const result = reader.pages(d.id, args); text += result.pages.map(p => p.text ?? '').join(''); args = result.next && {...result.next, limit: 400}; assert(++calls < 30);} while (args);
   assert(text.includes('TARGET: amber harbour')); assert(text.includes('Page 38 section 36'));
 });
+test('default Poppler reading order keeps a two-column source quotation contiguous', async t => {
+  const {docs}=setup(t),d=await docs.add(longPdf(1,{columns:{1:[
+    ['The first-column sentence', 'continues on its second line.', 'It ends before the other column.'],
+    ['RIGHT COLUMN SEPARATE TEXT', 'Other facts belong here.', 'This is not part of the quotation.'],
+  ]}}));
+  const reader=new PdfReader(docs);await reader.extract(d.id);
+  const text=reader.pages(d.id).pages[0].text.replace(/\s+/gu,' ');
+  assert(text.includes('The first-column sentence continues on its second line.'));
+  assert(text.indexOf('It ends before')<text.indexOf('RIGHT COLUMN'));
+});
 test('cancellation preserves committed windows; locks recover on connection/process death and reject concurrent extraction', async t => {
   const {docs} = setup(t), d = await docs.add(longPdf(48));
   const reader = new PdfReader(docs); const {dir} = reader.state(d.id);

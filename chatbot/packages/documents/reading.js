@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {runSandbox} from '../sandbox/index.js';
 import {atomicJson} from './index.js';
 
-export const PDF_READING_VERSION = 1;
+export const PDF_READING_VERSION = 2;
 export const MAX_WINDOW_BYTES = 4 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 64 * 1024 * 1024;
 const PAGE_WINDOW = 16;
@@ -87,7 +87,9 @@ export class PdfReader {
         try {
           fs.writeFileSync(path.join(work, 'source.pdf'), document.content, {mode: 0o400, flag: 'wx'});
           const result = await this.run({root: work}, ['/usr/bin/prlimit', '--as=1073741824', '--cpu=20',
-            '--fsize=' + MAX_WINDOW_BYTES, '--nofile=64', '--', '/usr/bin/pdftotext', '-enc', 'UTF-8', '-layout',
+            // Default reading order keeps columns contiguous; -layout interleaves
+            // the two columns of scholarly PDFs and breaks source quotations.
+            '--fsize=' + MAX_WINDOW_BYTES, '--nofile=64', '--', '/usr/bin/pdftotext', '-enc', 'UTF-8',
             '-f', String(window[0]), '-l', String(window.at(-1)), '/workspace/source.pdf', '/workspace/text.txt'],
           {signal, timeoutMs: 30000});
           signal?.throwIfAborted(); verify();

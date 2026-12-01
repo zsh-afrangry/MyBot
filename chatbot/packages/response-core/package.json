@@ -1,1 +1,1 @@
-{"name":"@kurumi/response-core","private":true,"type":"module","exports":"./index.js"}
+{"name":"@kurumi/response-core","private":true,"type":"module","exports":{".":"./index.js","./operation-failure":"./operation-failure.js"}}
