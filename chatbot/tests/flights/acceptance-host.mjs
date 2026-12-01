@@ -61,6 +61,9 @@ const model = createServer(async (req,res) => {
     // fixture owns dispatch: only the two native runners execute outside turn().
     const notice = !active && Date.now() >= due && (!useModel || !body.tools?.length);
     if (notice) {
+      report.noticeInputs ??= [];
+      report.noticeInputs.push({tools: (body.tools ?? []).map(t=>t.function?.name),
+        hasInstruction: body.messages.some(m=>textOf(m).includes('这是已由本人确认且已到时间的一次性提醒'))});
       assert(body.messages.some(m=>m.role==='user'&&textOf(m).includes('这是已由本人确认且已到时间的一次性提醒')),
         'native runner lost its current trusted notice instruction');
       assert(!body.tools?.length, 'native notice must not expose tools');
@@ -107,6 +110,7 @@ const model = createServer(async (req,res) => {
     res.setHeader('content-type','text/event-stream').end(chunk(message,null)+chunk({},finish)+'data: [DONE]\n\n');
   } catch (error) {
     failure ??= error;
+    report.modelFailure = {name:error.name,message:error.message};
     res.writeHead(400).end();
   }
 });

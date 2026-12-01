@@ -24,11 +24,21 @@ seedList(failureRoot,owner,creation);{const s=new ListStore({root:failureRoot,ow
 const sends=[],model=http.createServer(async(req,res)=>{try{let raw='';for await(const x of req)raw+=x;const body=JSON.parse(raw);assert(++report.requests<=20);
  assert(JSON.stringify(body.messages).includes('KURUMI_NOTICE_PERSONA'),'bound persona missing');
  const text=emptyNotice?'':rejectList?'合成事项还没有完成。':report.requests===1?'模型初始对话':'模型自然提醒，请核对附带事实。\n\n按自己的节奏来。';
- if(report.requests>1)assert(JSON.stringify(body.messages).includes('合成近期对话'),'recent bound chat missing');
+  // Only bound notices share the original chat. The unsupported-file response
+  // is an intentionally separate attachment turn and must not inherit it.
+  const boundNotice=JSON.stringify(body.messages).includes('[后台业务事实资料]');
+  report.modelInputs??=[];report.modelInputs.push({boundNotice,tools:(body.tools??[]).map(t=>t.function?.name)});
+  if(boundNotice){assert(JSON.stringify(body.messages).includes('合成近期对话'),'recent bound chat missing');
+    assert.equal(body.tools?.length??0,0,'bound notice must not expose tools from its warm foreground session');}
+  if(report.requests===1){assert(body.tools?.some(t=>t.function?.name==='session_status'));
+    const base={id:'notice-warmup',object:'chat.completion.chunk',created:1,model:'fixture'};
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.write('data: '+JSON.stringify({...base,choices:[{index:0,delta:{role:'assistant',tool_calls:[{id:'notice-status',index:0,type:'function',function:{name:'session_status',arguments:'{}'}}]},finish_reason:null}]})+'\n\n');
+    return res.end('data: '+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n');}
  res.writeHead(200,{'content-type':'text/event-stream'});const base={id:'notice-'+report.requests,object:'chat.completion.chunk',created:1,model:'fixture'};
  res.write('data: '+JSON.stringify({...base,choices:[{index:0,delta:{role:'assistant',content:text},finish_reason:null}]})+'\n\n');
  res.end('data: '+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2}})+'\n\ndata: [DONE]\n\n');
-}catch(error){report.modelError=error.message;res.writeHead(500);res.end('fixture_model_failed');}});await new Promise(r=>model.listen(0,'127.0.0.1',r));
+ }catch(error){report.modelError=error.message;res.writeHead(500);res.end('fixture_model_failed');}});await new Promise(r=>model.listen(0,'127.0.0.1',r));
 const onebot=http.createServer(async(req,res)=>{assert.equal(req.headers.authorization,'Bearer '+token);let raw='';for await(const x of req)raw+=x;
  let data=req.url==='/get_login_info'?{user_id:Number(bot)}:{};
  if(req.url==='/send_private_msg'){const args=JSON.parse(raw);assert.equal(String(args.user_id),owner);sends.push(args);data={message_id:20000+sends.length};}
@@ -43,19 +53,16 @@ fs.writeFileSync(path.join(probe,'openclaw.plugin.json'),JSON.stringify({id:'not
 const url=name=>JSON.stringify(pathToFileURL(path.join(repo,name)).href);
 fs.writeFileSync(path.join(probe,'index.js'),`import {registerDigestNotice} from ${url('chatbot/plugins/personal-reminder-list/notification.js')};
 import {ListStore} from ${url('chatbot/plugins/personal-reminder-list/store.js')};
-import {registerReminderNotice} from ${url('chatbot/packages/personal-domains/dist/reminder-notification.js')};
-import {ReminderStore} from ${url('chatbot/packages/personal-domains/dist/reminder-store.js')};
 export default {id:'notice-probe',register(api){
  let failure=false;api.registerGatewayMethod('notice-probe.fail',async({respond})=>{failure=true;respond(true,{});},{scope:'operator.admin'});
  registerDigestNotice(api,{root:${JSON.stringify(root)},ownerId:${JSON.stringify(owner)},openStore:o=>new ListStore({...o,root:failure?${JSON.stringify(failureRoot)}:o.root})},{now:()=>failure?${failureDue}:${due}});
- registerReminderNotice(api,{open:()=>new ReminderStore({stateDirectory:${JSON.stringify(root+'/state/personal-reminders')},now:()=>${Math.floor(due/1000)}})});
 }};`);
 const cfg=compileAccessConfig({gateway:{mode:'local',port,bind:'loopback',auth:{mode:'token',token},controlUi:{enabled:false}},
  models:{providers:{fixture:{baseUrl:'http://127.0.0.1:'+model.address().port+'/v1',apiKey:'synthetic',api:'openai-completions',models:[{id:'fixture',name:'fixture',reasoning:false,input:['text'],contextWindow:64000,maxTokens:1000}]}}},
- agents:{ownership:'explicit',defaults:{workspace:root+'/workspace',systemAgent:{agentId:'main'},model:{primary:'fixture/fixture'}},entries:{main:{workspace:root+'/workspace',model:{primary:'fixture/fixture'},tools:{deny:['read','write','edit','exec','process','message','sessions_spawn'],allow:[]}}}},
+  agents:{ownership:'explicit',defaults:{workspace:root+'/workspace',systemAgent:{agentId:'main'},model:{primary:'fixture/fixture'}},entries:{main:{workspace:root+'/workspace',model:{primary:'fixture/fixture'},tools:{deny:['read','write','edit','exec','process','message','sessions_spawn'],allow:['session_status','personal_reminder_propose']}}}},
  channels:{'kurumi-qq':{enabled:true,httpUrl:'http://127.0.0.1:'+onebot.address().port,wsUrl:'ws://127.0.0.1:'+onebot.address().port,httpTokenFile:root+'/http-token',wsTokenFile:root+'/ws-token',stateDir:root+'/channel',mediaRoot:root+'/media',testIngress:true,dailySendLimit:20,segmentDelayMs:0}},
- plugins:{allow:['kurumi-qq','notice-probe'],load:{paths:[repo+'/chatbot/plugins/kurumi-qq',probe]},entries:{'kurumi-qq':{enabled:true},'notice-probe':{enabled:true}},slots:{memory:'none'}},
- session:{dmScope:'per-channel-peer'},cron:{enabled:true},tools:{codeMode:false,web:{search:{enabled:false},fetch:{enabled:false}}},logging:{file:root+'/runtime.log'}},ownerPolicy(owner));
+  plugins:{allow:['kurumi-qq','notice-probe','personal-reminders'],load:{paths:[repo+'/chatbot/plugins/kurumi-qq',probe,repo+'/chatbot/plugins/personal-reminders']},entries:{'kurumi-qq':{enabled:true},'notice-probe':{enabled:true},'personal-reminders':{enabled:true}},slots:{memory:'none'}},
+  session:{dmScope:'per-channel-peer'},cron:{enabled:true},tools:{codeMode:false,toolSearch:false,web:{search:{enabled:false},fetch:{enabled:false}}},logging:{file:root+'/runtime.log'}},ownerPolicy(owner));
 fs.writeFileSync(root+'/openclaw.json',JSON.stringify(withHostControl(cfg,repo)),{mode:0o600});const fd=fs.openSync(root+'/gateway.log','w',0o600);
 const child=spawn(process.execPath,[repo+'/node_modules/openclaw/openclaw.mjs','gateway','run','--port',String(port),'--bind','loopback','--auth','token','--tailscale','off'],{cwd:repo,detached:true,stdio:['ignore',fd,fd],env:{PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8',OPENCLAW_GATEWAY_TOKEN:token,OPENCLAW_STATE_DIR:root,OPENCLAW_CONFIG_PATH:root+'/openclaw.json',OPENCLAW_AGENT_DIR:root+'/agents/main/agent'}});fs.closeSync(fd);
 const call=(method,params={},timeout=65000)=>callGatewayFromCli(method,{url:'ws://127.0.0.1:'+port,token,timeout:String(timeout),json:true},params);
@@ -99,6 +106,6 @@ try{
  let failedReminderRun;for(let n=0;n<120;n++){failedReminderRun=(await call('cron.runs',{id:failedReminderId,limit:1},5000)).entries?.[0];if(failedReminderRun)break;await new Promise(r=>setTimeout(r,500));}
  assert.equal(failedReminderRun?.status,'error');assert.equal(failedReminderRun.delivered,false);assert.equal(sends.length,sentBeforeFailure);
  const reminders=new ReminderStore({stateDirectory:root+'/state/personal-reminders'});try{assert.equal(reminders.getReminder(ids[2]).failureCode,'assistant_notice_generation_failed');}finally{reminders.close();}
- pass('native-failed-one-off-retains-failure-without-qq-error-notice');report.passed=true;
+  pass('native-failed-one-off-retains-failure-without-qq-error-notice');assert(!report.modelError,report.modelError);report.passed=true;
 }catch(error){report.passed=false;report.error=error.message;report.diagnosticsRoot=root;process.exitCode=1;}
 finally{try{process.kill(-child.pid,'SIGTERM');}catch{}if(child.exitCode===null)await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,3000))]);if(child.exitCode===null){try{process.kill(-child.pid,'SIGKILL');}catch{}}for(const client of ws.clients)client.terminate();await new Promise(r=>ws.close(r));onebot.closeAllConnections();model.closeAllConnections();await Promise.all([new Promise(r=>onebot.close(r)),new Promise(r=>model.close(r))]);fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n',{flag:'wx'});if(report.passed)fs.rmSync(root,{recursive:true,force:true});console.log(JSON.stringify({passed:report.passed,cases:report.cases.length,requests:report.requests,out,error:report.error}));}

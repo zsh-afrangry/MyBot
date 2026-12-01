@@ -1,17 +1,20 @@
-// Applies the pinned dispatch cancellation fix to an explicitly selected, stopped SDK installation.
+// Applies hash-pinned compatibility fixes to an explicitly selected, stopped SDK installation.
 import fs from 'node:fs';
 import path from 'node:path';
-import {openClawDigest,readOpenClawPatch} from './lib/openclaw-release.mjs';
+import {openClawDigest,readOpenClawPatches} from './lib/openclaw-release.mjs';
 
 const [flag,root,...extra] = process.argv.slice(2);
 if (flag !== '--sdk' || !path.isAbsolute(root ?? '') || extra.length) {
   throw Error('Usage: node scripts/fusion/patch-openclaw.mjs --sdk <absolute SDK directory>');
 }
 
-const patch = readOpenClawPatch(root);
-if (!patch) throw Error('This OpenClaw release does not have a dispatch cancellation patch');
+const patches = readOpenClawPatches(root);
+if (!patches.length) throw Error('This OpenClaw release does not have compatibility patches');
+// Validate all inputs before writing any file.
+for (const patch of patches) if (![patch.original,patch.patched].includes(patch.digest)) throw Error('OpenClaw patch input does not match the approved file: '+patch.kind);
+for (const patch of patches) {
 if (patch.digest === patch.patched) {
-  console.log('OpenClaw dispatch cancellation patch already applied');
+  console.log('OpenClaw '+patch.kind+' patch already applied');
 } else {
   if (patch.digest !== patch.original) throw Error('OpenClaw patch input does not match the approved upstream file');
   const original = [
@@ -40,7 +43,9 @@ if (patch.digest === patch.patched) {
   ].join('\n');
   const compactOriginal = 'const trackDispatchLifecycleWork=(t,n=`owner`)=>{const r=readReplySourceInput(e.replyOptions);if(r&&(n===`owner`||!r.claim?.operation))trackSessionControllerSourceWork(r,t.catch(e=>{if(!(e instanceof DispatchSessionRefreshRequiredError)&&(!r.abortSignal.aborted||e!==r.abortSignal.reason))throw e}));const i=d[n];const a=t.then(()=>{},()=>{});i.add(a);a.then(()=>{i.delete(a)})};';
   const compactFixed = 'const trackDispatchLifecycleWork=(work,n=`owner`)=>{const r=readReplySourceInput(e.replyOptions);const ownerSignal=t?.abortSignal;if(r&&(n===`owner`||!r.claim?.operation))trackSessionControllerSourceWork(r,work.catch(e=>{if(!(e instanceof DispatchSessionRefreshRequiredError)&&(!r.abortSignal.aborted||e!==r.abortSignal.reason)&&(!ownerSignal?.aborted||e!==ownerSignal.reason))throw e}));const i=d[n];const a=work.then(()=>{},()=>{});i.add(a);a.then(()=>{i.delete(a)})};';
-  const source = patch.version === '2026.11.13' ? patch.source.replace(compactOriginal,compactFixed) : patch.source.replace(original,fixed);
+  const source = patch.kind === 'notice-tools'
+    ? patch.source.replace('const ne=F?e=>{if(K)return listSessionForkTools(K,e);','const ne=F&&!t.disableTools?e=>{if(K)return listSessionForkTools(K,e);')
+    : patch.version === '2026.11.13' ? patch.source.replace(compactOriginal,compactFixed) : patch.source.replace(original,fixed);
   if (openClawDigest(source) !== patch.patched) throw Error('OpenClaw patch output does not match the approved fix');
 
   const staging = fs.mkdtempSync(path.join(path.dirname(patch.file),'.dispatch-abort-'));
@@ -48,10 +53,11 @@ if (patch.digest === patch.patched) {
     const staged = path.join(staging,path.basename(patch.file));
     fs.writeFileSync(staged,source,{flag:'wx'});
     fs.chmodSync(staged,fs.statSync(patch.file).mode & 0o777);
-    if (readOpenClawPatch(root).digest !== patch.original) throw Error('OpenClaw patch target changed while staging');
+    if (openClawDigest(fs.readFileSync(patch.file)) !== patch.original) throw Error('OpenClaw patch target changed while staging');
     fs.renameSync(staged,patch.file);
   } finally {
     fs.rmSync(staging,{recursive:true,force:true});
   }
-  console.log(`Applied OpenClaw ${patch.version} dispatch cancellation patch`);
+  console.log(`Applied OpenClaw ${patch.version} ${patch.kind} patch`);
+}
 }

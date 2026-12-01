@@ -151,6 +151,9 @@ test('successive warm-session notices retain each current instruction in their r
  for(const instruction of ['提醒出门','只写开场，不列历史事项'])await compose({request:{agentId:'main',sessionKey:'same-session'},sourceTool:'fixture',facts:{count:2},instructions:instruction});
  assert.equal(calls.length,2);
  for(const [i,instruction]of ['提醒出门','只写开场，不列历史事项'].entries()){
-  assert.equal(calls[i].prompt,calls[i].transcriptPrompt);assert(calls[i].transcriptPrompt.includes(instruction));assert.equal(calls[i].disableTools,true);
+   assert.equal(calls[i].prompt,calls[i].transcriptPrompt);assert(calls[i].transcriptPrompt.includes(instruction));assert.equal(calls[i].disableTools,true);
+   assert.deepEqual(calls[i].toolsAllow,[]);assert.deepEqual(calls[i].toolExecutionAllow,[]);
+   assert.deepEqual(calls[i].config.tools.deny,['*']);assert.deepEqual(calls[i].config.agents.entries.main.tools.deny,['*']);
+   assert(calls[i].extraSystemPrompt.includes(instruction));
  }
 });
