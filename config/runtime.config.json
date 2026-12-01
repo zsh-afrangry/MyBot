@@ -166,13 +166,6 @@
       }
     }
   },
-  "skills": {
-    "workshop": {
-      "autonomous": {
-        "mode": "off"
-      }
-    }
-  },
   "session": {
     "dmScope": "per-channel-peer"
   },
@@ -247,6 +240,10 @@
       ]
     },
     "entries": {
+      "skill-workshop": {
+        "enabled": false,
+        "config": {"autonomous": {"mode": "off"}}
+      },
       "kurumi-qq": {
         "enabled": true
       },

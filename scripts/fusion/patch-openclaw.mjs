@@ -38,7 +38,9 @@ if (patch.digest === patch.patched) {
     '\t\tconst i = d[n];',
     '\t\tconst a = work.then(() => {}, () => {});',
   ].join('\n');
-  const source = patch.source.replace(original,fixed);
+  const compactOriginal = 'const trackDispatchLifecycleWork=(t,n=`owner`)=>{const r=readReplySourceInput(e.replyOptions);if(r&&(n===`owner`||!r.claim?.operation))trackSessionControllerSourceWork(r,t.catch(e=>{if(!(e instanceof DispatchSessionRefreshRequiredError)&&(!r.abortSignal.aborted||e!==r.abortSignal.reason))throw e}));const i=d[n];const a=t.then(()=>{},()=>{});i.add(a);a.then(()=>{i.delete(a)})};';
+  const compactFixed = 'const trackDispatchLifecycleWork=(work,n=`owner`)=>{const r=readReplySourceInput(e.replyOptions);const ownerSignal=t?.abortSignal;if(r&&(n===`owner`||!r.claim?.operation))trackSessionControllerSourceWork(r,work.catch(e=>{if(!(e instanceof DispatchSessionRefreshRequiredError)&&(!r.abortSignal.aborted||e!==r.abortSignal.reason)&&(!ownerSignal?.aborted||e!==ownerSignal.reason))throw e}));const i=d[n];const a=work.then(()=>{},()=>{});i.add(a);a.then(()=>{i.delete(a)})};';
+  const source = patch.version === '2026.11.13' ? patch.source.replace(compactOriginal,compactFixed) : patch.source.replace(original,fixed);
   if (openClawDigest(source) !== patch.patched) throw Error('OpenClaw patch output does not match the approved fix');
 
   const staging = fs.mkdtempSync(path.join(path.dirname(patch.file),'.dispatch-abort-'));
@@ -51,5 +53,5 @@ if (patch.digest === patch.patched) {
   } finally {
     fs.rmSync(staging,{recursive:true,force:true});
   }
-  console.log('Applied OpenClaw 2026.11.8 dispatch cancellation patch');
+  console.log(`Applied OpenClaw ${patch.version} dispatch cancellation patch`);
 }
