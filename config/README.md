@@ -23,6 +23,7 @@
 | `.openclaw-fusion/users/<QQ>/workspace/` | 成员独立 Agent 的四份受管人格/规则文件及个人会话环境，不复制主人记忆/资料 | ❌ 仅私有备份 |
 | `.openclaw-fusion/state/` | 一次性提醒、天气缓存、Profile/行程；共享列表的设置/投递账本及冻结旧事项（SQLite） | ❌ 仅私有备份 |
 | `.openclaw-fusion/state/kurumi-e7/` | E7公开资料JSON缓存、哈希与条件请求元数据；不存聊天/身份/凭据 | ❌ 可从公开站点重建；随整目录私密备份保留 |
+| `.openclaw-fusion/state/kurumi-promilia/` | 星原公开缓存与独立私有方案/试算SQLite；配置与能力见[文档39](../docs/39_星原Wiki领域系统与AI技能.md) | ❌ 私有方案须备份，公开缓存可重建 |
 | `.openclaw-fusion/channel/` | 频道账本、贴纸目录、发送回执 | ❌ 仅私有备份 |
 | `.openclaw-fusion/agents/` | 各 Agent 的原生会话 SQLite、保留的历史 JSONL 等资料；读取归属见文档25 | ❌ 仅私有备份 |
 | `.openclaw-fusion/research-workspace/`、`research-cache/` | 后台研究的隔离工作区与可重建缓存（旧代码工作区/检查夹具已退役） | ❌ 仅私有备份 |

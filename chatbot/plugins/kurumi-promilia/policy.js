@@ -42,6 +42,7 @@ export const RESOURCES = Object.freeze({
 });
 export const PAGES = Object.freeze({site: '/', events: '/events', market: '/market', changelog: '/changelog'});
 export const DEFERRED = Object.freeze(['个人账号导出／导入与个性化', '浏览器数据库互通', '图片、音频、语音、视频', '地图与点位']);
+export const ACTIONS = Object.freeze(['discover', 'schema', 'search', 'read', 'calculate', 'result', 'plan_list', 'plan_get', 'plan_save', 'plan_compare']);
 export class PromiliaError extends Error {
   constructor(code, detail) { super(code); this.code = code; this.detail = detail; }
 }
@@ -53,7 +54,7 @@ export function validateJSON(value, {maxBytes = 65536, maxNodes = 12000} = {}) {
   const visit = (row, depth) => {
     if (++nodes > maxNodes || depth > 24) fail('input_too_large');
     if (typeof row === 'number' && !Number.isFinite(row)) fail('invalid_input');
-    if (row === undefined || typeof row === 'function' || typeof row === 'bigint') fail('invalid_input');
+    if (row === undefined || ['function', 'bigint', 'symbol'].includes(typeof row)) fail('invalid_input');
     if (row && typeof row === 'object') {
       if (!Array.isArray(row) && ![Object.prototype, null].includes(Object.getPrototypeOf(row))) fail('invalid_input');
       for (const [key, child] of Object.entries(row)) {

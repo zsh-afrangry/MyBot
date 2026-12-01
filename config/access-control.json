@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 24,
+  "revision": 25,
   "subjects": [
     {
       "qq": "365999865",
@@ -49,6 +49,10 @@
         "sessions.read": true,
         "e7.read": true,
         "e7.image": true,
+        "promilia.read": true,
+        "promilia.calculate": true,
+        "promilia.plans.read": true,
+        "promilia.plans.manage": true,
         "flights.read": true,
         "flights.track": true,
         "media.read": true,

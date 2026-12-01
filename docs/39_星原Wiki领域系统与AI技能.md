@@ -108,9 +108,12 @@ AI 的思考和策略选择是核心：先明确伤害、生存、材料成本�
 ```bash
 git diff --check
 node --test chatbot/tests/promilia/content.test.mjs
+npm --prefix chatbot/plugins/kurumi-promilia run build
+node --test chatbot/tests/promilia/*.test.mjs chatbot/tests/access-control/*.test.mjs
+node chatbot/tests/promilia/acceptance-host.mjs --out "$PWD/test-output/promilia/host-new.json" --live-wiki
 ```
 
-结构断言不证明计算、真实模型或生产功能通过；其验收入口随对应里程碑补齐。
+最后一条会读真实Wiki、启停隔离宿主和回环OneBot，不调用付费模型或真实QQ；输出必须为新文件。结构断言不证明计算、真实模型或生产功能通过。
 
 ## 进行中：全站领域系统开发
 
@@ -154,6 +157,7 @@ node --test chatbot/tests/promilia/content.test.mjs
 - 伤害计算器明示“参考复算”“无护盾／盾前估算”及未接入条件；星结概率页强调 float32 运算顺序及部分待核作用顺序。这些是计算与对照验收必须保留的原站边界。
 - 养成工具包含库存扣减、材料合并、刷取／制作／放牧／家园采集和集齐时间，潜能训练支持多个体计划；公开规则、显式试算与私人状态须分开。个人导入、抽卡历史和媒体／地图按已定二次开发范围处理。
 - 行情页明确“今日行情待同步”，不提供臆造价格；活动保留精确时刻、日期及更新后等原口径。`/source`仍为404；个人导入、抽卡历史、媒体和地图按二次开发边界排除。
+- M2：`kurumi_promilia`已实现渐进目录／结构／搜索／字段读取、绑定资料哈希的分页、条件缓存、错误／退避、独立私有方案与结果存储；权限由可信宿主取得并在效果／返回前复核。21项领域离线、42项权限回归通过；正式隔离宿主＋回环OneBot＋确定性模型＋真实Wiki的16模块字段对照通过，证据`test-output/promilia/m2-host-03.json`。前两次因工作树依赖未装配、验收解析器遗漏外部包装Task行而失败，已修复并保留证据；不计真实模型或数值通过。配置意图已登记，尚未同步生产。
 
 ### 交接判据与开工状态
 
