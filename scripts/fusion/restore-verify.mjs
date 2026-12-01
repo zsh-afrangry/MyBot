@@ -291,10 +291,10 @@ try {
     const previous=structuredClone(cfg);
     const source=clones.get('kurumi-fusion');
     const intent=JSON.parse(fs.readFileSync(source+'/config/runtime.config.json'));
-    const managed=intent._managed;delete intent._managed;
     const {compileAccessConfig}=await import('file://'+source+'/chatbot/packages/access-control/config.js');
     const canonical=compileAccessConfig(intent,JSON.parse(fs.readFileSync(source+'/config/access-control.json')));
-    for(const key of managed){if(key in canonical)cfg[key]=canonical[key];else delete cfg[key];}
+    const {mergeRuntimeIntent}=await import('file://'+source+'/scripts/fusion/sync-config.mjs');
+    cfg=mergeRuntimeIntent(canonical,cfg);
     carryDisabledHeartbeat(cfg,previous);
   }
   fs.copyFileSync(path.join(backup, 'config/openclaw.json'), path.join(runtime, 'openclaw.json'));

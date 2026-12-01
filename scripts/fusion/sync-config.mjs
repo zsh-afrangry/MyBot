@@ -74,6 +74,13 @@ function merge(canonical, live, managed) {
   return out;
 }
 
+// Recovery upgrades use the same intent/host-metadata merge as live sync.
+export function mergeRuntimeIntent(canonical, live) {
+  const intent = structuredClone(canonical), managed = new Set(intent._managed);
+  delete intent._managed;
+  return merge(intent, live, managed);
+}
+
 /** Explicit deployment deferral for a plugin being developed in parallel.
  * Only an existing, still-enabled plugin entry may keep its complete live
  * subtree. Inclusion/path changes cannot be hidden by this option. The normal
