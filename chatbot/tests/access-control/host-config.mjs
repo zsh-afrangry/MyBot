@@ -5,6 +5,12 @@ export function withHostControl(config, repo) {
   const plugins = config.plugins;
   const qq = plugins?.entries?.['kurumi-qq'];
   if (qq?.enabled !== true) return config;
+  // Fresh fixtures explicitly opt out of the formerly built-in Workshop.
+  // Never let config repair add a plugin outside the declared test boundary.
+  config.meta ??= {};
+  config.meta.migrations ??= {};
+  config.meta.migrations.skillWorkshopPlugin = true;
+  plugins.entries['skill-workshop'] ??= {enabled: false};
   const {exec, proactive, ...channelConfig} = qq.config ?? {};
   if (Object.keys(channelConfig).length) qq.config = channelConfig;
   else delete qq.config;

@@ -289,7 +289,7 @@ try {
         'personal-confirmation': {enabled: true, hooks: {allowConversationAccess: true}},
         'kurumi-memory': {
           enabled: true,
-          hooks: {allowConversationAccess: true, allowPromptInjection: true},
+          hooks: {allowConversationAccess: true, allowPromptModification: true},
           config: {continuity: {enabled: true, summaryTtlDays: 7, maxContextChars: 6000}},
         },
         'kurumi-knowledgemap': {enabled: true, config: km.config},

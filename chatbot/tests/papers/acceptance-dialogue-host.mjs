@@ -149,7 +149,7 @@ try {
     models: {catalogRefresh: {enabled: false}, providers: {fixture: {baseUrl: `http://127.0.0.1:${model.address().port}/v1`,
       apiKey: 'synthetic', api: 'openai-completions', models: [{id: 'fixture', name: 'fixture', reasoning: false,
         input: ['text'], contextWindow: realModel ? 128000 : FIXTURE_CONTEXT_WINDOW, maxTokens: 1200}]}}},
-    agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model: {primary: 'fixture/fixture'}, heartbeat: {every: '0m'}},
+    agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model: {primary: 'fixture/fixture'}},
       entries: {main: {workspace, model: {primary: 'fixture/fixture'}, tools: {profile: 'full',
         allow: ['kurumi_document', 'kurumi_translate', 'kurumi_document_send'],
         deny: ['read', 'write', 'edit', 'exec', 'process', 'message', 'sessions_spawn']}}}},
