@@ -8,6 +8,7 @@ import {createFailureNotifier} from './notification.js';
 import {createToolTrace} from '../../packages/observability/tool-trace.js';
 import {observeFeedback} from '../../packages/feedback-core/index.js';
 import {paperDocumentFeedback, paperFeedbackActions, paperJobFeedback} from './feedback.js';
+import {registerPdfReading} from './reading.js';
 
 const json = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
 export function createPaperPlugin({serviceFactory = (config, deps) => new PaperService(config, deps), deliveryFactory = createQqDelivery} = {}) {
@@ -19,8 +20,9 @@ export function createPaperPlugin({serviceFactory = (config, deps) => new PaperS
       observeFeedback('papers', api.logger, () => { facts = read(); });
       return facts;
     };
-    const toolTrace=createToolTrace(['kurumi_translate','kurumi_document','kurumi_document_send']);
+    const toolTrace=createToolTrace(['kurumi_translate','kurumi_document','kurumi_document_send','kurumi_pdf']);
     if(api.on)toolTrace.attach(api);
+    registerPdfReading(api,{trace:toolTrace});
     const cfg = () => api.config;
     const delivery = deliveryFactory(cfg);
     const owner=primaryOwner(cfg());

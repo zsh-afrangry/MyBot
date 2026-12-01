@@ -19,6 +19,7 @@ const mappingInputs = new Map([
   ['kurumi_lease', [{action: 'list'}]],
   ['kurumi_code', [{action: 'list'}]],
   ['kurumi_document', [{action: 'list'}]],
+  ['kurumi_pdf', ['open', 'extract', 'status', 'search', 'pages'].map(action => ({action}))],
   ['kurumi_media', ['read', 'discover', 'discussion', 'frames', 'notifications'].map(action => ({action}))],
   ['kurumi_media_interaction', [{action: 'propose'}, {action: 'commit'}]],
   ['kurumi_memory', [{action: 'list'}]],
@@ -97,12 +98,14 @@ test('Main alsoAllow and MEMBER_TOOLS require permission mappings for every tool
   }
 });
 
-test('Bilibili media stays out of production registration and member permissions', () => {
+test('approved Bilibili entry stays owner-only and the trial grant remains bounded', () => {
   const runtime = readJson(runtimeConfig);
-  assert(!runtime.plugins.allow.includes('kurumi-media'));
-  assert.equal(runtime.plugins.entries['kurumi-media'], undefined);
+  assert(runtime.plugins.allow.includes('kurumi-media'));
+  const entry=runtime.plugins.entries['kurumi-media'];assert.equal(entry.enabled,true);
+  assert.equal(entry.config.schedule.intervalMs,1800000);assert.equal(entry.config.schedule.grant.dailyLimit,2);
+  assert.deepEqual(entry.config.schedule.grant.videos,['BV1vR1qzFEEr']);
   for (const name of ['kurumi_media', 'kurumi_media_interaction']) {
-    assert(!runtime.agents.entries.main.tools.alsoAllow.includes(name));
+    assert(runtime.agents.entries.main.tools.alsoAllow.includes(name));
     assert(!MEMBER_TOOLS.includes(name));
   }
 });

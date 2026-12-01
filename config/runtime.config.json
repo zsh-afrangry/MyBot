@@ -76,6 +76,7 @@
             "email_send",
             "email_outbox",
             "kurumi_document",
+            "kurumi_pdf",
             "kurumi_translate",
             "kurumi_document_send",
             "knowledge_bills_get",

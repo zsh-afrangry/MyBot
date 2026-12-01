@@ -63,6 +63,8 @@ const scenarios = {
     workload:'译稿逐份回查、QQ 回执丢失与冻结邮件附件',timeoutMs:60000},
   'paper-dialogue': {target:'isolated',file:'papers/acceptance-dialogue-host.mjs',
     workload:'合成 PDF 入站、后台任务、产物和本地文件回执',requires:['Poppler','Bubblewrap'],timeoutMs:120000,modelTimeoutMs:480000},
+  'pdf-reading': {target:'isolated',file:'documents/acceptance-reading-host.mjs',
+    workload:'48/200页文字层续跑、跨语言检索、跨页整理与不可信正文',requires:['Poppler','Bubblewrap'],timeoutMs:180000,modelTimeoutMs:900000},
   'web-dialogue': {target:'isolated',file:'web/acceptance-dialogue-host.mjs',
     workload:'联网搜索、读取搜索结果原文与来源关联',requires:['Tavily plugin'],timeoutMs:120000,modelTimeoutMs:480000},
   'access-exec': admin('exec_root', '普通目录写入范围同步与撤权', ['Landlock']),

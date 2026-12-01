@@ -27,6 +27,6 @@
     }
   },
   "activation": {"onStartup": true},
-  "contracts": {"tools": ["kurumi_document", "kurumi_translate", "kurumi_document_send"]},
-  "toolMetadata": {"kurumi_document": {"optional": true}, "kurumi_translate": {"optional": true}, "kurumi_document_send": {"optional": true}}
+  "contracts": {"tools": ["kurumi_document", "kurumi_translate", "kurumi_document_send", "kurumi_pdf"]},
+  "toolMetadata": {"kurumi_document": {"optional": true}, "kurumi_translate": {"optional": true}, "kurumi_document_send": {"optional": true}, "kurumi_pdf": {"optional": true}}
 }

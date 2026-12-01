@@ -172,8 +172,11 @@ test('Worker failure retains bounded structural diagnostics before removing its 
 test('Registered tools reject non-owner, keep generic filesystem tools absent',async t=>{
   const {service}=await setup(t), tools=[],services=[];
   createPaperPlugin({serviceFactory:()=>service}).register({pluginConfig:service.config,config:withAccess({}),registerTool:tool=>tools.push(tool),registerService:s=>services.push(s)});
-  assert.deepEqual(tools.map(t=>t.create({}).name),['kurumi_document','kurumi_translate','kurumi_document_send']);
-  for(const tool of tools)await assert.rejects(tool.create({getRuntimeConfig:()=>({channels:{'kurumi-qq':{ownerId:'365999865'}}}),senderIsOwner:false}).execute('id',{action:'list'}),/untrusted_identity_context/);
+  assert.deepEqual(tools.map(t=>t.create({}).name),['kurumi_pdf','kurumi_document','kurumi_translate','kurumi_document_send']);
+  for(const tool of tools){const instance=tool.create({getRuntimeConfig:()=>({channels:{'kurumi-qq':{ownerId:'365999865'}}}),senderIsOwner:false});
+    if(instance.name==='kurumi_pdf')assert.equal((await instance.execute('id',{action:'status'})).details.code,'untrusted_identity_context');
+    else await assert.rejects(instance.execute('id',{action:'list'}),/untrusted_identity_context/);
+  }
 });
 test('Composition entry authorizes the job binding, then delivers only through the QQ public interface',async()=>{
   const sent=[],config=withAccess({agents:{entries:{main:{model:{primary:'fixture/notice'}}}}});let deps,getter;

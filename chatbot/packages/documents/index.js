@@ -114,7 +114,8 @@ export class Documents {
       return terms.every(term => text.includes(term));
     }).slice(0, boundedLimit(limit));
   }
-  async add(bytes, {filename, source = {}, kind = 'input', jobId} = {}, {inspect = inspectPdf, signal} = {}) {
+  async add(bytes, {filename, source = {}, kind = 'input', jobId} = {}, {inspect = inspectPdf, signal, verify = () => {}} = {}) {
+    verify(); signal?.throwIfAborted();
     if (!['input', 'artifact'].includes(kind)) throw Error('Invalid document kind');
     if (!Buffer.isBuffer(bytes) || !bytes.length || !bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))) throw Object.assign(Error('Expected a PDF'), {code: 'invalid_pdf'});
     if (bytes.length > byteLimit(kind)) throw Object.assign(Error(`PDF exceeds ${byteLimit(kind) / 1024 / 1024} MiB ${kind} limit`), {code: 'pdf_size_limit_exceeded'});
@@ -127,7 +128,7 @@ export class Documents {
       // The parser sees just this candidate; failed/cancelled imports leave no unregistered PDF.
       const details = await inspect(staging, id, {signal});
       if (!Number.isInteger(details.pages) || details.pages < 1 || details.pages > 500 || details.encrypted) throw Error('PDF must be unencrypted and have 1–500 pages');
-      signal?.throwIfAborted();
+      verify(); signal?.throwIfAborted();
       if (fs.existsSync(this.recordFile(id))) return this.describe(id);
       const file = path.join(this.root, 'files', id + '.pdf');
       try { fs.writeFileSync(file, bytes, {mode: 0o600, flag: 'wx'}); } catch (e) { if (e.code !== 'EEXIST') throw e; }

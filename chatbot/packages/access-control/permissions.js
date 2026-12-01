@@ -5,7 +5,7 @@ export const SHARED_PERMISSIONS = Object.freeze([
   'papers.import', 'papers.read', 'papers.translate', 'papers.cancel',
 ]);
 export const OWNER_PERMISSIONS = Object.freeze([
-  'papers.rename',
+  'papers.rename', 'documents.read',
   'commands.admin', 'access.manage', 'stickers.use', 'mail.status', 'mail.draft', 'mail.send', 'mail.history',
   'mail.inbox.read', 'mail.inbox.attachment', 'mail.inbox.manage',
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
@@ -51,6 +51,7 @@ function actions(groups, fallback) {
 
 const POLICIES = {
   kurumi_media: actions({'media.read': ['read', 'discover', 'discussion', 'frames', 'notifications']}),
+  kurumi_pdf: actions({'documents.read': ['open', 'extract', 'status', 'search', 'pages']}),
   kurumi_media_interaction: actions({'media.interact': ['propose', 'commit']}),
   email_outbox: actions({'mail.history': [undefined, null, 'list', 'audit', 'receipt', 'cancel']}),
   email_inbox: actions({
