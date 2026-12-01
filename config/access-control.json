@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 22,
+  "revision": 23,
   "subjects": [
     {
       "qq": "365999865",
@@ -50,6 +50,8 @@
         "e7.image": true,
         "flights.read": true,
         "flights.track": true,
+        "media.read": true,
+        "media.interact": true,
         "host.exec": true,
         "host.sudo.read": true,
         "host.sudo.manage": true,

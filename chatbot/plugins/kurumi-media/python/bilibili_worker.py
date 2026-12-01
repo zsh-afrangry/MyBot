@@ -176,8 +176,13 @@ async def storyboard(id_, part, source, info):
     if not (0 < cols <= 20 and 0 < rows <= 20 and 0 < width <= 640 and 0 < height <= 480):
         raise Unavailable("no_storyboard")
     urls = snap.get("image") or []
+    times = snap.get("index") or []
+    # videoshot's numeric JSON index can start with a zero header followed by
+    # the first frame's zero timestamp. The header is not a sprite tile.
+    if len(times) >= 2 and times[0] == 0 and times[1] == 0:
+        times = times[1:]
     tiles = [(index, time.get("timestamp") if isinstance(time, dict) else time)
-             for index, time in enumerate((snap.get("index") or [])[:10000]) if index // (cols * rows) < len(urls)]
+             for index, time in enumerate(times[:10000]) if index // (cols * rows) < len(urls)]
     tiles = [(index, time) for index, time in tiles if type(time) in (int, float) and math.isfinite(time) and time >= 0]
     if not tiles:
         raise Unavailable("no_storyboard")
@@ -446,10 +451,11 @@ async def execute(request):
     if operation == "readComment":
         comment_id_ = number(request["commentId"])
         # Public readback distinguishes platform acceptance from public visibility.
-        row, _, _ = await find_floor(oid, kind, comment_id_, Credential())
+        row, root_id, _ = await find_floor(oid, kind, comment_id_, Credential())
         if comment_author(row) == account and str(row["parent"]) == (parent or "0"):
             return {"status": "visible", "account": account, "id": id_, "parent": parent,
-                    "commentId": comment_id_, "text": row["content"]["message"]}
+                    "commentId": comment_id_, "root": root_id, "authorId": comment_author(row),
+                    "text": row["content"]["message"]}
         raise Unavailable("not_found")
     raise Unavailable("provider_unavailable")
 
