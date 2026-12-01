@@ -55,8 +55,9 @@ const model = createServer(async (req,res) => {
   try {
     const body = await readFixtureJson(req);
     assert(++report.requests <= 120, 'fixture model budget');
-    const user = body.messages.findLast(m=>m.role==='user'&&!String(m.content??'').startsWith('OpenClaw runtime context:'));
-    const notice = JSON.stringify(user?.content??'').includes('这是已由本人确认且已到时间的一次性提醒');
+    const textOf = m => typeof m.content === 'string' ? m.content : (m.content ?? []).map(p => p.text ?? '').join('\n');
+    const user = body.messages.findLast(m=>m.role==='user'&&!textOf(m).startsWith('OpenClaw runtime context:'));
+    const notice = textOf(user ?? {}).includes('这是已由本人确认且已到时间的一次性提醒');
     if(useModel&&!notice){observe(body.messages,modelResults);return await relayConfiguredModel(upstream,body,res);}
     let message = {role:'assistant',content:'我已核对这一步。'};
     if (notice) {
