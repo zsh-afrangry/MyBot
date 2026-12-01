@@ -197,7 +197,7 @@ node scripts/fusion/health.mjs                # 服务、QQ、频道、数据库
 
 返回[文档入口](../docs/README.md)。
 
-内核批准版本、Node范围、连接库和agent schema版本见`openclaw-release.json`。受控外部插件清单同时固定Tavily和2026.11.1独立DeepSeek provider；模型与工具授权仍由runtime.config/access-control维护，安装provider不授予新业务工具权限。
+内核批准版本、Node范围、连接库和agent/state schema版本见`openclaw-release.json`。受控外部插件清单同时固定Tavily和独立DeepSeek provider；模型与工具授权仍由runtime.config/access-control维护，安装provider不授予新业务工具权限。`meta`由宿主管理，仓库只合并`meta.migrations.skillWorkshopPlugin=true`这一显式策略标记，使新版按`plugins.entries.skill-workshop.enabled=false`执行，而非将其当作旧内建插件的无效配置；其他迁移标记及版本元数据原样保留。
 
 ### 新版记忆的待授权切换
 
