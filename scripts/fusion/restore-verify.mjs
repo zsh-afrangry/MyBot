@@ -452,7 +452,12 @@ if(cfg&&restoredRepo){
     const db=new DatabaseSync(file,{readOnly:true});versions[name]=db.prepare('PRAGMA user_version').get().user_version;db.close();
    }
    fs.writeFileSync(target+'/migration-result.json',JSON.stringify({versions,configProtected,cronProtected}),{mode:0o600});
-   check('all retained agent schemas reach approved version',Object.hasOwn(versions,'main')&&Object.values(versions).every(v=>v===release.agentSchemaVersion));
+    check('all retained agent schemas reach approved version',Object.hasOwn(versions,'main')&&Object.values(versions).every(v=>v===release.agentSchemaVersion));
+    if(release.stateSchemaVersion){
+     const db=new DatabaseSync(runtime+'/state/openclaw.sqlite',{readOnly:true});
+     const version=db.prepare('PRAGMA user_version').get().user_version;db.close();
+     check('central state schema reaches approved version',version===release.stateSchemaVersion);
+    }
    if(results.some(r=>!r.ok))throw Error('Upgrade migration validation failed; inspect private doctor.log');
   }
   const probe=path.join(target,'recovery-probe.mjs');
