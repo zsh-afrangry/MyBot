@@ -19,6 +19,14 @@
       "skillWorkshopPlugin": true
     }
   },
+  "skills": {
+    "entries": {
+      "coding-agent": {"enabled": false},
+      "openai-whisper-api": {"enabled": false},
+      "sherpa-onnx-tts": {"enabled": false},
+      "trello": {"enabled": false}
+    }
+  },
   "agents": {
     "defaults": {
       "workspace": "/home/afrangry/.openclaw-fusion/workspace",
@@ -426,7 +434,13 @@
       "kurumi-flights": {
         "enabled": true,
         "config": {
-          "flyClawRoot": "/home/afrangry/.local/share/kurumi-fusion/FlyClaw"
+          "flyClawRoot": "/home/afrangry/.local/share/kurumi-fusion/FlyClaw",
+          "variflightConsumer": {
+            "useForQueries": true,
+            "dailyCallLimit": 100,
+            "totalCallLimit": 100,
+            "trackingIntervalMinutes": 5
+          }
         }
       },
       "kurumi-e7": {

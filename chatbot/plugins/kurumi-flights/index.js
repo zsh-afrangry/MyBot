@@ -64,10 +64,10 @@ export function createFlightsPlugin({
           if (source?.catalog && Number.isInteger(dailyCallLimit) && dailyCallLimit > 0) {
             try {
               consumer = createVariflightConsumer(source.catalog, {
-                key: process.env.VARIFLIGHT_CONSUMER_MCP_KEY,
+                key: process.env.CMCP_VARIFLIGHT_KEY,
                 call: consumerCall,
                 reserve: () => store.reserveQuery(dailyCallLimit, totalCallLimit),
-                onCreditsExhausted: period => store.holdConsumerCredits(period),
+                onAccessStopped: (period, code) => store.holdConsumerCredits(period, code),
               });
             } catch { api.logger.warn('Variflight consumer source unavailable'); }
           }

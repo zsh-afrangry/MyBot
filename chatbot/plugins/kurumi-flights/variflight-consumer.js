@@ -74,14 +74,14 @@ function normalizeFlight(row, details, catalog) {
   return {flightNumber, operatingNumber, origin, destination, date, departure, arrival, marketingNumbers, source: sourceName};
 }
 
-export function createVariflightConsumer(catalog, {key, call = callConsumer, now = Date.now, reserve, onCreditsExhausted} = {}) {
+export function createVariflightConsumer(catalog, {key, call = callConsumer, now = Date.now, reserve, onAccessStopped} = {}) {
   if (typeof key !== 'string' || !key.trim() || /\s/u.test(key)) throw new FlightError('source_unconfigured');
   const read = async (name, args, signal) => {
     signal?.throwIfAborted();
     const period = reserve?.();
     try { return resultRows(await call(key, name, args, signal)); }
     catch (error) {
-      if (error instanceof FlightError && error.code === 'consumer_credits_exhausted') onCreditsExhausted?.(period);
+      if (error instanceof FlightError && ['consumer_credits_exhausted','upstream_access_denied'].includes(error.code)) onAccessStopped?.(period, error.code);
       throw error;
     }
   };

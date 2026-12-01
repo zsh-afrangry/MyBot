@@ -78,6 +78,13 @@ test('consumer distinguishes exhausted quota from an empty result', async () => 
   assert.deepEqual(await empty.lookup(args), {items: []});
 });
 
+test('access denial holds further calls without claiming the balance is exhausted', async()=>{
+ const holds=[];const source=createVariflightConsumer(catalog,{key:'fixture-key',reserve:()=> 'total:100',
+  call:async()=>({isError:true,structuredContent:{error:{code:403}}}),onAccessStopped:(...args)=>holds.push(args)});
+ await assert.rejects(source.lookup({date,flightNumber:'MU5101'}),{code:'upstream_access_denied'});
+ assert.deepEqual(holds,[['total:100','upstream_access_denied']]);
+});
+
 test('operator confirmation is confined to the selected marketing number, airports and departure minute', async () => {
   const candidate = {...flight, flightNumber: 'HO5324', operatingNumber: null,
     departure: Date.parse(date + 'T08:00+08:00')};

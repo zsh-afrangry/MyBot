@@ -45,6 +45,9 @@ export class FlightStore {
           period TEXT PRIMARY KEY
         ) STRICT;`);
       ensureConfirmationGateSchema(this.db);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('flight_consumer_credit_holds') WHERE name='reason'").get()) {
+        this.db.exec("ALTER TABLE flight_consumer_credit_holds ADD COLUMN reason TEXT NOT NULL DEFAULT 'consumer_credits_exhausted'");
+      }
     } catch (error) {
       this.db.close();
       throw error;
@@ -150,8 +153,9 @@ export class FlightStore {
     const day = chinaTime(this.now()).slice(0, 10);
     const period = totalLimit === null ? day : 'total:' + totalLimit;
     return this.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM flight_consumer_credit_holds WHERE period=?').get(period)) {
-        throw new FlightError('consumer_credits_exhausted');
+      const hold = this.db.prepare('SELECT reason FROM flight_consumer_credit_holds WHERE period=?').get(period);
+      if (hold) {
+        throw new FlightError(hold.reason);
       }
       const reserved = this.db.prepare(`INSERT INTO flight_poll_budget (day,calls)
         SELECT ?,1 WHERE ? IS NULL OR (SELECT COALESCE(SUM(calls),0) FROM flight_poll_budget) < ?
@@ -161,8 +165,9 @@ export class FlightStore {
     });
   }
 
-  holdConsumerCredits(period) {
-    this.db.prepare('INSERT OR IGNORE INTO flight_consumer_credit_holds VALUES (?)').run(period);
+  holdConsumerCredits(period, reason = 'consumer_credits_exhausted') {
+    if (!['consumer_credits_exhausted','upstream_access_denied'].includes(reason)) throw new FlightError('invalid_consumer_hold');
+    this.db.prepare('INSERT OR IGNORE INTO flight_consumer_credit_holds (period,reason) VALUES (?,?)').run(period, reason);
   }
 
   defer(row, nextAt, failures, code = null) {

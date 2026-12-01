@@ -83,6 +83,16 @@ test('cumulative credit ceilings and provider holds persist across days and rest
   }
 });
 
+test('authentication holds retain their real reason after reopening the ledger',t=>{
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'flight-access-hold-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ let store=new FlightStore(root,()=>now);
+ const period=store.reserveQuery(100,100);store.holdConsumerCredits(period,'upstream_access_denied');store.close();
+ store=new FlightStore(root,()=>now);
+ try{assert.throws(()=>store.reserveQuery(100,100),{code:'upstream_access_denied'});}
+ finally{store.close();}
+});
+
 test('stale pre-departure flags cannot produce new notices after takeoff was observed', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'flight-airborne-')));
   const store = new FlightStore(root, () => now);
