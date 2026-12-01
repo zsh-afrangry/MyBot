@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {PILOT_ROOT,DSH_HOME,EXEC_FENCE_ROOT,LEGACY_EXEC_FENCE_ROOT} from './backup-layout.mjs';
+import {MEDIA_ROOT,FLYCLAW_ROOT} from './external-runtime-assets.mjs';
 export const PRODUCTION_STATE='/home/afrangry/.openclaw-fusion';
 export const PRODUCTION_REPO='/home/afrangry/kurumi-fusion';
 const DSH_ROOT='/opt/deepseek-harness';
-const productionRoots=[PRODUCTION_STATE,PRODUCTION_REPO,PILOT_ROOT,DSH_HOME,DSH_ROOT];
+const productionRoots=[PRODUCTION_STATE,PRODUCTION_REPO,PILOT_ROOT,DSH_HOME,DSH_ROOT,MEDIA_ROOT,FLYCLAW_ROOT];
 export function newRecoveryTarget(requested){
  if(!requested)return fs.mkdtempSync('/tmp/kurumi-restore-');
  const p=path.resolve(requested),parent=path.dirname(p);
@@ -17,7 +18,7 @@ export function remap(value,runtime,repo,options={}){
  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,remap(v,runtime,repo,options)]));
  const target=path.dirname(runtime);
  const overrides=options.execFenceRoot?[[EXEC_FENCE_ROOT,options.execFenceRoot],[LEGACY_EXEC_FENCE_ROOT,options.execFenceRoot]]:[];
- if(typeof value==='string')for(const [from,to] of [...overrides,[PRODUCTION_STATE,runtime],[PRODUCTION_REPO,repo],[PILOT_ROOT,target+'/pilot'],[DSH_HOME,target+'/dsh-home'],[DSH_ROOT,target+'/dsh']])if(value===from||value.startsWith(from+'/'))return to+value.slice(from.length);
+  if(typeof value==='string')for(const [from,to] of [...overrides,[PRODUCTION_STATE,runtime],[PRODUCTION_REPO,repo],[PILOT_ROOT,target+'/pilot'],[DSH_HOME,target+'/dsh-home'],[DSH_ROOT,target+'/dsh'],[MEDIA_ROOT,target+'/external/media'],[FLYCLAW_ROOT,target+'/external/FlyClaw']])if(value===from||value.startsWith(from+'/'))return to+value.slice(from.length);
  return value;
 }
 export function assertNoProduction(value){
@@ -30,6 +31,24 @@ export function disableProactiveRecovery(cfg){
   const proactive=cfg.plugins?.entries?.[id]?.config?.proactive;
   if(proactive)proactive.enabled=false;
  }
+}
+// A restored copy must not poll paid flight APIs or use a live media login,
+// even when started outside its verification network namespace.
+export function disableConnectorRecovery(cfg,target){
+ const entries=cfg.plugins?.entries??{},media=entries['kurumi-media'];
+ if(media){
+  media.enabled=false;
+  if(media.config?.schedule){media.config.schedule.enabled=false;media.config.schedule.paused=true;if(media.config.schedule.grant)media.config.schedule.grant.enabled=false;}
+  if(media.config?.interaction)media.config.interaction.enabled=false;
+  const connection=media.config?.bilibili;
+  if(connection){
+   const directory=path.join(target,'external/media/credentials');fs.mkdirSync(directory,{recursive:true,mode:0o700});
+   const session=path.join(directory,'recovery-disabled.json');
+   if(fs.lstatSync(session,{throwIfNoEntry:false})?.isSymbolicLink())throw Error('Recovery connector credential must not be a symlink');
+   fs.writeFileSync(session,'{}\n',{mode:0o600});fs.chmodSync(session,0o600);connection.sessionPath=session;
+  }
+ }
+ if(entries['kurumi-flights'])entries['kurumi-flights'].enabled=false;
 }
 // User documents are not Fusion recovery assets. Even an accidentally started
 // verification copy must not inherit ordinary-file grants or their default cwd.

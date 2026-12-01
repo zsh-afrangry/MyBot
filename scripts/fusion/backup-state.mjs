@@ -29,6 +29,7 @@ import { REPO_ROOT, STATE_DIR } from './lib/runtime-paths.mjs';
 
 import {BACKUP_ROOT,PILOT_ROOT,SDK_ROOT,EXEC_FENCE_ROOT,SKIP_RUNTIME,skippedRuntime,discoverDatabases,ensureArtifact} from './lib/backup-layout.mjs';
 import {assertOpenClawRelease,OPENCLAW_RELEASE} from './lib/openclaw-release.mjs';
+import {externalRuntimeAssets,captureConnectorCredentials} from './lib/external-runtime-assets.mjs';
 const argv = process.argv.slice(2);
 const labelIdx = argv.indexOf('--label');
 const label = (labelIdx >= 0 ? argv[labelIdx + 1] : 'manual') || 'manual';
@@ -78,7 +79,8 @@ if(!/^\d+\.\d+\.\d+$/.test(pythonVersion??''))throw Error('Paper Python environm
 const fencePackage=JSON.parse(fs.readFileSync(EXEC_FENCE_ROOT+'/package.json'));
 if(fencePackage.name!=='@deepseek-ai/node-addon-system-linux-x64')throw Error('Unrecognized execution fence dependency');
 const artifacts=[];
-for(const [kind,version,source] of [['openclaw',OPENCLAW_RELEASE.version,SDK_ROOT],['paper-python',pythonVersion,pythonRoot],['exec-fence',fencePackage.version,EXEC_FENCE_ROOT]]){
+const externalRuntime=externalRuntimeAssets(JSON.parse(fs.readFileSync(STATE_DIR+'/openclaw.json')));
+for(const [kind,version,source] of [['openclaw',OPENCLAW_RELEASE.version,SDK_ROOT],['paper-python',pythonVersion,pythonRoot],['exec-fence',fencePackage.version,EXEC_FENCE_ROOT],...externalRuntime.assets.map(a=>[a.kind,a.version,a.source])]){
  artifacts.push(ensureArtifact(kind,version,source));log('immutable dependency captured: '+kind+' '+version);await new Promise(setImmediate);
 }
 if(QUIESCE)lease.stop();
@@ -103,6 +105,8 @@ for (const [name, dir] of REPOS) {
 // ---------------------------------------------------------------- config plane
 const CFG = path.join(dest, 'config');
 const runtimeConfig=JSON.parse(fs.readFileSync(`${STATE_DIR}/openclaw.json`));
+if(JSON.stringify(externalRuntimeAssets(runtimeConfig))!==JSON.stringify(externalRuntime))throw Error('Connector configuration changed during backup');
+captureConnectorCredentials(externalRuntime,dest);
 const sharedBusiness=runtimeConfig.plugins?.entries?.['personal-reminder-list']?.config;
 const externalBusiness=sharedBusiness?.dataSource==='knowledgemap'?{
  name:'KnowledgeMap',baseUrl:sharedBusiness.bridgeBaseUrl,databaseCaptured:false,
@@ -215,6 +219,7 @@ if(pilotCopy.status!==0)fail('coding pilot copy','rsync failed');
 // state/runtime/, while copied runtime directories sit directly under state/.
 const runtimeEntries = JSON.parse(fs.readFileSync(`${STATE_DIR}/openclaw.json`)).plugins?.entries;
 const REQUIRED = [
+  ...externalRuntime.credentials.map(c=>[c.backup,'dedicated production connector credential']),
   ...((runtimeEntries?.['kurumi-host-control']??runtimeEntries?.['kurumi-qq'])?.config?.proactive?.enabled
     ? [['state/runtime/home/afrangry/.openclaw-fusion/state/proactive/proactive.sqlite','N3 control, delivery and self-record database']] : []),
   ['external/pilot/source/.git/HEAD','coding pilot repository'],
@@ -294,6 +299,7 @@ const expected = {
   scope:'fusion-only',
   approvedRelease:OPENCLAW_RELEASE,
   artifacts,
+  externalRuntime,
   externalRoots:{pilot:PILOT_ROOT},
   externalServices,
   label,

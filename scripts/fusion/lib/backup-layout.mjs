@@ -1,5 +1,6 @@
 // Fusion v3 backup layout: immutable dependency artifacts and complete retained SQLite discovery.
 import fs from 'node:fs';import path from 'node:path';import{createHash,randomUUID}from'node:crypto';import{spawnSync}from'node:child_process';
+import {CONNECTOR_ARTIFACTS} from './external-runtime-assets.mjs';
 export const BACKUP_ROOT='/home/afrangry/kurumi-backups';
 export const PILOT_ROOT='/home/afrangry/.local/share/kurumi-coding-pilot-20261029';
 export const DSH_HOME='/var/lib/dsh/.dsh';
@@ -11,7 +12,9 @@ export function artifactKindsForRestore(expected){
  if(expected?.formatVersion!==3)throw Error('Fusion v3 EXPECTED.json required');
  if(expected.scope===undefined)return ['openclaw','paper-python','dsh'];
  if(expected.scope!=='fusion-only')throw Error('Unknown backup scope');
- return ['openclaw','paper-python','exec-fence'];
+ const connectors=expected.externalRuntime?.assets?.map(a=>a.kind)??[];
+ if(connectors.some(kind=>!CONNECTOR_ARTIFACTS.includes(kind))||new Set(connectors).size!==connectors.length)throw Error('Unknown or duplicate connector artifact');
+ return ['openclaw','paper-python','exec-fence',...connectors];
 }
 export const SKIP_RUNTIME=new Set(['tmp','plugins','venvs','gateway.log','runtime.log','runtime.1.log','runtime.2.log','logs','gateway-pid.json','paper-acceptance','research-cache','cache']);
 export function skippedRuntime(name){return SKIP_RUNTIME.has(name)||/^openclaw\.json\.bak(?:\.|$)/.test(name)||/\.tmp\.\d+$/.test(name);}
