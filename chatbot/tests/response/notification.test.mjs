@@ -144,3 +144,13 @@ test('composer preserves provider cause and actual run/session references',async
   assert.equal(error.code,'assistant_notice_run_failed');assert.equal(error.cause,cause);assert.equal(error.cause.cause.message,'synthetic socket closed');assert.equal(error.generation.sessionId,'session-generated');assert(error.generation.runId);return true;
  });
 });
+test('successive warm-session notices retain each current instruction in their recorded prompt',async()=>{
+ const calls=[];
+ const session={resolveStorePath:()=>'/fixture',runWithWorkAdmission:async(o,fn)=>fn(new AbortController().signal),getSessionEntryAsync:async()=>({sessionId:'warm-session'})};
+ const compose=createAssistantComposer({config:()=>({agents:{defaults:{model:'fixture/model'}}}),runtime:{agent:{session,resolveAgentWorkspaceDir:()=>'/fixture',resolveAgentDir:()=>'/fixture',runEmbeddedAgent:async args=>{calls.push(args);return {payloads:[{text:'测试开场。'}]};}}}});
+ for(const instruction of ['提醒出门','只写开场，不列历史事项'])await compose({request:{agentId:'main',sessionKey:'same-session'},sourceTool:'fixture',facts:{count:2},instructions:instruction});
+ assert.equal(calls.length,2);
+ for(const [i,instruction]of ['提醒出门','只写开场，不列历史事项'].entries()){
+  assert.equal(calls[i].prompt,calls[i].transcriptPrompt);assert(calls[i].transcriptPrompt.includes(instruction));assert.equal(calls[i].disableTools,true);
+ }
+});

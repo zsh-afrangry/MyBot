@@ -59,7 +59,7 @@ test('the default composer resolves the original owner session and delivers to t
       resolveAgentDir: () => '/fixture/agent',
       runEmbeddedAgent: async args => {
         modelRun = args;
-        const facts = JSON.parse(args.transcriptPrompt.slice(args.transcriptPrompt.indexOf('\n') + 1));
+        const facts = JSON.parse(args.transcriptPrompt.split('\n[后台业务事实资料]\n')[1]);
         return {payloads: [{text: `Synthetic completion ${facts.taskId}`}]};
       },
     }},
