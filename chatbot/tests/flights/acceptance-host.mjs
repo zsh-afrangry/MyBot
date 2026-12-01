@@ -57,7 +57,14 @@ const model = createServer(async (req,res) => {
     assert(++report.requests <= 120, 'fixture model budget');
     const textOf = m => typeof m.content === 'string' ? m.content : (m.content ?? []).map(p => p.text ?? '').join('\n');
     const user = body.messages.findLast(m=>m.role==='user'&&!textOf(m).startsWith('OpenClaw runtime context:'));
-    const notice = textOf(user ?? {}).includes('这是已由本人确认且已到时间的一次性提醒');
+    // The SDK may append a turn-scoped carrier after the business input. This
+    // fixture owns dispatch: only the two native runners execute outside turn().
+    const notice = !active && Date.now() >= due && (!useModel || !body.tools?.length);
+    if (notice) {
+      assert(body.messages.some(m=>m.role==='user'&&textOf(m).includes('这是已由本人确认且已到时间的一次性提醒')),
+        'native runner lost its current trusted notice instruction');
+      assert(!body.tools?.length, 'native notice must not expose tools');
+    }
     if(useModel&&!notice){observe(body.messages,modelResults);return await relayConfiguredModel(upstream,body,res);}
     let message = {role:'assistant',content:'我已核对这一步。'};
     if (notice) {
