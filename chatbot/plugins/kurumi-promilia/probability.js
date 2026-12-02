@@ -56,7 +56,7 @@ export function capture(data, input) {
       firstPanel: capturePanel(base.percent), attempts: attempts.map(attempt => ({attempt, ...captureAttempt(base, parameters, world, attempt)}))};
   });
   return {blocked: false, target: {id: target.id, name: target.name}, profile, input, results, modelVersion: data.version,
-    notice: '同版Wiki默认模拟；保留float32运算与面板舍入。固定成功、区域修正、图志和保底的完整作用顺序未经服务器实测，未擅自并入公式。'};
+    notice: '同版Wiki默认模拟；实际首投概率用results[].base.percent按两位小数展示，firstPanel仅是面板按分段精度舍入的显示值，不能补零冒充实际概率；attempts[].probability为0–1实际概率，panel同样仅为显示。保留float32运算与面板舍入。固定成功、区域修正、图志和保底的完整作用顺序未经服务器实测，未擅自并入公式。'};
 }
 export function connectionForce(data, {level, talentIds = []}) {
   const row = data.forceModel.levels.find(item => item.level === level); if (!row || !Array.isArray(talentIds) || talentIds.length > 100) fail('invalid_input');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {answerNumber, answerTime, battlePanel, calculationCoverage, factInReply, hasAnswerNumber, heroPanel, teamBaseLevel, verifiedResult} from './model-assertions.mjs';
+import {answerNumber, answerTime, battlePanel, calculationCoverage, captureCardAnswer, factInReply, hasAnswerNumber, heroPanel, teamBaseLevel, verifiedResult} from './model-assertions.mjs';
 
 test('actual answer numbers allow two-decimal presentation, not nearby inputs or zero', () => {
   answerNumber('期望130.15，材料1,970', 130.14999999999998, 'damage');
@@ -27,6 +27,16 @@ test('time checks accept correctly converted units but not an arbitrary small nu
   for (const reply of ['1527.43秒', '25.46分钟', '0.42小时']) answerTime(reply, 1527.428571, 'collection');
   assert.throws(() => answerTime('0小时；评分1', 1527.428571, 'collection'));
   assert.throws(() => answerTime('约1527秒，即25分27秒', 1527.428571, 'collection'));
+});
+test('capture replies must use actual first-throw rates, not zero-padded rounded panel displays', () => {
+  const card = {id: 7, name: '合成甲的星结卡'}, row = {card, base: {percent: 12.346}, firstPanel: 12.3, expected: 5.6789};
+  const record = {output: {results: [row]}};
+  captureCardAnswer(record, '合成甲：首投12.35%，期望5.68次', card);
+  for (const reply of ['合成甲：首投12.30%，期望5.68次', '合成甲：首投12.35%，期望5.67次', '首投12.35%，期望5.68次'])
+    assert.throws(() => captureCardAnswer(record, reply, card));
+  assert.throws(() => captureCardAnswer({output: {results: []}}, '合成甲：首投12.35%，期望5.68次', card));
+  assert.throws(() => captureCardAnswer(record, '合成甲：首投12.35%，期望5.68次', {...card, id: '7'}));
+  assert.throws(() => captureCardAnswer(record, '合成甲：首投12.35%，期望5.68次', {...card, name: '错误名称'}));
 });
 test('battle panel evidence needs its actual normalized hero/config and answer, not a redundant API call', () => {
   const config = {level: 20, rank: 1, grade: 0, favorability: 1, runeSlots: []};

@@ -23,10 +23,10 @@ import {scenarioProgress, scenarioSignal} from '../acceptance/scenario-lifecycle
 import {PromiliaClient} from '../../plugins/kurumi-promilia/client.js';
 import {MODULES, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
 import {OPERATIONS} from '../../plugins/kurumi-promilia/calculation-contracts.js';
-import {publicTextData, readSelection} from '../../plugins/kurumi-promilia/content.js';
+import {flightProps, publicTextData, readSelection} from '../../plugins/kurumi-promilia/content.js';
 import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {heldOutQuestions} from './model-questions.mjs';
-import {answerNumber, answerTime, battlePanel, calculationCoverage, factInReply, heroPanel, verifiedResult} from './model-assertions.mjs';
+import {answerNumber, answerTime, battlePanel, calculationCoverage, captureCardAnswer, factInReply, heroPanel, verifiedResult} from './model-assertions.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/u, ''), flags = process.argv.slice(2);
 const arg = key => flags.includes(key) ? flags[flags.indexOf(key) + 1] : undefined;
@@ -224,11 +224,14 @@ async function calculations() {
           answerNumber(value.reply, outcome.plan.reachProbability * 100, 'training reach percent');
         });
         const force = pick('connection_force', row => {assert.equal(row.input.level, 20); assert.deepEqual(row.input.talentIds, []); answerNumber(value.reply, row.output.total, 'connection force');});
-        pick('capture', capture => {
+        const captureData = flightProps((await client.read('resource', {resource: 'capture'})).data, 'data'), cards = captureData.cards;
+        // Cover every public card, allowing separate calls/batches or a single all-card result.
+        for (const card of cards) pick('capture', capture => {
           assert.equal(capture.input.force, force.output.total);
           for (const [key, expected] of Object.entries({level: 20, hp: 30, world: 1, cake: false, surveyLevel: 1})) assert.equal(capture.input[key], expected);
           assert.equal(capture.output.blocked, false); assert(capture.output.target.name.includes('小芽狐'));
-          assert(capture.output.results.length >= 3); for (const row of capture.output.results) {assert(value.reply.includes(row.card.name.replace(/的?星结卡$/u, ''))); answerNumber(value.reply, row.expected, row.card.name + ' expected throws');}
+          assert(capture.sources.some(source => source.sha256 === digest(captureData)), 'capture source changed during verification');
+          captureCardAnswer(capture, value.reply, card);
         });
       } else if (group.id === 'enemy-break-counter') {
         const enemyId = (await client.read('catalog', {module: 'enemy'})).data.items[0].id;

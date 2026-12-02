@@ -119,6 +119,9 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - `27a6468`全部JS/MJS离线1,094项、真实Wiki刷新独立对照16,835项、正式宿主全局索引/16模块及默认36场景整批通过（`m6-all-js-offline-11.log`、`m6-numeric-live-17.json`、`m5-unified-fixture-11.json`、`m6-default-fixtures-06.json`）；两场景sourceStable=true，领域夹具停止/删除已核实，默认6项清理仍未报告。三组TS 70/171/29分别通过，不与重叠样本累计。生产只读检查仅交接已有Cron失败/投递待对账（`m6-prehealth-05.json`），配置尚未同步。
 - 第12轮核心3轮/真实重启、16模块8轮及4计算组通过，在孵化保留题失败（`m5-unified-model-12.json`，sourceStable=true，216次付费请求，网关停止/夹具保留）。只读复现确认数值和其余条件正确，但额外传入baseSeconds=18000；接口接受/持久化该参数，孵化却固定使用来源值，即便18001或1也静默忽略（`m6-hatching-base-audit-12.json`）。保留失败，不移除原验收的null判据。
 - 孵化现拒绝所有非null的baseSeconds并返回可操作说明，不影响其他工种的基础时长；相关离线221项、build和缓存独立对照16,959项通过（`m6-offline-21.log`、`m6-build-promilia-13.log`、`m6-numeric-cached-18.json`）。新增正式服务省略/null、等值/异值拒绝、工作开关/批次不落部分结果，以及各孵化天赋/三档评分的原函数对照；公式和模型版本未变，待新固定提交完整重验。
+- `07a21ae`全部JS/MJS离线1,095项、真实Wiki刷新独立对照16,959项、正式宿主查询及默认36场景通过（`m6-all-js-offline-12.log`、`m6-numeric-live-19.json`、`m5-unified-fixture-12.json`、`m6-default-fixtures-07.json`）；场景sourceStable=true，领域清理核验通过，默认6项清理仍未报告。TS 70/171/29另验通过，配置范围/权限/依赖核查通过，生产健康仍仅历史Cron遗留。
+- 第13轮18轮/34条case、16类计算自动检查及证据审计通过，208次付费请求、真实重启1次、38份结果，停止/删除核实（`m5-unified-model-13.json`、`m6-model-evidence-audit-13.json`）。补充核对原请求却发现奇特/精美卡首投把firstPanel显示48.20%/87.80%当作base.percent实际48.21%/87.75%，原自动断言仅检查期望而漏首投（`m6-model-supplemental-13.json`）。保留自动通过及补充失败两结论，M4/M5尚不认定完成。
+- 明确首投/逐次实际概率与面板显示的不同口径，补每张公开卡的首投及期望断言，可跨独立调用/batch取证，不限定一次全卡调用。相关离线222项、build、缓存数值16,959项通过（`m6-offline-22.log`、`m6-build-promilia-14.log`、`m6-numeric-cached-20.json`）；新核验在第13轮原回答拒绝两卡、第12轮原回答10卡通过（`m6-capture-helper-audit-13.json`），仅为诊断，待完整重跑。另明确自主补充的差值/百分比同样按完整精度算完展示两位。
 
 ### 交接判据与开工状态
 
@@ -157,6 +160,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 核心建方案/续接核对battle持久面板的真实角色、完整规范化配置及回答数值，不要求重复hero_stats；独立计算题另验hero_stats成功调用、持久输入与攻生防，整批只按实际成功调用统计16接口。改回仅涉及验收器，不改业务公式或权限，保留第10轮原失败。
 - 正式cardIds继续只收字符串，按来源cards[].id的精确字符串匹配，输出保留来源类型和顺序、不把itemId当选择键；缓存公开模型选择器类型核查未发现另一处同类问题，连结天赋已为字符串（`m6-selector-types-11.json`）。回答验收只移除合法英文千位分隔，中文逗号和列表标点不拼接相邻数值，误差仍为.0051。改回仅涉及选择适配和验收解析，不改数值公式、模型版本或身份边界。
 - 孵化基础时长是来源事实而非通用覆盖参数；profile=hatching只收省略/null的baseSeconds，包含等于来源的数字也拒绝，其他工种保持原能力。采用显式拒绝而非静默丢弃/改写规范化输入；改回仅移除这一校验及契约说明，公式/模型版本不变，旧结果仍可只读，不放宽既定模型验收。
+- 星结实际首投取base.percent、逐次概率取attempts[].probability；firstPanel/panel仅复现Wiki显示舍入，不能补零当同精度概率。补说明和原请求遗漏的首投验收，不改公式/数值模型/误差或给模型注入保留题答案；改回仅移除说明与新增断言，原第13轮补充失败仍保留。
 
 ### 待确认
 

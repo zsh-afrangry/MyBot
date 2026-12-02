@@ -16,6 +16,14 @@ export function answerTime(reply, seconds, label) {
   assert(seconds > 0 && [seconds, seconds / 60, seconds / 3600].some(value => hasAnswerNumber(reply, value)),
     'answer missing actual ' + label + '=' + seconds + ' seconds (or minutes/hours)');
 }
+export function captureCardAnswer(record, reply, sourceCard) {
+  const row = record.output.results.find(row => row.card.id === sourceCard.id);
+  assert(row, 'missing actual capture card ' + sourceCard.id);
+  assert.equal(row.card.name, sourceCard.name);
+  assert(reply.includes(row.card.name.replace(/的?星结卡$/u, '')), 'answer missing capture card name');
+  answerNumber(reply, row.base.percent, row.card.name + ' actual first-throw percent (not rounded panel)');
+  answerNumber(reply, row.expected, row.card.name + ' expected throws');
+}
 export function battlePanel(record, reply, label) {
   const members = record.input.members, panels = record.output.panels;
   assert(Array.isArray(panels) && panels.length === members.length, 'missing actual battle panels');
