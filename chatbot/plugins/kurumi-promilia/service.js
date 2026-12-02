@@ -121,6 +121,23 @@ export class PromiliaService {
     }
     return this.resource(spec.kind, spec.params, options);
   }
+  planContinuation(owner, plan) {
+    const results = [], seen = new Set();
+    const visit = (value, at) => {
+      if (results.length >= 8) return;
+      if (typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value) && !seen.has(value)) {
+        seen.add(value); let record;
+        try {record = this.plans.getResult(owner, value);} catch (error) {if (error.code === 'result_not_found') return; throw error;}
+        const batch = Array.isArray(record.items);
+        const link = {resultId: value, payloadPath: at, operation: record.operation,
+          readInput: {action: 'result', resultId: value, path: batch ? '/items' : '/input', ...(batch ? {fields: ['/input']} : {})},
+          inspectOutput: {action: 'schema', resultId: value, path: batch ? '/items/0/output' : '/output'}};
+        if (Buffer.byteLength(JSON.stringify([...results, link])) <= this.config.maxOutputBytes / 3) results.push(link);
+      } else if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) visit(child, at + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+    };
+    visit(plan.payload, '/payload');
+    return {results, limit: 8, notice: '这里只是本身份已有结果的导航（最多8个且受单次输出预算限制），不是原始计算内容。续接/核对先执行readInput读取规范化条件，再用inspectOutput找字段并result读取所需原始输出；不能只抄payload摘要，也不能把新结果当成核对过旧记录。'};
+  }
   select(data, args, hash, scope, envelope = {}) {
     const recipe = Object.fromEntries(Object.entries(args).filter(([key]) => !['cursor', 'limit'].includes(key))), fingerprint = digest([scope, canonical(recipe)]);
     const offset = decodeCursor(args.cursor, fingerprint, hash);
@@ -189,7 +206,7 @@ export class PromiliaService {
     } else if (args.action === 'plan_get' || args.action === 'result') {
       const owner = privateKey(), data = args.action === 'result' ? this.plans.getResult(owner, args.resultId) : this.plans.get(owner, args.planId);
       const selected = Object.fromEntries(SELECT.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
-      result = this.select(data, selected, digest(data), [args.action, args.planId ?? args.resultId]);
+      result = this.select(data, selected, digest(data), [args.action, args.planId ?? args.resultId], args.action === 'plan_get' ? {continuation: this.planContinuation(owner, data)} : {});
     } else if (args.action === 'plan_save') {
       const owner = privateKey(); assertCurrent(); signal?.throwIfAborted();
       result = this.plans.save(owner, args.plan);

@@ -24,7 +24,7 @@ export const QUERY_GUIDE = {
 export const PLAN_GUIDE = {
   plan_save: {plan: {id: '新建省略；更新先get真实ID', expectedVersion: '仅更新必填', name: '1–160字符', kind: '小写领域类别',
     payload: 'JSON对象，最多64KiB；建议含objective/assumptions/input/sources/resultId', requestKey: '本次意图唯一键，1–128字母数字:_-；同参重试沿用'}},
-  plan_get: {planId: '列表返回的ID', path: '可选，读取payload分区', fields: '可选投影'},
+  plan_get: {planId: '列表返回的ID', path: '可选，读取payload分区', fields: '可选投影', next: '返回continuation.results的readInput可直接作为下一次工具参数；先读取原始条件，再inspectOutput/schema并result核对原始输出后续算，payload不是权威计算记录。'},
   plan_list: {query: '名称包含，可省略', limit: '默认8，上限30', cursor: '续页参数'},
   plan_compare: {planIds: '2–8个不同的真实方案ID', fields: '必填1–16个JSON Pointer，作用于完整方案，如/payload/input或/payload/resultId'},
   notice: '所有归属取可信当前调用者，不接受owner/qq/path参数；私有试算方案独立SQLite持久保存，不读浏览器，不是账号事实。比较已存字段用plan_compare；摘要由模型填写，数值核对/续算须按resultId读取原始input/output。',

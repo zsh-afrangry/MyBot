@@ -113,3 +113,33 @@ test('private directory symlinks and before-effect revoked invocations cannot wr
   await assert.rejects(h.service.query({action: 'plan_save', plan}, {actor, assertCurrent() {if (++checks === 2) throw new PromiliaError('access_denied');}}), {code: 'access_denied'});
   assert.equal(h.service.plans.list(actor.key).total, 0);
 });
+test('plan continuation points directly to original inputs/outputs, never trusts payload summaries or another owner reference', async t => {
+  const h = setup(t), options = {actor}, store = h.service.plans;
+  const first = store.putResult(actor.key, {operation: 'hero_stats', input: {heroId: '1'}, output: {attack: 12.25}});
+  const batch = store.putResult(actor.key, {operation: 'enemy_stats', items: [{input: {enemyId: '1'}, output: {hp: 30}}]});
+  const other = store.putResult('qq:user:other', {operation: 'hero_stats', input: {heroId: 'private'}, output: {private: true}});
+  const saved = await h.service.query({action: 'plan_save', plan: {name: '续接试算', kind: 'trial', requestKey: 'navigation',
+    payload: {summary: {attack: 999}, 'refs/~': {first, duplicate: first, batch, other, missing: 'f'.repeat(64)}}}}, options);
+  const loaded = await h.service.query({action: 'plan_get', planId: saved.id, fields: ['/name']}, options);
+  assert.equal(loaded.value['/name'], '续接试算'); assert.equal(loaded.continuation.results.length, 2);
+  const [singleLink, batchLink] = loaded.continuation.results;
+  assert.equal(singleLink.resultId, first); assert.equal(singleLink.payloadPath, '/payload/refs~1~0/first');
+  assert.equal(singleLink.operation, 'hero_stats'); assert(!JSON.stringify(loaded.continuation).includes(other));
+  assert(!JSON.stringify(loaded.continuation).includes('999'));
+  assert.deepEqual((await h.service.query(singleLink.readInput, options)).value, {heroId: '1'});
+  assert.equal((await h.service.query(singleLink.inspectOutput, options)).structure.path, '/output');
+  assert.deepEqual((await h.service.query(batchLink.readInput, options)).items, [{'/input': {enemyId: '1'}}]);
+  assert.equal((await h.service.query(batchLink.inspectOutput, options)).structure.path, '/items/0/output');
+  await assert.rejects(h.service.query(singleLink.readInput, {actor: {...actor, key: 'qq:user:other'}}), {code: 'result_not_found'});
+});
+test('plan result navigation obeys both count and configured output byte bounds', async t => {
+  for (const maxOutputBytes of [4096, 20000]) {
+    const h = setup(t, {config: {maxOutputBytes}}), refs = Array.from({length: 16}, (_, index) => h.service.plans.putResult(actor.key,
+      {operation: 'hero_stats', input: {heroId: String(index)}, output: {attack: index}}));
+    const saved = await h.service.query({action: 'plan_save', plan: {name: '有界导航', kind: 'trial', requestKey: 'bounds', payload: {refs}}}, {actor});
+    const loaded = await h.service.query({action: 'plan_get', planId: saved.id, fields: ['/name']}, {actor});
+    assert(loaded.continuation.results.length > 0 && loaded.continuation.results.length <= 8);
+    if (maxOutputBytes === 20000) assert.equal(loaded.continuation.results.length, 8);
+    assert(Buffer.byteLength(JSON.stringify(loaded)) <= maxOutputBytes);
+  }
+});
