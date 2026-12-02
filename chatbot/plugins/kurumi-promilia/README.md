@@ -43,10 +43,10 @@
 ### 战斗试算
 
 - 先 `skills` 按角色／基础技能等级／养成状态取预设；只有 `usable=true` 的预设可进入 battle。完整施放与原生单段是不同口径，不能累加成同一招。未知分段可显式给 `stageRatios`，保留人工假设。
-- 先用 `battle` 只传 `members`，读取 `effects.series` 和 `effects.buffs`；`members[0]` 是主输出，其余是辅助。辅助普通装备不纳入模型，通过 `setId/setPieces/secondSetId` 选辅助套装。
+- 先用 `battle` 只传 `members`，读取 `effects.series` 和 `effects.buffs`；`members[0]` 是主输出，其余是辅助。主输出基础技能默认1并加已开星赐等级；辅助省略 `skillLevels` 的技能取资料最高级且不叠加星赐，低练度须显式指定。辅助普通装备不纳入模型，通过 `setId/setPieces/secondSetId` 选辅助套装。
 - 再用 `actions:[{skillId,presetId,...}]` 添加真实预设；显式自定义动作用 `manual:{basis,type,ratio,hits,element,category,...}`。定弦跨分支、派生前置、入离场重复及未核原生叶不会伪造为有效伤害。
 - `enabledSeries` 明确本轮假设开启的效果；省略会启用非 `defaultOff` 效果，是乐观条件试算，不保证所有条件可同时触发。`effectStacks` 的键来自 buff 的 `group`；时效按入场、消耗印记、超限后的原站规则结算。
-- 伤害是同版 Wiki 的无盾／盾前参考，按 float32 顺序与逐命中 round-to-even；未知敌人、无架势条与未联接模板保持不同口径。`target.enemyId` 只选择架势证据；防御／等级须另给，或先由 `enemy_stats` 获取。
+- 伤害是同版 Wiki 的无盾／盾前参考，按 float32 顺序与逐命中 round-to-even；比较、保存及续接使用 `sequence.totals`，展示保留两位小数。`parts[].unrounded` 仅用于舍入诊断，不替代汇总或混比。未知敌人、无架势条与未联接模板保持不同口径。`target.enemyId` 只选择架势证据；防御／等级须另给，或先由 `enemy_stats` 获取。
 - 牧场最优工量和可执行整数栏位排程不同；来源随机期望、周期刷新及未闭合需求不能称为保证集齐。公开行情未同步时不提供虚构价格。
 
 ### 私有方案续接

@@ -146,6 +146,7 @@ async function core() {
     assert.deepEqual(stored.plans.find(row => row.name === '星原开荒40'), unchangedPlan, 'unrequested plan changed');
     const plan = stored.plans.find(row => row.name === '星原开荒20'); assert(JSON.stringify(plan.payload).includes(revised.resultId), 'updated plan still references old result');
     answerNumber(value.reply, revised.output.sequence.totals.expected, 'updated damage');
+    answerNumber(value.reply, computed(stored, 'battle').find(row => row.input.members[0].config.level === 40 && row.input.actions.length).output.sequence.totals.expected, 'unchanged damage');
   });
   assert(await gateway.close(), 'gateway did not gracefully stop'); gateway = undefined;
   for (const file of ['openclaw.json', 'gateway.log']) fs.renameSync(path.join(root, file), path.join(root, 'before-restart-' + file));

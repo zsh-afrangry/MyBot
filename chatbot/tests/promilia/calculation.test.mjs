@@ -11,6 +11,7 @@ import {sourceBudget} from '../../plugins/kurumi-promilia/progression.js';
 import {battleEffects, damagePanel} from '../../plugins/kurumi-promilia/buffs.js';
 import {damageSequence, damageHit} from '../../plugins/kurumi-promilia/damage.js';
 import {resetCalendar} from '../../plugins/kurumi-promilia/calendar.js';
+import {effectiveSkillLevels} from '../../plugins/kurumi-promilia/skills.js';
 import {validateShape, OPERATIONS} from '../../plugins/kurumi-promilia/calculation-contracts.js';
 import {PromiliaError, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
 import {setup, actor} from './fixtures.mjs';
@@ -94,6 +95,20 @@ test('mark consumption and timed effects apply to later hits, expire, and unknow
   const result = damageSequence([action, {...action, id: 'b', delaySeconds: 16}], panel, [], [], target, rules, [], {'雷': 2}, false);
   assert.equal(result.rows[0].extra.length, 1); assert.equal(result.rows[0].consumed['雷'], 2); assert.equal(result.rows[1].consumed['雷'], undefined);
   const hit = damageHit({...action, broken: true}, panel, [], [], {...target, enemyId: 'unknown'}, rules); assert.equal(hit.factors['破架势易伤'], 1);
+});
+test('primary and support skill defaults and rounded damage totals keep their distinct meanings', () => {
+  const {detail} = tinyHero(), config = {rank: 1, runeSlots: [1]};
+  detail.skills[0].levels.push({level: 2}, {level: 3}, {level: 4});
+  assert.deepEqual(effectiveSkillLevels(detail, config), {s: 3});
+  assert.deepEqual(effectiveSkillLevels(detail, config, {}, false), {s: 4});
+  assert.deepEqual(effectiveSkillLevels(detail, config, {s: 1}, false), {s: 1});
+  const action = {id: 'a', basis: 'ATK', ratio: 100, hits: 1, type: 'normal', element: '无', category: '其他', part: 100, advantage: 0, broken: false, canCrit: true, buffs: []};
+  const panel = {raw: {'1': 100.5, '7': 500, '8': 15000}, level: 60, heroId: 'h', grade: 0};
+  const result = damageSequence([action], panel, [], [], {defense: 0, level: 60, elementResistance: 0, resistance: 0}, rules, [], {}, false);
+  const hit = result.rows[0].parts[0];
+  assert.equal(result.totals.expected, .95 * hit.normal + .05 * hit.critical);
+  assert.notEqual(result.totals.expected, hit.unrounded.expected);
+  assert(OPERATIONS.battle.output.includes('sequence.totals') && OPERATIONS.battle.limits.includes('最高级'));
 });
 test('calendar uses strict future resets, leap months and explicit timezone rather than browser state', () => {
   const rules = {sg: 'Asia/Shanghai', ej: {hour: 4}, oI: {day: 1, hour: 4}, a7: {day: 1, hour: 4}};

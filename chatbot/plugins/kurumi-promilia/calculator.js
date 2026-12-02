@@ -193,7 +193,7 @@ export async function calculate(service, args, options = {}) {
         enabledSeries, target: {defense: 500, level: 60, elementResistance: 0, resistance: 0, suppression: false, pursuitStacks: 0, ...input.target}};
       output = {panels: members.map(member => member.panel), effects, enabledSeries, actions,
         sequence: damageSequence(actions, damagePanel(primary.panel), effects.buffs, effects.sources, normalizedInput.target, damageRules, enabledSeries, normalizedInput.initialMarks, normalizedInput.impacts),
-        notice: '同版Wiki盾前估算。条件按启用目录试算，不代表已触发或实际账号；未核实元素、分段或定弦分支拒绝结算，不证明游戏全部机制。'};
+        notice: '同版Wiki盾前估算。对比与保存的伤害用sequence.totals（逐命中round-to-even后汇总）；parts[].unrounded是舍入诊断，不能替代汇总或与其混比。保留两位小数展示。条件按启用目录试算，不代表已触发或实际账号；未核实元素、分段或定弦分支拒绝结算，不证明游戏全部机制。'};
     }
     if (output === undefined) fail('unknown_operation');
     items.push(finiteOutput({input: canonical(normalizedInput), output}));
