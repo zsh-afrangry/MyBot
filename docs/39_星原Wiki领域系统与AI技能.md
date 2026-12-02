@@ -1,4 +1,4 @@
-状态：开发中（隔离验收中，生产未启用）
+状态：开发中（隔离验收通过，待生产集成与主人复核）
 
 # 星原 Wiki 领域系统与 AI 技能
 
@@ -122,6 +122,8 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - `07a21ae`全部JS/MJS离线1,095项、真实Wiki刷新独立对照16,959项、正式宿主查询及默认36场景通过（`m6-all-js-offline-12.log`、`m6-numeric-live-19.json`、`m5-unified-fixture-12.json`、`m6-default-fixtures-07.json`）；场景sourceStable=true，领域清理核验通过，默认6项清理仍未报告。TS 70/171/29另验通过，配置范围/权限/依赖核查通过，生产健康仍仅历史Cron遗留。
 - 第13轮18轮/34条case、16类计算自动检查及证据审计通过，208次付费请求、真实重启1次、38份结果，停止/删除核实（`m5-unified-model-13.json`、`m6-model-evidence-audit-13.json`）。补充核对原请求却发现奇特/精美卡首投把firstPanel显示48.20%/87.80%当作base.percent实际48.21%/87.75%，原自动断言仅检查期望而漏首投（`m6-model-supplemental-13.json`）。保留自动通过及补充失败两结论，M4/M5尚不认定完成。
 - 明确首投/逐次实际概率与面板显示的不同口径，补每张公开卡的首投及期望断言，可跨独立调用/batch取证，不限定一次全卡调用。相关离线222项、build、缓存数值16,959项通过（`m6-offline-22.log`、`m6-build-promilia-14.log`、`m6-numeric-cached-20.json`）；新核验在第13轮原回答拒绝两卡、第12轮原回答10卡通过（`m6-capture-helper-audit-13.json`），仅为诊断，待完整重跑。另明确自主补充的差值/百分比同样按完整精度算完展示两位。
+- M4/M5通过：固定`ffc5dfe`第14轮完整真实模型18轮/34条case、16模块代表详情、16类计算及3道独立攻略题通过，216次付费请求、真实重启1次、38份结果，sourceStable=true且停止/删除核实（`m5-unified-model-14.json`）。原始证据和补充9项复核通过，含10张卡实际首投/期望、完整条件/技能1级、方案版本/原结果续接、派生数值/换算时间及完整URL/日期（`m6-model-evidence-audit-14.json`、`m6-model-supplemental-14.json`）；不拼合旧分组，旧失败结论保留。未改动的40级方案保留初次对照摘要，模型已明确为历史口径，续接以原结果为准。
+- `ffc5dfe`全部JS/MJS离线1,096项、真实Wiki刷新独立数值16,959项、正式宿主查询和默认36场景通过（`m6-all-js-offline-13.log`、`m6-numeric-live-21.json`、`m5-unified-fixture-13.json`、`m6-default-fixtures-08.json`）；TS 70/171/29分别通过、不与重叠样本累计。两场景sourceStable=true，领域清理核实；默认6项清理仍未报告。M4/M5通知获QQ平台受理，不代表手机已读；main交接未撤回、工作副本干净且无任务验收后台，准备本地合入/同步，生产尚未启用。
 
 ### 交接判据与开工状态
 
@@ -164,8 +166,8 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 
 ### 待确认
 
-- 暂无；实际开发发现的授权外事项和需主人验收项在此集中记录。
+- 真人QQ客户端显示、登录和主观答复体验需主人复核；建议先问公开资料，再要求保存一份明确条件的试算并在新会话续接。隔离回环OneBot不能代替这一层。
 
 ### 阻塞
 
-- 交接前置已满足，M0–M3已验证；真实模型自主组合、完整自然语言场景和生产集成尚未完成。
+- M0–M5已验证，交接前置已满足；M6本地合入和生产集成尚未完成。生产历史Cron的执行失败/投递待对账沿用管理者交接遗留，不删除历史或擅改旧任务，也不能据此声称四项自检全过。
