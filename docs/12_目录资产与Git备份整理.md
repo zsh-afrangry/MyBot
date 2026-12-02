@@ -1,4 +1,4 @@
-状态：开发中（OpenClaw 2026.11.13 已恢复，隔离恢复通过，待主人复核）
+状态：开发中（OpenClaw 兼容与恢复，待主人复核）
 
 # 系统资产、备份与回退
 
@@ -76,7 +76,7 @@ node scripts/fusion/backup-retention.mjs --apply                                
 
 ### OpenClaw 补丁工件
 
-OpenClaw 的批准补丁及输入/输出 SHA256 集中在 `scripts/fusion/lib/openclaw-release.mjs`。`sessions.reset` 补丁识别被重置的前台回合自身的取消信号，独立清理故障仍会上报。2026.11.13 的无工具回合跳过暖会话目录固定逻辑，防止已禁用工具的占位定义继续进入模型请求；不扩大任何执行能力。部署或重装须使用通过验证的补丁工件；制作工件时对停止使用的暂存安装运行 `node scripts/fusion/patch-openclaw.mjs --sdk <暂存 SDK 的绝对路径>`。启动、依赖校验、备份和恢复均核对补丁哈希。
+OpenClaw 的批准补丁、精确替换片段及输入/输出 SHA256 集中在 `scripts/fusion/lib/openclaw-release.mjs`。`sessions.reset` 补丁识别被重置的前台回合自身的取消信号，独立清理故障仍会上报。无工具回合跳过暖会话目录固定逻辑，防止已禁用工具的占位定义继续进入模型请求；不扩大任何执行能力。部署或重装须使用通过验证的补丁工件；制作工件时对停止使用的暂存安装运行 `node scripts/fusion/patch-openclaw.mjs --sdk <暂存 SDK 的绝对路径>`。启动、依赖校验、备份和恢复均核对补丁哈希。
 
 ### 旧系统回退
 
@@ -98,6 +98,8 @@ OpenClaw 的批准补丁及输入/输出 SHA256 集中在 `scripts/fusion/lib/op
 ```bash
 node scripts/fusion/backup-retention.mjs             # 只预览保留计划
 /usr/bin/node --test scripts/fusion/test/recovery.test.mjs scripts/fusion/test/recovery-checks.test.mjs scripts/fusion/test/backup-layout.test.mjs scripts/fusion/test/backup-retention.test.mjs
+node --test scripts/fusion/test/openclaw-patches.test.mjs
+node scripts/fusion/test/sdk-contract.test.mjs
 git status --short --branch
 git log --oneline main..HEAD                         # 当前分支与 main 的差异，不代表已推送
 ```
@@ -124,3 +126,11 @@ git log --oneline main..HEAD                         # 当前分支与 main 的�
 - 通知/任意PDF/连接器恢复补齐已快进main=`a0ea0f5`并从main同步重启；生产权限版本24、PDF工具注册和既有权限边界均核对。生产只读部署13/14，唯一失败为两个既有提醒清单Cron错误/未投递，不清空历史或跑空任务伪装恢复；相关真实模型每日播报7项通过仅属隔离层级。
 - 最终部署/验收版本`cc09dbd`的停写点`2026-12-01-22-20-49-takeover-handover`收录26份一致库、六类工件及专用B站会话，完整隔离恢复30/30并登记VERIFIED；覆盖重建后的实际部署，无个人验收会话和数字轮转诊断日志。证据`test-output/takeover/m5/handover-verification.json`；较早点及失败材料保留，未执行备份淘汰。
 - 主副本确认核心的忽略dist曾落后于已合入源码，导致多文件自然确认夹具失败；按文档9顺序重建确认核心/入口与领域runner并仅重启Fusion，确认核心70、入口29、领域171及账单导入4项复验通过。源码/配置未扩大；最终完整批量与生产自检见[文档36](36_通用场景验收.md#最终自主验收)。
+
+## 进行中：OpenClaw 2026.12.1 SDK 适配
+
+- 范围：更新批准版本、schema 和外部插件版本，固定两处补丁的原始/修复哈希；审查 SDK 接口并执行离线回归。保留版本、哈希及 schema 严格校验，不调整身份、工具权限或领域插件生命周期。
+- 判据：补丁在 `/tmp` 公共代码副本中精确应用、重复执行不改文件、篡改输入拒绝写入；运维、验收基础设施和后端边界离线测试通过，所有 SDK 子路径可解析。
+- 决策记录：精确替换片段与哈希放在同一补丁描述中，补丁器统一执行，测试复用描述且接受宿主的已批准原始或修复工件。回退须同时恢复匹配的版本契约及工件，不能让旧内核直接读取新版库。
+- 待确认：网络可用的宿主负责重新生成插件锁文件、安装插件、应用 SDK 补丁及生产部署；本切片不执行安装、迁移、服务启停或运行态四项自检。阻塞：全局 SDK 未打补丁时，`sdk-contract.test.mjs` 的工件校验按设计失败，不能计为生产通过。
+- 验证边界：完整 SDK 临时副本的两处补丁、幂等性、精确哈希及篡改输入拒绝写入已通过；源码 SDK 子路径和命名导出检查通过。沙箱的子进程输出捕获 `EPERM`、回环监听拒绝和恢复测试等待输出阻塞使指定离线批量未能全过；未跳过或弱化断言，须在宿主复跑。证据保存在忽略的 `test-output/openclaw-2026-12-1/`。

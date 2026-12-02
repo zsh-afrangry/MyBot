@@ -1,7 +1,7 @@
 {
-  "version": "2026.11.13",
+  "version": "2026.12.1",
   "nodeRange": ">=24.16.0 <25 || >=26.1.0",
   "wsVersion": "8.22.0",
-  "agentSchemaVersion": 42,
-  "stateSchemaVersion": 40
+  "agentSchemaVersion": 43,
+  "stateSchemaVersion": 41
 }

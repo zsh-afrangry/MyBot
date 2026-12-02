@@ -54,7 +54,7 @@ const out=fs.openSync(target+'/gateway-probe.log','a',0o600);
 const child=spawn(process.execPath,[sdk+'/openclaw.mjs','gateway','run','--port','18891','--bind','loopback','--auth','token','--tailscale','off'],{env:process.env,stdio:['ignore',out,out]});
 let exited=false;const done=new Promise(resolve=>child.on('exit',code=>{exited=true;resolve(code);}));
 try{
- const {callGatewayFromCli}=await import('file://'+sdk+'/dist/plugin-sdk/gateway-runtime.js').catch(()=>import(req.resolve('openclaw/plugin-sdk/gateway-runtime')));
+ const {callGatewayFromCli}=await import(req.resolve('openclaw/plugin-sdk/gateway-runtime'));
  let health;
  for(let i=0;i<70;i++){
   if(exited)throw Error('Isolated Gateway exited; inspect private gateway-probe.log');
