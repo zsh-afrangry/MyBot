@@ -1,4 +1,4 @@
-状态：开发中（隔离验收通过，待生产集成与主人复核）
+状态：开发中（生产已启用，待主人复核）
 
 # 星原 Wiki 领域系统与 AI 技能
 
@@ -39,6 +39,7 @@
 - 数值基线是复现同版Wiki，不是证明全部游戏机制。盾前估算、配置概率、连续工量优化、随机或周期期望均不等同实战保证。
 - 行情页“今日行情待同步”、`/source`返回404；不编实时价格、库存或缺失字段。未知、部分观测与明确0不同。
 - “尽可能回答任何问题”是覆盖目标，不保证每题有确定答案；模块代表样本不证明全部条目，真人客户端与主观体验另列主人验收。
+- 隔离正式查询曾在模型/业务调用前发生JSON解析失败，根因仍未定位；后续完整复跑通过不证明该瞬断已消除。证据与生产健康遗留见进行中。
 
 ## 如何验证
 
@@ -55,14 +56,10 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 
 ## 进行中：全站领域系统开发
 
-### 管理者 Agent 协作告示
+### 协作与工作区
 
-> **我正在做新需求，不会对你的工作造成困扰。请保留本工作树，不要纳入旧任务的工作树清理。**
->
-> 本任务已获准在独立工作树开发；不改管理者的工作，不竞争 main 或生产同步、重启。已设置 Git worktree 锁；管理者全部开发完成并可靠交接后才处理 main 与部署。进度通知仅通过现有 QQ 渠道及账本投递。
-
-- 工作树：`/home/afrangry/.local/share/opencode/worktree/90b0ba/promilia-wiki-domain-planning`。
-- 分支：`opencode/promilia-wiki-domain-planning`；起点为 `0287e89`。
+- 当前在 `/home/afrangry/kurumi-fusion` 的 main 维护；按管理者正式交接后才合入和部署的约束执行，不改其他任务成果。
+- 本任务原工作树 `promilia-wiki-domain-planning` 和分支 `opencode/promilia-wiki-domain-planning` 已合入并清理；起点为 `0287e89`。独有忽略证据逐项哈希保留在 main 的 `test-output/promilia/`，原路径可按 `evidence-preservation.json` 的source/target前缀映射查阅，证据内容未改写。
 - 2026-12-02 主人明确：找到现有 QQ 通知渠道后冻结任务书并正式开工，自主执行到汇报。现有投递入口及只读登录检查通过；本任务书冻结为本轮执行基线，能力目标、授权和验收判据不因实现困难而降低。
 
 ### 已确定：本轮范围与二次开发
@@ -123,7 +120,10 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 第13轮18轮/34条case、16类计算自动检查及证据审计通过，208次付费请求、真实重启1次、38份结果，停止/删除核实（`m5-unified-model-13.json`、`m6-model-evidence-audit-13.json`）。补充核对原请求却发现奇特/精美卡首投把firstPanel显示48.20%/87.80%当作base.percent实际48.21%/87.75%，原自动断言仅检查期望而漏首投（`m6-model-supplemental-13.json`）。保留自动通过及补充失败两结论，M4/M5尚不认定完成。
 - 明确首投/逐次实际概率与面板显示的不同口径，补每张公开卡的首投及期望断言，可跨独立调用/batch取证，不限定一次全卡调用。相关离线222项、build、缓存数值16,959项通过（`m6-offline-22.log`、`m6-build-promilia-14.log`、`m6-numeric-cached-20.json`）；新核验在第13轮原回答拒绝两卡、第12轮原回答10卡通过（`m6-capture-helper-audit-13.json`），仅为诊断，待完整重跑。另明确自主补充的差值/百分比同样按完整精度算完展示两位。
 - M4/M5通过：固定`ffc5dfe`第14轮完整真实模型18轮/34条case、16模块代表详情、16类计算及3道独立攻略题通过，216次付费请求、真实重启1次、38份结果，sourceStable=true且停止/删除核实（`m5-unified-model-14.json`）。原始证据和补充9项复核通过，含10张卡实际首投/期望、完整条件/技能1级、方案版本/原结果续接、派生数值/换算时间及完整URL/日期（`m6-model-evidence-audit-14.json`、`m6-model-supplemental-14.json`）；不拼合旧分组，旧失败结论保留。未改动的40级方案保留初次对照摘要，模型已明确为历史口径，续接以原结果为准。
-- `ffc5dfe`全部JS/MJS离线1,096项、真实Wiki刷新独立数值16,959项、正式宿主查询和默认36场景通过（`m6-all-js-offline-13.log`、`m6-numeric-live-21.json`、`m5-unified-fixture-13.json`、`m6-default-fixtures-08.json`）；TS 70/171/29分别通过、不与重叠样本累计。两场景sourceStable=true，领域清理核实；默认6项清理仍未报告。M4/M5通知获QQ平台受理，不代表手机已读；main交接未撤回、工作副本干净且无任务验收后台，准备本地合入/同步，生产尚未启用。
+- `ffc5dfe`全部JS/MJS离线1,096项、真实Wiki刷新独立数值16,959项、正式宿主查询和默认36场景通过（`m6-all-js-offline-13.log`、`m6-numeric-live-21.json`、`m5-unified-fixture-13.json`、`m6-default-fixtures-08.json`）；TS 70/171/29分别通过、不与重叠样本累计。两场景sourceStable=true，领域清理核实；默认6项清理仍未报告。M4/M5通知获QQ平台受理，不代表手机已读；该次隔离验收结束时生产尚未启用，合入前已核实main交接未撤回、工作副本干净且无任务验收后台。
+- M6本地合入/部署版本为 `7b59df90f40f40608ef01d594e29eb7634587dfc`，与已验收`ffc5dfe`的运行代码、配置和模板完全相同。main安装/build及离线1,096项通过；干净资料目录刷新独立数值16,779项通过，为原16,959项的子集（五份额外奇波详情样本差180项），不重叠累计（`m6-main-all-js-offline.log`、`m6-main-numeric-live.json`、`m6-main-numeric-coverage.json`）。已从main同步6项批准配置差异/主人AGENTS一份，仅重启Fusion一次；策略revision25，身份名单/成员权限/原生限制/模型均未变（`m6-production-scope-audit.json`），未push。
+- 生产领域7/7核验通过：插件active、应用配置一致、主人工具及四权限可见、成员边界、分离SQLite及权限正确；1个成员已有会话已验，另2个无会话仅核配置，不冒称有效目录实测（`m6-production-domain-01.json`）。通用部署13/14通过且sourceStable=true，唯一失败为历史Cron健康；配置/人格/依赖三项自检通过，health仍失败，不能称四项全过（`m6-production-deployment-01.json`、`m6-main-health.json`）。两类生产核验均0模型/0业务调用/0消息，只证明加载与权限，不证明执行中插件代码哈希或真人QQ业务往返。
+- 1,267份独有证据共311,868,885字节已逐项哈希保留，任务树/分支正常删除、仅余main；失败临时夹具保留，未删除运行数据库/账本（`evidence-preservation.json`、`m6-worktree-cleanup-receipt.json`）。清理核查未发现任务引用；三个既有受保护基础进程的FD/CWD不可读，已核对其PAM/SnowLuma/SSH-agent身份、参数/服务路径无任务树，不冒称全部进程句柄已检查。M6通知获平台受理，文档继续待主人复核。
 
 ### 交接判据与开工状态
 
@@ -167,7 +167,8 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 ### 待确认
 
 - 真人QQ客户端显示、登录和主观答复体验需主人复核；建议先问公开资料，再要求保存一份明确条件的试算并在新会话续接。隔离回环OneBot不能代替这一层。
+- 推荐将交接已有的Cron执行/投递对账另行处理，保留历史证据；本轮不擅修旧任务。初始化JSON瞬断的根因仍未定位，后续若复现沿保留夹具与原失败继续调查，不把复跑通过写成已定位修复。
 
 ### 阻塞
 
-- M0–M5已验证，交接前置已满足；M6本地合入和生产集成尚未完成。生产历史Cron的执行失败/投递待对账沿用管理者交接遗留，不删除历史或擅改旧任务，也不能据此声称四项自检全过。
+- M0–M5通过，M6实现、本地合入、部署、领域核验及证据整理已执行；M6通用健康判据未通过，唯一现存失败为交接的历史Cron。最终四项自检仍为三过一败（`m6-final-*-check.log`、`m6-final-health.json`），总览为`test-output/promilia/m6-final-summary.json`；自主执行结束，无任务验收后台继续写入，主人复核及上述遗留不计通过。
