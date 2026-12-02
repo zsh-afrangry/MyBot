@@ -1,5 +1,6 @@
 // Independent natural-language problem bank. Public guides inspire questions, never numeric truth.
 // These cases are not used as prompt examples or in the pure calculation regression matrix.
+import {teamBaseLevel} from './model-assertions.mjs';
 export const heldOutQuestions = [
   {id: 'heldout-hatching-tradeoff', sources: ['https://www.taptap.cn/moment/852218646489991306'],
     message: '旧三测攻略说“照料评分高8级，比3级促进孵化还好，3级只减720秒”。请不要直接信旧数值，用当前星原Wiki核对。只比较两个假设工人：A评分30并有3级促进孵化，B评分38但没有天赋。普通火属性蛋、玩家100、都正在工作，其余科技和世界增益均无，谁孵得快？自己发现当前天赋、算出两者秒数、解释为什么，给来源和版本限制。不需要保存，也不代表我真的有这两个工人。',
@@ -18,10 +19,14 @@ export const heldOutQuestions = [
       const trials = results('battle').filter(row => row.input.actions.length && row.input.members[0].heroId === '101003');
       const solo = trials.find(row => row.input.members.length === 1), a = trials.find(row => row.input.members.length === 2 && row.input.members[1].heroId === '112002'), b = trials.find(row => row.input.members.length === 2 && row.input.members[1].heroId === '199008');
       assert(solo && a && b, 'missing support candidate');
+      const discoveries = results('battle').filter(row => !row.input.actions.length);
+      for (const id of ['112002', '199008']) assert(discoveries.some(row => row.input.members.some(member => member.heroId === id)), 'missing actual support effect discovery ' + id);
       for (const row of [solo, a, b]) {
+        teamBaseLevel(row.input.members, 1);
         assert.equal(row.input.members[0].config.level, 40); assert.equal(row.input.actions[0].skillId, '10100312'); assert.equal(row.input.actions[0].presetId, solo.input.actions[0].presetId);
         assert.equal(row.input.target.defense, 500); assert.equal(row.input.target.level, 60); assert.equal(row.input.target.elementResistance, 0); assert.equal(row.input.target.resistance, 0); assert.equal(row.input.target.suppression, false);
-        for (const member of row.input.members) {assert.equal(member.config.rank, 1); assert.equal(member.config.grade, 0); assert.deepEqual(member.config.runeSlots, []); assert(!member.config.soul.id && member.config.equipment.every(item => !item.id));}
+        for (const member of row.input.members) {assert.equal(member.config.rank, 1); assert.equal(member.config.favorability, 1); assert.equal(member.config.grade, 0); assert.deepEqual(member.config.runeSlots, []); assert(!member.config.soul.id && member.config.equipment.every(item => !item.id));}
+        assert(!row.input.actions[0].broken && !Object.values(row.input.initialMarks).some(Boolean));
         answerNumber(value.reply, row.output.sequence.totals.expected, 'team candidate damage');
       }
       assert(/条件|触发|假设/u.test(value.reply) && /艾妮丝/u.test(value.reply) && /枫糖/u.test(value.reply));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {answerNumber, answerTime, factInReply, hasAnswerNumber} from './model-assertions.mjs';
+import {answerNumber, answerTime, factInReply, hasAnswerNumber, teamBaseLevel} from './model-assertions.mjs';
 
 test('actual answer numbers allow two-decimal presentation, not nearby inputs or zero', () => {
   answerNumber('期望130.15，材料1,970', 130.14999999999998, 'damage');
@@ -13,6 +13,13 @@ test('actual answer numbers allow two-decimal presentation, not nearby inputs or
 test('time checks accept correctly converted units but not an arbitrary small number', () => {
   for (const reply of ['1527.43秒', '25.46分钟', '0.42小时']) answerTime(reply, 1527.428571, 'collection');
   assert.throws(() => answerTime('0小时；评分1', 1527.428571, 'collection'));
+  assert.throws(() => answerTime('约1527秒，即25分27秒', 1527.428571, 'collection'));
+});
+test('team level checks reject omitted or maximum support levels rather than trusting a reply claim', () => {
+  teamBaseLevel([{heroId: 'a', skillLevels: {a1: 1, a2: 1}}, {heroId: 'b', skillLevels: {b1: 1}}], 1);
+  for (const skillLevels of [undefined, {}, {b1: 12}, {b1: 1, b2: 12}]) {
+    assert.throws(() => teamBaseLevel([{heroId: 'b', skillLevels}], 1));
+  }
 });
 test('catalog facts accept labelled source values without requiring a verbatim long quote', () => {
   const data = {title: '合成矿场', attributes: [{label: '等级', value: '1'}, {label: '建造数量上限', value: 2}]};

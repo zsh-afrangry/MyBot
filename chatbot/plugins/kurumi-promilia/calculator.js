@@ -6,7 +6,7 @@ import {capture, connectionForce, training} from './probability.js';
 import {production, collection, collectionFacilities} from './production.js';
 import {progressionCost, progressionDefaults, mergeCosts, sourceBudget} from './progression.js';
 import {ranch} from './ranch.js';
-import {skillActions} from './skills.js';
+import {baseSkillLevels, effectiveSkillLevels, skillActions} from './skills.js';
 import {battleEffects, damagePanel} from './buffs.js';
 import {damageSequence, ELEMENTS} from './damage.js';
 import {resetCalendar} from './calendar.js';
@@ -154,7 +154,7 @@ export async function calculate(service, args, options = {}) {
       }
     } else if (args.operation === 'skills') {
       const {detail, panel} = await hero(input.heroId, input.config), rules = await resource('grade-rules');
-      normalizedInput = {skillLevels: {}, selection: {}, ...input, config: panel.config};
+      normalizedInput = {selection: {}, ...input, skillLevels: baseSkillLevels(detail, input.skillLevels), config: panel.config};
       output = skillActions(detail, panel.config, normalizedInput.skillLevels, rules, normalizedInput.selection);
       if (!output.presets.length) fail('unknown_preset');
     } else if (args.operation === 'battle') {
@@ -163,7 +163,9 @@ export async function calculate(service, args, options = {}) {
       for (const [index, member] of input.members.entries()) {
         if (index > 0 && member.config?.equipment?.some(row => row.id)) fail('support_equipment_not_modeled');
         if (index === 0 && (member.setId || member.secondSetId || member.setPieces) || member.secondSetId && (!member.setId || member.setPieces !== 2 || member.secondSetId === member.setId) || member.setPieces && !member.setId) fail('invalid_input');
-        const {detail, panel} = await hero(member.heroId, member.config); members.push({...member, detail, panel});
+        const {detail, panel} = await hero(member.heroId, member.config);
+        members.push({...member, detail, panel, skillLevels: baseSkillLevels(detail, member.skillLevels, index === 0),
+          defaultedSkills: detail.skills.filter(skill => member.skillLevels?.[skill.id] === undefined).map(skill => skill.id)});
       }
       const [model, gradeRules, damageRules] = await Promise.all([resource('hero-loadout'), resource('grade-rules'), resource('damage-rules')]);
       const effects = battleEffects(model, members);
@@ -191,9 +193,10 @@ export async function calculate(service, args, options = {}) {
       normalizedInput = {actions: [], initialMarks: {}, impacts: true, ...input, members: members.map(member => ({heroId: member.heroId, config: member.panel.config, skillLevels: member.skillLevels ?? {}, effectStacks: member.effectStacks ?? {},
         ...(member.setId ? {setId: member.setId, setPieces: member.setPieces ?? 4} : {}), ...(member.secondSetId ? {secondSetId: member.secondSetId} : {})})),
         enabledSeries, target: {defense: 500, level: 60, elementResistance: 0, resistance: 0, suppression: false, pursuitStacks: 0, ...input.target}};
-      output = {panels: members.map(member => member.panel), effects, enabledSeries, actions,
+      output = {panels: members.map(member => member.panel), memberSkillLevels: members.map((member, index) => ({heroId: member.heroId, role: index === 0 ? 'primary' : 'support',
+        base: member.skillLevels, effective: effectiveSkillLevels(member.detail, member.panel.config, member.skillLevels, index === 0), defaultedSkills: member.defaultedSkills})), effects, enabledSeries, actions,
         sequence: damageSequence(actions, damagePanel(primary.panel), effects.buffs, effects.sources, normalizedInput.target, damageRules, enabledSeries, normalizedInput.initialMarks, normalizedInput.impacts),
-        notice: '同版Wiki盾前估算。对比与保存的伤害用sequence.totals（逐命中round-to-even后汇总）；parts[].unrounded是舍入诊断，不能替代汇总或与其混比。保留两位小数展示。条件按启用目录试算，不代表已触发或实际账号；未核实元素、分段或定弦分支拒绝结算，不证明游戏全部机制。'};
+        notice: '同版Wiki盾前估算。memberSkillLevels列明各成员实际基础/有效技能级；辅助省略项取资料最高级，不等于基础1级，低练度须显式指定后重算。对比与保存的伤害用sequence.totals（逐命中round-to-even后汇总）；parts[].unrounded是舍入诊断，不能替代汇总或与其混比。保留两位小数展示。条件按启用目录试算，不代表已触发或实际账号；未核实元素、分段或定弦分支拒绝结算，不证明游戏全部机制。'};
     }
     if (output === undefined) fail('unknown_operation');
     items.push(finiteOutput({input: canonical(normalizedInput), output}));

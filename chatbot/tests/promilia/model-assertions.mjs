@@ -13,6 +13,13 @@ export function answerTime(reply, seconds, label) {
   assert(seconds > 0 && [seconds, seconds / 60, seconds / 3600].some(value => hasAnswerNumber(reply, value)),
     'answer missing actual ' + label + '=' + seconds + ' seconds (or minutes/hours)');
 }
+export function teamBaseLevel(members, level) {
+  assert(Array.isArray(members) && members.length, 'no normalized team');
+  for (const member of members) {
+    const values = Object.values(member.skillLevels ?? {});
+    assert(values.length && values.every(value => value === level), 'team member ' + member.heroId + ' does not use requested base skill level ' + level);
+  }
+}
 
 const cleanText = value => value.normalize('NFKC').replace(/<[^>]*>/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
 export function factInReply(data, reply, title) {

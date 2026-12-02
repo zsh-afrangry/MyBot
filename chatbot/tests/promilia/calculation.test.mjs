@@ -11,7 +11,7 @@ import {sourceBudget} from '../../plugins/kurumi-promilia/progression.js';
 import {battleEffects, damagePanel} from '../../plugins/kurumi-promilia/buffs.js';
 import {damageSequence, damageHit} from '../../plugins/kurumi-promilia/damage.js';
 import {resetCalendar} from '../../plugins/kurumi-promilia/calendar.js';
-import {effectiveSkillLevels} from '../../plugins/kurumi-promilia/skills.js';
+import {baseSkillLevels, effectiveSkillLevels} from '../../plugins/kurumi-promilia/skills.js';
 import {calculate} from '../../plugins/kurumi-promilia/calculator.js';
 import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {validateShape, OPERATIONS} from '../../plugins/kurumi-promilia/calculation-contracts.js';
@@ -101,6 +101,7 @@ test('mark consumption and timed effects apply to later hits, expire, and unknow
 test('primary and support skill defaults and rounded damage totals keep their distinct meanings', () => {
   const {detail} = tinyHero(), config = {rank: 1, runeSlots: [1]};
   detail.skills[0].levels.push({level: 2}, {level: 3}, {level: 4});
+  assert.deepEqual(baseSkillLevels(detail), {s: 1}); assert.deepEqual(baseSkillLevels(detail, {}, false), {s: 4});
   assert.deepEqual(effectiveSkillLevels(detail, config), {s: 3});
   assert.deepEqual(effectiveSkillLevels(detail, config, {}, false), {s: 4});
   assert.deepEqual(effectiveSkillLevels(detail, config, {s: 1}, false), {s: 1});
@@ -164,4 +165,18 @@ test('result references distinguish same-URL data partitions and reject changed 
   await assert.rejects(reuse(), {code: 'result_source_changed'}); partition.rawSha256 = oldRaw;
   const legacy = {...first, sources: first.sources.map(({sourceKey, ...row}) => row)};
   await assert.rejects(calculate(service, {operation: 'battle', input: {$result: 'stored', path: '/input'}}, {getResult: () => legacy}), {code: 'result_source_changed'});
+});
+test('battle persists resolved base skills and exposes primary star gains separately from support defaults', async () => {
+  const {detail, model} = tinyHero(); detail.skills[0].levels.push({level: 2, description: ''}, {level: 3, description: ''}, {level: 4, description: ''});
+  const support = {...detail, id: 'other', numeric: {...detail.numeric, id: 'other'}}; model.heroes.other = model.heroes.h;
+  const data = {h: detail, other: support, 'hero-loadout': model, 'grade-rules': {gb: [], HQ: {}}, 'damage-rules': rules};
+  const service = {async target(target) {const key = target.resource ?? target.id; return {data: data[key], hash: digest(data[key]), sourceKey: key, stale: false, url: 'https://promilia.wiki/' + key, checkedAt: 'synthetic', retrievedAt: 'synthetic'};}};
+  const request = {operation: 'battle', input: {members: [{heroId: 'h', config: {runeSlots: [1]}}, {heroId: 'other', config: {runeSlots: [1]}}]}};
+  const first = await calculate(service, request);
+  assert.deepEqual(first.input.members.map(row => row.skillLevels), [{s: 1}, {s: 4}]);
+  assert.deepEqual(first.output.memberSkillLevels.map(({base, effective}) => ({base, effective})), [{base: {s: 1}, effective: {s: 3}}, {base: {s: 4}, effective: {s: 4}}]);
+  assert.deepEqual(first.output.memberSkillLevels[1].defaultedSkills, ['s']);
+  request.input.members[1].skillLevels = {s: 1};
+  const low = await calculate(service, request); assert.deepEqual(low.input.members[1].skillLevels, {s: 1}); assert.deepEqual(low.output.memberSkillLevels[1].effective, {s: 1});
+  assert.deepEqual(low.output.memberSkillLevels[1].defaultedSkills, []);
 });

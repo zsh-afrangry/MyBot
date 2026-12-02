@@ -3,11 +3,14 @@ import {fail, integer, keysOnly} from './policy.js';
 import {ELEMENTS} from './damage.js';
 const allElements = ['无', ...ELEMENTS], damageKinds = [1, 2, 3, 4, 6, 7], bases = ['ATK', 'DEF', 'MAXHP'];
 const digit = value => '一二三四五六七八九十'.indexOf(value) + 1 || Number(value);
-export function effectiveSkillLevels(detail, config, requested = {}, primary = true) {
-  const levels = {};
+export function baseSkillLevels(detail, requested = {}, primary = true) {
   for (const [id, level] of Object.entries(requested)) {const skill = detail.skills.find(row => row.id === id); if (!skill) fail('unknown_skill'); integer(level, 1, skill.levels.at(-1).level);}
+  return Object.fromEntries(detail.skills.map(skill => [skill.id, requested[skill.id] ?? (primary ? 1 : skill.levels.at(-1)?.level || 1)]));
+}
+export function effectiveSkillLevels(detail, config, requested = {}, primary = true) {
+  const levels = baseSkillLevels(detail, requested, primary);
   detail.skills.forEach(skill => {
-    const base = requested[skill.id] ?? (primary ? 1 : skill.levels.at(-1)?.level || 1);
+    const base = levels[skill.id];
     const index = detail.numeric.skills.findIndex(row => row.id === skill.id); let gain = 0;
     if (primary) for (const rank of detail.numeric.ranks.filter(row => row.rank <= config.rank)) for (const rune of rank.runes) if (rank.rank < config.rank || config.runeSlots.includes(rune.slot)) gain += Number(rune.skill[String(index)] || 0);
     levels[skill.id] = Math.min(skill.levels.at(-1)?.level || base, base + gain);

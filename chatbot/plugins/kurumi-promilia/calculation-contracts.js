@@ -63,7 +63,7 @@ export const OPERATIONS = {
   battle: operation('完整队伍增益目录、行动序列、印记及时序伤害／收益比较', o({members: a(o({heroId: id, config: HERO_CONFIG, skillLevels: map(i(1, 100), 20), effectStacks: map(n(0, 100), 200),
     setId: id, secondSetId: id, setPieces: e(2, 4)}, ['heroId']), 4, {min: 1}), actions: a(ACTION, 100), enabledSeries: a(s(), 300), disabledSeries: a(s(), 300), initialMarks: marks,
     target: o({enemyId: id, defense: n(), level: i(1), elementResistance: n(-100, 1e6), resistance: n(-100, 1e6), suppression: b, pursuitStacks: i(0, 6), allowTemplateFallback: b}), impacts: b}, ['members']),
-    'panels、effects.buffs/series、enabledSeries、sequence.rows/totals/seriesImpacts；伤害汇总用sequence.totals，parts[].unrounded只用于舍入诊断', ['hero-loadout', 'hero详情', 'grade-rules', 'damage-rules'],
+    'panels、memberSkillLevels[].base/effective/defaultedSkills、effects.buffs/series、enabledSeries、sequence.rows/totals/seriesImpacts；伤害汇总用sequence.totals，parts[].unrounded只用于舍入诊断', ['hero-loadout', 'hero详情', 'grade-rules', 'damage-rules'],
     '主输出members[0]，其余为辅助且无普通装备，用setId/setPieces选择辅助套装。主输出基础技能默认1并加已开星赐等级；辅助省略skillLevels的技能取资料最高级，不叠加星赐，低练度须显式指定。actions省略只发现效果目录。行动二选一：skillId+presetId或manual，后者为显式试算。默认目标防御500/Lv60/抗性0/无压制，默认启用非defaultOff效果（乐观条件）；正式比较建议明确enabledSeries。百分数100=100%，印记0–5，伤害仅盾前参考。'),
 };
 export function validateShape(schema, value, path = '') {
