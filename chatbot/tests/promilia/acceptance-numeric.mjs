@@ -99,6 +99,24 @@ try {
     await assert.rejects(service.query({action: 'calculate', operation: name, batch: Array(21).fill(inputs[name])}, context), {code: 'invalid_input'});
     report.cases.push({name: 'invalid-batch:' + name, passed: true});
   }
+  const enemy = get('details_enemy_300032').enemyStats;
+  for (const level of [1, enemy.maxLevel]) for (const players of [1, 2, 3]) for (const preset of [undefined, ...enemy.presets]) {
+    const input = {enemyId: '300032', level, players, ...(preset ? {presetId: preset.id} : {})};
+    const result = await service.query({action: 'calculate', operation: 'enemy_stats', input, fields: ['/output']}, context);
+    const stored = service.plans.getResult(actor.key, result.resultId), row = enemy.levels.find(row => row.level === level);
+    const expected = Object.fromEntries([['attack', '1'], ['defense', '3'], ['hp', '5'], ['weaknessPoint', '201']].map(([key, id]) => [key, baseline.enemy.stat(row[key], preset, players, id)]));
+    check(`formal-enemy:${level}:${players}:${preset?.id ?? 'none'}`, Object.fromEntries(Object.keys(expected).map(key => [key, stored.output[key]])), expected, input);
+    check(`formal-enemy-input:${level}:${players}:${preset?.id ?? 'none'}`, stored.input, input, input);
+  }
+  const calendar = rules('reset-calendar');
+  for (const period of ['daily', 'weekly', 'monthly']) for (const firstMonthSkip of [undefined, false, true]) {
+    const input = {at: new Date(calendar.a7.firstSkippedResetAt - 1000).toISOString(), period, ...(firstMonthSkip === undefined ? {} : {firstMonthSkip})};
+    const result = await service.query({action: 'calculate', operation: 'reset', input, fields: ['/output']}, context);
+    const stored = service.plans.getResult(actor.key, result.resultId), enabled = firstMonthSkip ?? false;
+    const next = period === 'daily' ? baseline.load(50571).HA(new Date(input.at)) : baseline.load(51765).Kq(Date.parse(input.at), period, period === 'weekly' ? calendar.oI : calendar.a7, enabled).nextReset;
+    check(`formal-calendar:${period}:${firstMonthSkip ?? 'default'}`, {nextReset: stored.output.nextReset, inputFlag: stored.input.firstMonthSkip, outputFlag: stored.output.firstMonthSkip, status: stored.output.firstMonthSkipStatus},
+      {nextReset: next, inputFlag: enabled, outputFlag: enabled, status: enabled ? '开启' : '关闭'}, input);
+  }
   const levels = Object.fromEntries(heroes[0].skills.map(row => [row.id, 1]));
   const skillResult = await service.query({action: 'calculate', operation: 'skills', input: {heroId: heroes[0].id, skillLevels: levels}, fields: ['/output/effectiveLevels']}, context);
   const skill = service.plans.getResult(actor.key, skillResult.resultId).output.presets.find(row => row.usable && row.components.length);
@@ -111,7 +129,13 @@ try {
   check('formal-battle-reference-partitions', reusedFight.value['/output/sequence/totals'], actualFight.sequence.totals, {resultId: fight.resultId});
   const nativeEffects = baseline.load(43201).__test.ui(get('hero-loadout'), Object.fromEntries(heroes.map(row => [row.id, row])), {members: soulMembers.map((member, index) => ({hero: member.heroId, selection: actualFight.panels[index].config, skillLevels: member.skillLevels, effectStacks: member.effectStacks})), buffs: [], disabledSeries: [], optedInSeries: []});
   check('formal-team-damage', actualFight.sequence.totals, baseline.load(43201).__test.W(actualFight.actions, damagePanel(actualFight.panels[0]), nativeEffects.buffs, nativeEffects.sources, fightStored.input.target, actualFight.enabledSeries, fightStored.input.initialMarks).totals, fightStored.input);
+  const highTargetFight = await service.query({action: 'calculate', operation: 'battle', input: {...fightStored.input, target: {...fightStored.input.target, level: 110, suppression: true}}, fields: ['/output/sequence/totals']}, context);
+  const highStored = service.plans.getResult(actor.key, highTargetFight.resultId);
+  check('formal-team-target-110', highStored.output.sequence.totals, baseline.load(43201).__test.W(highStored.output.actions, damagePanel(highStored.output.panels[0]), nativeEffects.buffs, nativeEffects.sources, highStored.input.target, highStored.output.enabledSeries, highStored.input.initialMarks).totals, highStored.input);
   const bad = [
+    ['enemy_stats', {enemyId: '300032', level: enemy.maxLevel + 1}, 'invalid_input'],
+    ['enemy_stats', {enemyId: '300032', presetId: 'dungeon:missing:wave:1'}, 'unknown_preset'],
+    ['enemy_stats', {enemyId: '300032', presetId: ''}, 'unknown_preset'],
     ['hero_stats', {heroId: heroes[0].id, config: {equipment: [{id: 'nonexistent'}, {id: ''}, {id: ''}, {id: ''}, {id: ''}]}}, 'invalid_equipment_slot'],
     ['pet_stats', {petId: '500258', config: {pulseCount: 100}}, 'invalid_input'],
     ['pet_stats', {petId: '500258', config: {potentials: {notAnAttribute: 3}}}, 'invalid_potential'],

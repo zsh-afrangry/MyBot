@@ -15,6 +15,6 @@ export function resetCalendar(rules, {at, period = 'daily', firstMonthSkip = fal
   if (next === skipped) next = shiftMonth(next, 1);
   let previous = period === 'daily' ? next - day : period === 'weekly' ? next - 7 * day : shiftMonth(next, -1);
   if (previous === skipped) previous = shiftMonth(previous, -1);
-  return {at: new Date(now).toISOString(), period, timezone: rules.sg, nextReset: next, nextResetAt: new Date(next).toISOString(), cycleKey: new Date(previous).toISOString(),
+  return {at: new Date(now).toISOString(), period, timezone: rules.sg, firstMonthSkip, firstMonthSkipStatus: firstMonthSkip ? '开启' : '关闭', nextReset: next, nextResetAt: new Date(next).toISOString(), cycleKey: new Date(previous).toISOString(),
     secondsUntilReset: (next - now) / 1000, notice: '同版Wiki国服配置日历，不读取购买记录或账号剩余次数；首月跳过规则仅在明确选择时计入。'};
 }

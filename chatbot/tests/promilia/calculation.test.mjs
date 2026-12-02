@@ -59,6 +59,25 @@ test('enemy preset multiplayer float32 correction, break clamps and counter mini
   assert.equal(counterPreview(rules, {maxStance: 0}).estimatedDeduction, 0);
   assert.throws(() => counterPreview(rules, {heroId: 'unknown'}), {code: 'unknown_counter'});
 });
+test('formal enemy inputs accept composite preset IDs and Lv110 but still enforce exact membership and dataset bounds', async t => {
+  const h = setup(t), detail = h.data.details['enemy:1'];
+  detail.enemyStats = {maxLevel: 110, levels: [{level: 110, attack: 100, defense: 200, hp: 1000, weaknessPoint: 100}],
+    presets: [{id: 'dungeon:1:wave:0', attributes: [{id: '5', raw: 15000}], multiplayer: [{players: 3, attributes: [{id: '5', raw: 20000}]}]},
+      {id: 'world:100:1:1', attributes: [], multiplayer: []}]};
+  const request = {action: 'calculate', operation: 'enemy_stats', input: {enemyId: '1', level: 110, presetId: 'dungeon:1:wave:0', players: 3}};
+  const first = await h.service.query(request, {actor});
+  assert.equal(first.value.output.hp, 3000); assert.deepEqual(first.value.input, request.input);
+  assert.equal((await h.service.query({...request, input: {...request.input, presetId: 'world:100:1:1'}}, {actor})).value.output.hp, 1000);
+  for (const presetId of ['', 'dungeon:missing:wave:0', '../escape'])
+    await assert.rejects(h.service.query({...request, input: {...request.input, presetId}}, {actor}), {code: 'unknown_preset'});
+  for (const input of [{...request.input, level: 111}, {...request.input, players: 4}, {...request.input, presetId: 'x'.repeat(161)}])
+    await assert.rejects(h.service.query({...request, input}, {actor}), {code: 'invalid_input'});
+  assert.equal(h.calls.filter(row => row.kind === 'detail').length, 1);
+  const smaller = {...detail.enemyStats, maxLevel: 100};
+  assert.throws(() => enemyStats(smaller, {level: 110}), {code: 'invalid_input'});
+  assert.doesNotThrow(() => validateShape(OPERATIONS.battle.input, {members: [{heroId: '1'}], target: {level: 110}}));
+  assert.throws(() => validateShape(OPERATIONS.battle.input, {members: [{heroId: '1'}], target: {level: 111}}), {code: 'invalid_input'});
+});
 test('production matching, locked technologies, unsupported algorithms and minimum seconds are explicit', () => {
   const model = productionModel(), effect = (id, value, conditions = []) => ({id, name: id, effects: [{buffId: '1', params: [value], conditions}]});
   model.technology = [{...effect('locked', 1000), requiredPlayerLevel: 50}];
@@ -118,6 +137,19 @@ test('calendar uses strict future resets, leap months and explicit timezone rath
   assert.equal(resetCalendar(rules, {at: '2026-12-01T04:00:00+08:00'}).nextResetAt, '2026-12-01T20:00:00.000Z');
   assert.equal(resetCalendar(rules, {at: '2028-02-29T04:00:00+08:00', period: 'monthly'}).nextResetAt, '2028-02-29T20:00:00.000Z');
   assert.throws(() => resetCalendar(rules, {at: '2026-12-01'}), {code: 'invalid_input'});
+});
+test('formal reset preserves default/off/on switches in input and output without natural-language reinterpretation', async t => {
+  const rules = {Tl: '3217420', sg: 'Asia/Shanghai', ej: {hour: 4}, oI: {day: 1, hour: 4}, a7: {day: 1, hour: 4, firstSkippedResetAt: Date.parse('2026-11-30T20:00:00Z')}};
+  const h = setup(t, {read: async () => ({status: 200, data: 'JSON.parse(' + JSON.stringify(JSON.stringify(rules)) + ')'})});
+  for (const firstMonthSkip of [undefined, false, true]) {
+    const result = await h.service.query({action: 'calculate', operation: 'reset', input: {at: '2026-11-30T19:59:59Z', period: 'monthly', ...(firstMonthSkip === undefined ? {} : {firstMonthSkip})}}, {actor});
+    const stored = h.service.plans.getResult(actor.key, result.resultId), enabled = firstMonthSkip ?? false;
+    assert.equal(stored.input.firstMonthSkip, enabled); assert.equal(stored.output.firstMonthSkip, enabled);
+    assert.equal(stored.output.firstMonthSkipStatus, enabled ? '开启' : '关闭');
+    assert.equal(stored.output.nextResetAt, enabled ? '2026-12-31T20:00:00.000Z' : '2026-11-30T20:00:00.000Z');
+  }
+  for (const firstMonthSkip of ['false', 0, null])
+    await assert.rejects(h.service.query({action: 'calculate', operation: 'reset', input: {at: '2026-11-30T19:59:59Z', firstMonthSkip}}, {actor}), {code: 'invalid_input'});
 });
 test('all operation contracts reject nested unknown keys, coercion, NaN, excessive arrays and wrong types', () => {
   for (const contract of Object.values(OPERATIONS)) assert.throws(() => validateShape(contract.input, {injected: true}), {code: 'invalid_input'});

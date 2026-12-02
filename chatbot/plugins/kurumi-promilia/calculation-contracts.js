@@ -35,12 +35,12 @@ const ACTION = o({skillId: id, presetId: s(), bonded: b, stageCount: i(1, 10), s
 const operation = (purpose, input, output, sources, limits) => ({purpose, input, output, sources, limits});
 export const OPERATIONS = {
   reset: operation('国服每日／每周／每月重置日历', o({at: s(), period: e('daily', 'weekly', 'monthly'), firstMonthSkip: b}, ['at']),
-    'nextResetAt/cycleKey为UTC ISO时间；timezone=Asia/Shanghai；secondsUntilReset为秒', ['reset-calendar'], 'at必填带时区ISO时刻；默认daily，首月跳过默认false。只计算日历，不读取购买次数。'),
+    'nextResetAt/cycleKey为UTC ISO时间；timezone=Asia/Shanghai；secondsUntilReset为秒；firstMonthSkip/firstMonthSkipStatus列明实际开关', ['reset-calendar'], 'at必填带时区ISO时刻；默认daily。firstMonthSkip=true开启“跳过首月重置”，false关闭此功能，默认false；不是“是否执行首月重置”。只计算日历，不读取购买次数。'),
   hero_stats: operation('角色配装面板、黑绿字、词条与套装', o({heroId: id, config: HERO_CONFIG}, ['heroId']),
     'rows属性原始单位（ratio属性100=1%）；raw、skills、sets、config与warnings', ['hero-loadout', 'hero详情/numeric'], '默认Lv1/临阶1/定弦0/无装备；临阶最低等级不满足返回显式试算警告。'),
   equipment_stats: operation('单件装备等级／品质／职业匹配面板', o({equipmentId: id, level: i(0), quality: i(1, 20), profession: s()}, ['equipmentId']), 'main[]原始属性值', ['hero-loadout'], '默认等级0、品质1、无职业匹配。星级技能在hero_stats计算。'),
   pet_stats: operation('奇波战斗／竞技场面板、资质与牵绊继承', o({petId: id, config: PET_CONFIG}, ['petId']), 'attributes、qualification、crown、inherited、config', ['pet-attribute-model', 'pet详情'], '默认战斗Lv1、潜能3、无因子／源脉／继承；竞技场仅本地预览；因子最多8个且不重复（同版面板8槽，非完整遗传合法性判定）。'),
-  enemy_stats: operation('敌人等级、预设与多人修正', o({enemyId: id, level: i(1), presetId: id, players: i(1, 3)}, ['enemyId']), 'attack/defense/hp/weaknessPoint、correctionRaw', ['enemy详情/enemyStats'], '默认Lv1、单人、无预设；只使用已联接的预设。'),
+  enemy_stats: operation('敌人等级、预设与多人修正', o({enemyId: id, level: i(1, 110), presetId: s(), players: i(1, 3)}, ['enemyId']), 'attack/defense/hp/weaknessPoint、correctionRaw', ['enemy详情/enemyStats'], '默认Lv1、单人、无预设；等级不得超过该敌人的maxLevel，只使用该详情presets中已联接的完整预设ID（含冒号）。'),
   break: operation('破韧扣槽与剩余槽预览', o({breakPercent: n(0, 1e6), breakValue: n(), tagBonusPercent: n(-100, 1e6), targetWeaknessPercent: n(0, 1e6), targetElementWeaknessPercent: n(0, 1e6), suppressionEnabled: b,
     levelDeficit: i(0, 110), minClamp: n(-1), maxClamp: n(-1), currentRemainingStance: nullable(n())}), 'rawDeduction、estimatedDeduction、remainingStancePreview', ['break-rules'], '百分数为100=100%；默认0基础、目标倍率100%、无压制、无夹取；按同版round-to-even，服务器剩余槽为准。'),
   counter: operation('专属反制扣槽估算', o({heroId: id, tier: e('standard', 'specialized'), maxStance: n(), absorptionMultiplier: n(0, 1e6)}), 'ratioRaw、estimatedDeduction、normalLevelSuppressionApplied=false', ['break-rules'], '默认standard档及模型referenceMaxStance；有heroId按该角色已核档位，未知角色拒绝。'),
@@ -62,7 +62,7 @@ export const OPERATIONS = {
     'effectiveLevels、presets[].id/usable/components/action/notes', ['hero详情', 'grade-rules'], 'config默认hero_stats；基础技能默认1，先加已开星赐等级再封顶；usable=false不能计算。需要presetId时先获取此目录，不猜预设ID。'),
   battle: operation('完整队伍增益目录、行动序列、印记及时序伤害／收益比较', o({members: a(o({heroId: id, config: HERO_CONFIG, skillLevels: map(i(1, 100), 20), effectStacks: map(n(0, 100), 200),
     setId: id, secondSetId: id, setPieces: e(2, 4)}, ['heroId']), 4, {min: 1}), actions: a(ACTION, 100), enabledSeries: a(s(), 300), disabledSeries: a(s(), 300), initialMarks: marks,
-    target: o({enemyId: id, defense: n(), level: i(1), elementResistance: n(-100, 1e6), resistance: n(-100, 1e6), suppression: b, pursuitStacks: i(0, 6), allowTemplateFallback: b}), impacts: b}, ['members']),
+    target: o({enemyId: id, defense: n(), level: i(1, 110), elementResistance: n(-100, 1e6), resistance: n(-100, 1e6), suppression: b, pursuitStacks: i(0, 6), allowTemplateFallback: b}), impacts: b}, ['members']),
     'panels、memberSkillLevels[].base/effective/defaultedSkills、effects.buffs/series、enabledSeries、sequence.rows/totals/seriesImpacts；伤害汇总用sequence.totals，parts[].unrounded只用于舍入诊断', ['hero-loadout', 'hero详情', 'grade-rules', 'damage-rules'],
     '主输出members[0]，其余为辅助且无普通装备，用setId/setPieces选择辅助套装。主输出基础技能默认1并加已开星赐等级；辅助省略skillLevels的技能取资料最高级，不叠加星赐，低练度须显式指定。actions省略只发现效果目录。行动二选一：skillId+presetId或manual，后者为显式试算。默认目标防御500/Lv60/抗性0/无压制，默认启用非defaultOff效果（乐观条件）；正式比较建议明确enabledSeries。百分数100=100%，印记0–5，伤害仅盾前参考。'),
 };

@@ -175,7 +175,7 @@ export function petStats(numeric, species, model, pulses, input = {}) {
 export function enemyStats(data, {level = 1, presetId, players = 1} = {}) {
   integer(level, 1, data.maxLevel); integer(players, 1, 3);
   const row = data.levels.find(item => item.level === level); if (!row) fail('model_data_missing');
-  const preset = presetId ? data.presets.find(item => item.id === presetId) : null; if (presetId && !preset) fail('unknown_preset');
+  const preset = presetId === undefined ? null : data.presets.find(item => item.id === presetId); if (presetId !== undefined && !preset) fail('unknown_preset');
   const factors = {};
   const adjusted = (key, id) => {
     const raw = preset?.attributes.find(item => item.id === id)?.raw ?? 10000;

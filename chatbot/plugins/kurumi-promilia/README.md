@@ -7,7 +7,7 @@
 1. `discover` 看模块和计算目录；`discover topic=usage|query|plans` 按需学规则，`discover operation=<名称>` 看该计算输入结构、单位、默认值与限制。
 2. `search query=<关键词>` 查跨模块索引，已知模块可加 `module` 查目录，解析真实 ID，歧义读候选再澄清。`schema target={module,id}` 查看结构，`read` 用同一 target 与 JSON Pointer 的 `path/fields` 只取必要数据。
 3. 形成目标、约束、假设和少量有理由的候选；先排除不合法状态，再试算、比较并据收益调整。不穷举全配装，不把启发式候选称为全局最优。
-4. `calculate` 的 `input` 与 `batch` 二选一。普通 batch 最多20个同类候选；battle最多5、progression最多10。模型与来源哈希、规范化输入及完整输出保存在私有结果中。
+4. `calculate` 的 `input` 与 `batch` 二选一。普通 batch 最多20个同类候选；battle最多5、progression最多10。模型与来源哈希、规范化输入及完整输出保存在私有结果中。回答或保存前逐项核对规范化输入是否符合原请求，不符先纠正重算；布尔true是该字段所命名功能开启，false是关闭，字段含否定语义时也不倒置。
 5. 结果太大时返回 `needs_projection` 和 `resultId`；用 `schema resultId=...` 查结构、`result resultId=... path=... fields=[...]` 续读，不能把未返回字段当0。数组续页保持原参数及 `nextCursor`；资料变化重新第一页。
 6. 答案区分来源事实、计算、推断与未知，保留日期、模型版本、数据来源和关键假设；数值按两位小数四舍五入，时间可换算秒/分/时但换算后也保留两位，不截成整秒。不把试算库存、增益开启或推荐配装当成已观测账号状态。
 
