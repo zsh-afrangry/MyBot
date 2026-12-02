@@ -119,6 +119,16 @@ try {
     const expected = captureData.forceModel.initial + captureData.forceModel.levels.find(row => row.level === level).cumulative + (level >= talent.requiredLevel ? talent.gain : 0);
     check('formal-force-talent:' + talent.id + ':' + level, service.plans.getResult(actor.key, result.resultId).output.total, expected, input);
   }
+  const productionData = get('pet-production'), hatchingProfile = productionData.profiles.find(row => row.id === 'hatching');
+  const hatchingTalents = [null, ...productionData.talents.filter(row => hatchingProfile.laborIds.includes(row.laborId))];
+  for (const score of [1, 50, 100]) for (const working of [true, false]) for (const talent of hatchingTalents) for (const baseSeconds of [undefined, null]) {
+    const input = {profileId: 'hatching', score, working, talentIds: talent ? [talent.id] : [], ...(baseSeconds === undefined ? {} : {baseSeconds})};
+    const result = await service.query({action: 'calculate', operation: 'production', input}, context), stored = service.plans.getResult(actor.key, result.resultId);
+    const expected = baseline.load(49852).eT(productionData, score, stored.input.conditions, working && talent ? [talent] : [], working);
+    const projection = value => Object.fromEntries(['baseSeconds', 'minimumSeconds', 'finalSeconds', 'beforeFloor', 'percentReduction', 'scoreReduction', 'fixedSeconds'].map(key => [key, value[key]]));
+    check(`formal-hatching:${score}:${working}:${talent?.id ?? 'none'}:${baseSeconds === undefined ? 'default' : 'null'}`, projection(stored.output), projection(expected), input);
+    assert.equal(stored.input.baseSeconds, null);
+  }
   const enemy = get('details_enemy_300032').enemyStats;
   for (const level of [1, enemy.maxLevel]) for (const players of [1, 2, 3]) for (const preset of [undefined, ...enemy.presets]) {
     const input = {enemyId: '300032', level, players, ...(preset ? {presetId: preset.id} : {})};
@@ -165,6 +175,7 @@ try {
     ['pet_stats', {petId: '500258', config: {pulseCount: 100}}, 'invalid_input'],
     ['pet_stats', {petId: '500258', config: {potentials: {notAnAttribute: 3}}}, 'invalid_potential'],
     ['production', {profileId: 'hatching', talentIds: ['missing']}, 'unknown_production_effect'],
+    ...[0, 1, productionData.hatching.baseSeconds, productionData.hatching.baseSeconds + 1].map(baseSeconds => ['production', {profileId: 'hatching', baseSeconds}, 'hatching_base_seconds_fixed']),
     ['progression', {...inputs.progression, config: {staminaSources: ['missing']}}, 'unknown_stamina_source'],
     ['progression', {...inputs.progression, choices: {'3:1': 'missing'}}, 'unknown_material_source'],
     ['progression', {targets: [{...inputs.progression.targets[0], choices: {missing: 'missing'}}]}, 'invalid_material_choice'],

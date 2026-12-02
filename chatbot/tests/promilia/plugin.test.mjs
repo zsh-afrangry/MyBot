@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createPromiliaPlugin, PROMILIA_TOOL} from '../../plugins/kurumi-promilia/index.js';
 import {OWNER_PERMISSIONS, SHARED_PERMISSIONS, toolPermission} from '../../packages/access-control/index.js';
+import {PromiliaError} from '../../plugins/kurumi-promilia/policy.js';
 import {ownerPolicy, memberRow, context} from '../access-control/fixtures.mjs';
 function register(service) {
   const policy = ownerPolicy(); policy.subjects.push(memberRow());
@@ -33,5 +34,8 @@ test('untrusted content wrapper, sanitized errors, cancelled context and real ho
   for (const fn of h.hooks.get('before_tool_call')) fn({toolName: 'dispatch_action', params: {id: 'kurumi_promilia'}, toolCallId: 'second'}, {sessionKey: h.ctx.sessionKey, sessionId: h.ctx.sessionId, runId: 'host-run'});
   await h.tool().execute('second', {action: 'discover'}); assert.equal(observed[1].runId, 'host-run');
   service.query = async () => {throw Error('SECRET-ERROR');}; assert(!JSON.stringify(await h.tool().execute('third', {action: 'discover'})).includes('SECRET-ERROR'));
+  service.query = async () => {throw new PromiliaError('hatching_base_seconds_fixed');};
+  const fixedBase = JSON.parse((await h.tool().execute('fixed-base', {action: 'calculate', operation: 'production'})).content[0].text);
+  assert.equal(fixedBase.error.code, 'hatching_base_seconds_fixed'); assert.match(fixedBase.error.message, /省略baseSeconds或传null/u);
   const controller = new AbortController(); controller.abort(); assert.equal(JSON.parse((await h.tool().execute('last', {action: 'discover'}, controller.signal)).content[0].text).error.code, 'cancelled');
 });

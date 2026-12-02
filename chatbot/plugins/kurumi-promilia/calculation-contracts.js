@@ -51,7 +51,7 @@ export const OPERATIONS = {
     goal: a(nullable(i(1, 9)), 6, {min: 6}), finite: b, donorCount: nullable(i(0, 999))}, ['petId', 'axisIndex', 'current', 'donor', 'goal']), 100, {min: 1})}, ['forms']),
     'rows单步分布／exact分数／plan；summary汇总', ['training'], '6维顺序从资源dimensions取得；档位1–9、未知null；finite默认false，true需donorCount。达到目标与陪练耗尽是不同终点。'),
   production: operation('家园工种效率、产出与孵化时间', o({profileId: id, score: i(1), talentIds: a(id), technologyIds: a(id), worldBuildingIds: a(id), conditions: map(s(), 30), playerLevel: i(1), baseSeconds: nullable(n()), working: b}, ['profileId']),
-    'combined/timeRatio/efficiency（比值非百分数）、孵化finalSeconds（output根字段）、active/ignored/locked', ['pet-production'], '默认评分1、玩家100、working=true、无增益，2024/2023/1021条件默认字符串1；working=false仅孵化可用。条件用原始键值；孵化最短时间和float32保留。'),
+    'combined/timeRatio/efficiency（比值非百分数）、孵化finalSeconds（output根字段）、active/ignored/locked', ['pet-production'], '默认评分1、玩家100、working=true、无增益，2024/2023/1021条件默认字符串1；working=false仅孵化可用。baseSeconds仅非孵化工种可用；hatching固定取来源hatching.baseSeconds，必须省略baseSeconds或传null，传任何数字（即使等于来源）均拒绝。条件用原始键值；孵化最短时间和float32保留。'),
   progression: operation('多对象养成成本合并、显式库存扣减及刷取／制作／周期／牧场／采集排程', o({targets: a(TARGET, 100, {min: 1}), inventory: map(n(0, 1e12), 1000), choices: map(s(), 1000), config: BUDGET_CONFIG}, ['targets']),
     'targets[].input/costs/warnings、costs合计、budget.rows/farms/crafts/periods/unresolved/estimatedSeconds', ['progression-planner'], '省略目标字段使用该对象Wiki默认目标，须读input核对；inventory是本次假设。数量原生材料单位，时间秒；周期／随机期望不是保证集齐。'),
   ranch: operation('联合产物牧场排程与同率替换候选', o({needs: map(n(0, 1e9), 100), config: RANCH_CONFIG, playerLevel: i(1)}, ['needs']),

@@ -116,6 +116,9 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - `cfee977`全部JS/MJS离线1,092项、刷新独立数值16,775项及默认36场景整批通过（`m6-all-js-offline-10.log`、`m6-numeric-live-13.json`、`m6-default-fixtures-05.json`，场景sourceStable=true）。确认核心70、个人领域171、确认插件29另验通过，不与重叠样本累计；默认整批6项清理状态仍未报告。正式查询首跑在模型调用前JSON解析失败、网关已停（`m5-unified-fixture-09.json`），同版原样复跑通过并核验停止/删除（`m5-unified-fixture-10.json`），首跑根因未定位、失败保留。
 - 第11轮核心3轮/真实重启及16模块8轮通过，在捕获题失败（`m5-unified-model-11.json`）。只读复现发现合法回答`32.36，95%`被验收删逗号合成`32.3695`；同时正式字符串cardIds被实现与来源数字ID严格比较误拒。前置诊断曾因未补sourceKey/stale而失败且报告为空；补完整快照元数据复现两因（`m6-capture-id-and-answer-audit-11b.json`），不改判旧整批。
 - 修复卡片ID精确字符串选择、非itemId/类型/重复/空选拒绝及回答标点解析；相关离线220项、build及缓存独立对照16,835项通过（`m6-offline-19.log`、`m6-build-promilia-12.log`、`m6-numeric-cached-16.json`）。新增每张真实卡/反序全选的正式服务独立原函数对照与连结天赋解锁边界；扩展对照前两次因验收未补默认图志级、假设连结力存在100级而失败，均保留`m6-numeric-cached-14/15.json`。旧回答10张卡的首投/期望及单卡筛选修复后核对通过（`m6-capture-id-and-answer-fixed-11.json`），仅为诊断，待完整模型重跑。
+- `27a6468`全部JS/MJS离线1,094项、真实Wiki刷新独立对照16,835项、正式宿主全局索引/16模块及默认36场景整批通过（`m6-all-js-offline-11.log`、`m6-numeric-live-17.json`、`m5-unified-fixture-11.json`、`m6-default-fixtures-06.json`）；两场景sourceStable=true，领域夹具停止/删除已核实，默认6项清理仍未报告。三组TS 70/171/29分别通过，不与重叠样本累计。生产只读检查仅交接已有Cron失败/投递待对账（`m6-prehealth-05.json`），配置尚未同步。
+- 第12轮核心3轮/真实重启、16模块8轮及4计算组通过，在孵化保留题失败（`m5-unified-model-12.json`，sourceStable=true，216次付费请求，网关停止/夹具保留）。只读复现确认数值和其余条件正确，但额外传入baseSeconds=18000；接口接受/持久化该参数，孵化却固定使用来源值，即便18001或1也静默忽略（`m6-hatching-base-audit-12.json`）。保留失败，不移除原验收的null判据。
+- 孵化现拒绝所有非null的baseSeconds并返回可操作说明，不影响其他工种的基础时长；相关离线221项、build和缓存独立对照16,959项通过（`m6-offline-21.log`、`m6-build-promilia-13.log`、`m6-numeric-cached-18.json`）。新增正式服务省略/null、等值/异值拒绝、工作开关/批次不落部分结果，以及各孵化天赋/三档评分的原函数对照；公式和模型版本未变，待新固定提交完整重验。
 
 ### 交接判据与开工状态
 
@@ -153,6 +156,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 真实模型长上下文场景的中继单请求超时显式设300秒，外层单回合900秒与整批3600秒不变；其他场景保留60秒默认。第9轮实际在中继AbortSignal.timeout处中断，不算业务通过，不自动重发未知付费请求；改回仅移除本场景的timeoutMs参数。
 - 核心建方案/续接核对battle持久面板的真实角色、完整规范化配置及回答数值，不要求重复hero_stats；独立计算题另验hero_stats成功调用、持久输入与攻生防，整批只按实际成功调用统计16接口。改回仅涉及验收器，不改业务公式或权限，保留第10轮原失败。
 - 正式cardIds继续只收字符串，按来源cards[].id的精确字符串匹配，输出保留来源类型和顺序、不把itemId当选择键；缓存公开模型选择器类型核查未发现另一处同类问题，连结天赋已为字符串（`m6-selector-types-11.json`）。回答验收只移除合法英文千位分隔，中文逗号和列表标点不拼接相邻数值，误差仍为.0051。改回仅涉及选择适配和验收解析，不改数值公式、模型版本或身份边界。
+- 孵化基础时长是来源事实而非通用覆盖参数；profile=hatching只收省略/null的baseSeconds，包含等于来源的数字也拒绝，其他工种保持原能力。采用显式拒绝而非静默丢弃/改写规范化输入；改回仅移除这一校验及契约说明，公式/模型版本不变，旧结果仍可只读，不放宽既定模型验收。
 
 ### 待确认
 

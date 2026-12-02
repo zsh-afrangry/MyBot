@@ -88,6 +88,28 @@ test('production matching, locked technologies, unsupported algorithms and minim
   model.buffs['1'].algorithm = 99;
   assert.equal(productionRate(model, 1, model.profiles[0], {}, [effect('unsupported', 2000)]).unsupported, true);
 });
+test('formal hatching rejects ignored base overrides, including the source value, without storing partial batches', async t => {
+  const model = {...productionModel(), schemaVersion: 'azpr-pet-production/1', hatching: {baseSeconds: 1000, minimumSeconds: 5}};
+  model.profiles.push({id: 'hatching', laborIds: ['9'], conditions: {}}); model.scores[0].EggTimeReduct = 1000;
+  const h = setup(t, {read: async () => ({status: 200, data: model})});
+  const input = {profileId: 'hatching', score: 1}, run = request => h.service.query({action: 'calculate', operation: 'production', ...request}, {actor});
+  for (const baseSeconds of [undefined, null]) {
+    const result = await run({input: {...input, ...(baseSeconds === undefined ? {} : {baseSeconds})}});
+    const stored = h.service.plans.getResult(actor.key, result.resultId);
+    assert.equal(stored.input.baseSeconds, null); assert.equal(stored.output.baseSeconds, 1000); assert.equal(stored.output.finalSeconds, 900);
+  }
+  const count = h.service.plans.db.prepare('SELECT COUNT(*) AS n FROM results').get().n;
+  for (const baseSeconds of [0, 1, 1000, 1001]) for (const working of [true, false]) {
+    const invalid = {...input, baseSeconds, working};
+    assert.throws(() => production(model, invalid), {code: 'hatching_base_seconds_fixed'});
+    await assert.rejects(run({input: invalid}), {code: 'hatching_base_seconds_fixed'});
+    await assert.rejects(run({batch: [input, invalid]}), {code: 'hatching_base_seconds_fixed'});
+  }
+  assert.equal(h.service.plans.db.prepare('SELECT COUNT(*) AS n FROM results').get().n, count);
+  const other = await run({input: {profileId: 'production-test', score: 1, baseSeconds: 1000}});
+  assert.equal(other.value.input.baseSeconds, 1000); assert.equal(other.value.output.effectiveSeconds, 900);
+  assert(OPERATIONS.production.limits.includes('baseSeconds') && OPERATIONS.production.limits.includes('null'));
+});
 test('training exact rational plans distinguish achieved, finite-zero, impossible and missing inputs', () => {
   const model = {schemaVersion: 'azpr-pet-training/2', ruleset: 'fixed-donor-client-preview-v1', rankLabels: ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS'], dimensions: Array.from({length: 6}, (_, i) => ({attributeId: String(i)})),
     speciesById: {p: {rarity: 1, recommendedAttributeIds: ['0']}}, costByRarity: {'1': {recommended: 10, other: 20}}, weightsByRarity: {'1': Object.fromEntries(Array.from({length: 8}, (_, i) => [String(i + 1), Array.from({length: 9}, (_, j) => j > i ? 1 : 0)]))}, material: {key: '3:1'}};

@@ -43,6 +43,7 @@ const MESSAGES = {
   result_version_changed: '结果的计算模型版本已变化，请重算', result_source_changed: '引用结果的来源资料已变化，请重新取数计算',
   unknown_effect_series: '效果序列不在当前目录，请先用battle省略actions查看目录', unknown_effect_group: '层数分组不在当前效果目录',
   model_data_missing: '所需数值模型缺失或无法闭合，未按0处理', duplicate_selection: '选择项重复，未重复计入',
+  hatching_base_seconds_fixed: '孵化基础时长固定取来源hatching.baseSeconds；请省略baseSeconds或传null，不能用此参数覆盖',
 };
 export function createPromiliaPlugin({serviceFactory = (config, deps) => new PromiliaService(config, deps)} = {}) {
   const plugin = {id: 'kurumi-promilia', name: 'Promilia domain system', register(api) {

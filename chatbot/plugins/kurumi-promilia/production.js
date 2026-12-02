@@ -72,6 +72,9 @@ export function production(model, input) {
   integer(score, 1, 100); integer(playerLevel, 1, 100);
   if (baseSeconds !== null) number(baseSeconds, 0, 1e9);
   const profile = model.profiles.find(row => row.id === profileId); if (!profile) fail('unknown_profile');
+  // Hatching has a source-owned base; accepting this unused generic parameter
+  // would persist a supposed override that was never part of the calculation.
+  if (profileId === 'hatching' && baseSeconds !== null) fail('hatching_base_seconds_fixed');
   if (!working && profileId !== 'hatching') fail('invalid_input');
   const selected = (rows, ids) => {
     if (!Array.isArray(ids) || ids.length > 100 || new Set(ids).size !== ids.length) fail('invalid_input');
