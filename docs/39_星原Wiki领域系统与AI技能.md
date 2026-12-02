@@ -101,6 +101,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - M6回归：`252dd30`全部已跟踪JS/MJS离线1,077项通过、0跳过；确认核心70、个人领域171分别通过，不与相关203项重叠累计。统一确定性16模块场景通过、sourceStable=true且网关停止/夹具清理核验通过（`m5-unified-fixture-02.json`）；完整真实模型和生产集成仍待完成。
 - 复验`9ccf02e`：全部已跟踪离线1,078项及独立数值16,305项通过。完整真实模型核心3轮（含真实重启）通过，家园查询因验收器只认连续6字原文而误拒合法“等级=1”事实，失败保留在`m5-unified-model-02.json`；验收补充同句标签/值核对，仍要求真实详情、来源哈希及非标题事实。
 - `80dab14`独立数值16,306项、全部JS/MJS离线1,080项及默认36场景整批通过（`m6-numeric-live-04.json`、`m6-all-js-offline-03.log`、`m6-default-fixtures-01.json`）；场景sourceStable=true，6个既有反馈场景未报告清理状态，不冒称全清理。完整模型第3轮因抄错方案ID且没有原始结果续接失败，保留`m5-unified-model-03.json`，补通用恢复指引后重跑。
+- `57e2697`全局索引/16模块正式宿主、全部离线1,081项及独立数值16,306项通过；完整模型第4轮在更新时误要求独立hero_stats而失败，battle已实际重算并持久化面板、更新/续接/比较及数值正确（`m5-unified-model-04.json`，sourceStable=true）。验收改核对battle持久面板与回答攻击值，不要求重复计算，完整整批仍待通过。
 
 ### 交接判据与开工状态
 

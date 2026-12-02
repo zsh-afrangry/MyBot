@@ -121,11 +121,15 @@ async function core() {
     assert(value.observed.some(row => row.args.action === 'plan_get'));
     assert(value.observed.some(row => row.value?.status === 'ok' && row.args.action === 'plan_compare' && new Set(row.args.planIds).size === 2), 'no successful distinct-plan comparison');
     assert(value.observed.some(row => row.args.action === 'result' && row.value?.status === 'ok') || [...formal(value, 'hero_stats'), ...formal(value, 'battle')].some(row => JSON.stringify(row.args).includes('$result')), 'no prior result reuse');
-    assert(formal(value, 'hero_stats').length && formal(value, 'battle').length);
+    assert(formal(value, 'battle').length, 'no successful revised battle calculation');
     const stored = rows(); assert.equal(stored.plans.length, 2);
     assert.equal(stored.plans.find(row => row.name === '星原开荒20')?.version, 2);
     assert.equal(stored.plans.find(row => row.name === '星原开荒40')?.version, 1);
     const revised = computed(stored, 'battle').find(row => row.input.members[0].config.level === 30 && row.input.actions.length); assert(revised); assertTrial(revised, 30);
+    // Battle computes and persists the primary panel too. A second hero_stats call
+    // is redundant, not a business requirement; verify the actual recomputed panel.
+    assert.equal(revised.output.panels[0].config.level, 30);
+    answerNumber(value.reply, revised.output.panels[0].rows.find(row => row.id === '1').total, 'updated attack');
     assert.equal(revised.input.actions[0].presetId, initialFight.input.actions[0].presetId, 'changed skill preset');
     assert.deepEqual(stored.plans.find(row => row.name === '星原开荒40'), unchangedPlan, 'unrequested plan changed');
     const plan = stored.plans.find(row => row.name === '星原开荒20'); assert(JSON.stringify(plan.payload).includes(revised.resultId), 'updated plan still references old result');
