@@ -103,6 +103,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - `80dab14`独立数值16,306项、全部JS/MJS离线1,080项及默认36场景整批通过（`m6-numeric-live-04.json`、`m6-all-js-offline-03.log`、`m6-default-fixtures-01.json`）；场景sourceStable=true，6个既有反馈场景未报告清理状态，不冒称全清理。完整模型第3轮因抄错方案ID且没有原始结果续接失败，保留`m5-unified-model-03.json`，补通用恢复指引后重跑。
 - `57e2697`全局索引/16模块正式宿主、全部离线1,081项及独立数值16,306项通过；完整模型第4轮在更新时误要求独立hero_stats而失败，battle已实际重算并持久化面板、更新/续接/比较及数值正确（`m5-unified-model-04.json`，sourceStable=true）。验收改核对battle持久面板与回答攻击值，不要求重复计算，完整整批仍待通过。
 - 第5轮核心3轮、16模块8轮及前三计算组通过，在家园采集把1527.428571秒答成约1527秒失败（`m5-unified-model-05.json`，sourceStable=true）；补通用两位小数/时间展示指引，不放宽误差。自审发现旧辅助题漏检基础1级而实际省略取12级（`m6-support-condition-audit-01.json`），旧分组不能证明该条件，补严格检查后重验。
+- `793722c`全部离线1,083项、独立刷新数值16,306项、16模块正式宿主及默认36场景整批通过（`m6-all-js-offline-05.log`、`m6-numeric-live-07.json`、`m5-unified-fixture-04.json`、`m6-default-fixtures-02.json`）；严格基础1级辅助单题通过，不能替代完整整批。第6轮在敌人详情将真实等级/攻防/生命改写为中文事实，被验收漏判（`m5-unified-model-06.json`，sourceStable=true）；补字段/等级绑定的数值事实核验及负例后重跑，生产未改动。
 
 ### 交接判据与开工状态
 
@@ -134,6 +135,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 自审复现同URL多份静态JSON让战斗结果引用误报变更（`m6-reference-audit-01.json`）。按来源分区sourceKey匹配，同时保留提取数据sha256和响应解压后字节rawSha256；歧义旧引用拒绝而非猜测。补正常续算/真实变化拒绝回归，不改数值模型；改回方式为恢复引用匹配及元数据字段，旧结果只读仍可保留。
 - 真实全局索引为azpr-search/3，不与目录azpr-content/2共用schema；补独立schema及正式宿主跨模块索引检查，未知版本仍拒绝。方案列表/详情/错误返回补逐字ID核对和原始结果续接指引；重复方案比较拒绝，不自动纠错ID或改动归属，验收只认成功的续接/比较。
 - 补齐battle/skills持久输入的基础技能默认值，并展示成员基础/有效等级及省略项，辅助最高级默认和主输出星赐加成规则不变、公式不变；辅助比较题要求实际基础1级、发现两辅助效果、无初始印记等原条件。改回方式为恢复技能输入/返回元数据；已存结果只读不受影响。
+- 验收按完整条件、回答数值及实际方案引用选择有效持久结果，允许中间试算纠错，不固定取第一条或限制仅能试算两次；所有原数值/权限/来源检查保留，并补孵化玩家等级与禁止自定义基础时长覆盖。字段事实核验只认实际字段值及同等级行，不认裸数字、日期、URL或错等级。改回仅涉及验收器，不改公式、输入权限或生产行为。
 
 ### 待确认
 

@@ -20,12 +20,45 @@ export function teamBaseLevel(members, level) {
     assert(values.length && values.every(value => value === level), 'team member ' + member.heroId + ' does not use requested base skill level ' + level);
   }
 }
+export function verifiedResult(candidates, verify, label) {
+  let failure;
+  for (const candidate of candidates.toReversed()) {
+    try {verify(candidate); return candidate;} catch (error) {
+      if (error.code !== 'ERR_ASSERTION') throw error;
+      failure ??= error;
+    }
+  }
+  assert.fail('no verified ' + label + (failure ? ': ' + failure.message : ''));
+}
 
 const cleanText = value => value.normalize('NFKC').replace(/<[^>]*>/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
+// UI labels for typed numeric fields, not expected answers. Level-dependent rows
+// must match in their own level segment; naked numbers/dates/URLs are not facts.
+const numericLabels = {attack: ['攻击力', '攻击', 'attack'], defense: ['防御力', '防御', 'defense'], hp: ['生命值', '生命', 'hp'],
+  weaknessPoint: ['弱点击破值', 'weaknessPoint'], critRate: ['暴击率', 'critRate'], critDamage: ['暴击伤害', '暴伤', 'critDamage']};
+function numericFact(value, location, clauses) {
+  if (!value || Array.isArray(value) || typeof value !== 'object') return null;
+  for (const [key, aliases] of Object.entries(numericLabels)) {
+    if (typeof value[key] !== 'number' || !Number.isFinite(value[key])) continue;
+    for (const clause of clauses) {
+      const levels = [...clause.matchAll(/\bLv\.?\s*(\d+)|等级\s*(?:为|[:：=])?\s*(\d+)|(\d+)\s*级/giu)];
+      const segments = value.level === undefined ? [clause] : levels.flatMap((match, index) => Number(match[1] ?? match[2] ?? match[3]) === value.level
+        ? [clause.slice(match.index + match[0].length, levels[index + 1]?.index)] : []);
+      for (const segment of segments) {
+        const pattern = new RegExp('(?:' + aliases.join('|') + ')\\s*(?:为|是|[:：=])?\\s*(-?\\d+(?:,\\d{3})*(?:\\.\\d+)?)', 'giu');
+        for (const match of segment.matchAll(pattern)) if (Math.abs(Number(match[1].replaceAll(',', '')) - value[key]) <= .0051) {
+          return {path: location + '/' + key, matched: {label: key, value: value[key], ...(value.level === undefined ? {} : {level: value.level})}, kind: 'numeric-field'};
+        }
+      }
+    }
+  }
+  return null;
+}
 export function factInReply(data, reply, title) {
   const text = cleanText(reply), titleText = cleanText(title);
   const clauses = reply.replace(/https?:\/\/[^\s<>]+/gu, '').replace(/20\d\d[-/]\d{1,2}[-/]\d{1,2}/gu, '').split(/[\n。；;]/u);
   const visit = (value, location = '') => {
+    const numeric = numericFact(value, location, clauses); if (numeric) return numeric;
     // A labelled attribute is evidence too: a correct paraphrase need not copy six
     // consecutive characters. Bind the value to its actual label in the same clause;
     // unrelated dates, links and bare numbers cannot count as a fact.

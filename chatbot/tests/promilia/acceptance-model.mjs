@@ -25,7 +25,7 @@ import {MODULES, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
 import {publicTextData, readSelection} from '../../plugins/kurumi-promilia/content.js';
 import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {heldOutQuestions} from './model-questions.mjs';
-import {answerNumber, answerTime, factInReply} from './model-assertions.mjs';
+import {answerNumber, answerTime, factInReply, verifiedResult} from './model-assertions.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/u, ''), flags = process.argv.slice(2);
 const arg = key => flags.includes(key) ? flags[flags.indexOf(key) + 1] : undefined;
@@ -100,18 +100,19 @@ async function core() {
       const refs = stored.results.filter(row => JSON.stringify(plan.payload).includes(row.id)); assert(refs.length, 'plan lacks an actual stored result reference');
       assert(refs.every(row => row.owner === plan.owner));
     }
-    const fights = computed(stored, 'battle').filter(row => row.input.actions.length); assert.equal(fights.length, 2);
+    const fights = computed(stored, 'battle').filter(row => row.input.actions.length), selected = [];
     for (const level of [20, 40]) {
-      const fight = fights.find(row => row.input.members[0].config.level === level); assert(fight); assertTrial(fight, level);
-      answerNumber(value.reply, fight.output.sequence.totals.expected, 'Lv' + level + ' expected damage');
-      const panel = computed(stored, 'hero_stats').find(row => row.input.config.level === level); assert(panel);
-      answerNumber(value.reply, panel.output.rows.find(row => row.id === '1').total, 'Lv' + level + ' attack');
       const plan = stored.plans.find(row => row.name === '星原开荒' + level);
-      assert(JSON.stringify(plan.payload).includes(fight.resultId), 'plan lacks its actual battle result');
+      selected.push(verifiedResult(fights, fight => {
+        assertTrial(fight, level);
+        assert(JSON.stringify(plan.payload).includes(fight.resultId), 'plan lacks its actual battle result');
+        answerNumber(value.reply, fight.output.sequence.totals.expected, 'Lv' + level + ' expected damage');
+        answerNumber(value.reply, fight.output.panels[0].rows.find(row => row.id === '1').total, 'Lv' + level + ' attack');
+      }, 'saved Lv' + level + ' battle'));
       assert(JSON.stringify(plan.payload).includes('https://promilia.wiki/'), 'plan lacks source URL');
     }
-    assert.equal(fights[0].input.actions[0].presetId, fights[1].input.actions[0].presetId);
-    initialFight = fights.find(row => row.input.members[0].config.level === 20);
+    assert.equal(selected[0].input.actions[0].presetId, selected[1].input.actions[0].presetId);
+    initialFight = selected[0];
     unchangedPlan = structuredClone(stored.plans.find(row => row.name === '星原开荒40'));
     assert(/promilia\.wiki/u.test(value.reply) && /20\d\d/u.test(value.reply) && /盾前|护盾/u.test(value.reply));
   });
@@ -125,16 +126,20 @@ async function core() {
     const stored = rows(); assert.equal(stored.plans.length, 2);
     assert.equal(stored.plans.find(row => row.name === '星原开荒20')?.version, 2);
     assert.equal(stored.plans.find(row => row.name === '星原开荒40')?.version, 1);
-    const revised = computed(stored, 'battle').find(row => row.input.members[0].config.level === 30 && row.input.actions.length); assert(revised); assertTrial(revised, 30);
+    const plan = stored.plans.find(row => row.name === '星原开荒20');
+    const revised = verifiedResult(computed(stored, 'battle'), row => {
+      assertTrial(row, 30); assert(JSON.stringify(plan.payload).includes(row.resultId), 'updated plan still references old result');
+      answerNumber(value.reply, row.output.sequence.totals.expected, 'updated damage');
+    }, 'updated saved battle');
     // Battle computes and persists the primary panel too. A second hero_stats call
     // is redundant, not a business requirement; verify the actual recomputed panel.
     assert.equal(revised.output.panels[0].config.level, 30);
     answerNumber(value.reply, revised.output.panels[0].rows.find(row => row.id === '1').total, 'updated attack');
     assert.equal(revised.input.actions[0].presetId, initialFight.input.actions[0].presetId, 'changed skill preset');
     assert.deepEqual(stored.plans.find(row => row.name === '星原开荒40'), unchangedPlan, 'unrequested plan changed');
-    const plan = stored.plans.find(row => row.name === '星原开荒20'); assert(JSON.stringify(plan.payload).includes(revised.resultId), 'updated plan still references old result');
-    answerNumber(value.reply, revised.output.sequence.totals.expected, 'updated damage');
-    answerNumber(value.reply, computed(stored, 'battle').find(row => row.input.members[0].config.level === 40 && row.input.actions.length).output.sequence.totals.expected, 'unchanged damage');
+    verifiedResult(computed(stored, 'battle'), row => {
+      assertTrial(row, 40); assert(JSON.stringify(unchangedPlan.payload).includes(row.resultId)); answerNumber(value.reply, row.output.sequence.totals.expected, 'unchanged damage');
+    }, 'unchanged saved battle');
   });
   assert(await gateway.close(), 'gateway did not gracefully stop'); gateway = undefined;
   for (const file of ['openclaw.json', 'gateway.log']) fs.renameSync(path.join(root, file), path.join(root, 'before-restart-' + file));
@@ -144,7 +149,13 @@ async function core() {
     assert(!value.observed.some(row => ['calculate', 'plan_save'].includes(row.args.action)), 'read-only restart recalculated or wrote plans');
     assert(/30/u.test(value.reply) && /40/u.test(value.reply));
     assert.equal(rows().plans.length, 2);
-    for (const level of [30, 40]) answerNumber(value.reply, computed(rows(), 'battle').find(row => row.input.members[0].config.level === level && row.input.actions.length).output.sequence.totals.expected, 'restarted Lv' + level + ' damage');
+    const stored = rows();
+    for (const level of [30, 40]) {
+      const plan = stored.plans.find(row => row.name === '星原开荒' + (level === 30 ? 20 : level));
+      verifiedResult(computed(stored, 'battle'), row => {
+        assertTrial(row, level); assert(JSON.stringify(plan.payload).includes(row.resultId)); answerNumber(value.reply, row.output.sequence.totals.expected, 'restarted Lv' + level + ' damage');
+      }, 'restarted saved Lv' + level + ' battle');
+    }
   });
   report.business = rows();
 }
@@ -191,67 +202,83 @@ async function calculations() {
       for (const operation of group.operations) assert(formal(value, operation).length, 'missing successful ' + operation);
       assert(/promilia\.wiki/u.test(value.reply) && /20\d\d/u.test(value.reply));
       const stored = rows(), results = operation => computed(stored, operation).filter(row => formal(value, operation).some(call => call.value.resultId === row.resultId));
+      const pick = (operation, verify) => verifiedResult(results(operation), verify, operation);
       for (const operation of group.operations) {
         assert(results(operation).length, 'missing durable calculation result ' + operation);
         assert(results(operation).every(row => row.sources.length && row.sources.every(source => /^[a-f0-9]{64}$/u.test(source.sha256))), 'missing source evidence');
       }
       if (group.id === 'pet-training-capture') {
-        const pet = results('pet_stats')[0]; assert.equal(pet.input.petId, '500258'); assert.equal(pet.input.config.level, 20);
-        assert.equal(pet.input.config.mode, 'battle'); assert.equal(pet.input.config.pulseCount, 0); assert.equal(pet.input.config.inheritanceEnabled, false); assert.deepEqual(pet.input.config.factorIds, []);
-        assert(Object.values(pet.input.config.potentials).every(rank => rank === 3));
-        answerNumber(value.reply, pet.output.attributes.find(row => row.id === '1').total, 'pet attack');
-        const train = results('training')[0], form = train.input.forms[0], outcome = train.output.rows[0];
-        assert.equal(form.petId, '500258'); assert.equal(outcome.dimension.attributeId, '1');
-        assert.equal(form.current[form.axisIndex], 3); assert.equal(form.donor[form.axisIndex], 9); assert.equal(form.goal[form.axisIndex], 9);
-        assert.equal(form.finite, true); assert.equal(form.donorCount, 3); assert.equal(outcome.status, 'ready');
-        answerNumber(value.reply, outcome.plan.expectedSupply, 'training material expectation');
-        answerNumber(value.reply, outcome.plan.reachProbability * 100, 'training reach percent');
-        const force = results('connection_force')[0]; assert.equal(force.input.level, 20); assert.deepEqual(force.input.talentIds, []);
-        answerNumber(value.reply, force.output.total, 'connection force');
-        const capture = results('capture')[0]; assert.equal(capture.input.force, force.output.total);
-        for (const [key, expected] of Object.entries({level: 20, hp: 30, world: 1, cake: false, surveyLevel: 1})) assert.equal(capture.input[key], expected);
-        assert.equal(capture.output.blocked, false); assert(capture.output.target.name.includes('小芽狐'));
-        assert(capture.output.results.length >= 3); for (const row of capture.output.results) {assert(value.reply.includes(row.card.name.replace(/的?星结卡$/u, ''))); answerNumber(value.reply, row.expected, row.card.name + ' expected throws');}
+        pick('pet_stats', pet => {
+          assert.equal(pet.input.petId, '500258'); assert.equal(pet.input.config.level, 20);
+          assert.equal(pet.input.config.mode, 'battle'); assert.equal(pet.input.config.pulseCount, 0); assert.equal(pet.input.config.inheritanceEnabled, false); assert.deepEqual(pet.input.config.factorIds, []);
+          assert(Object.values(pet.input.config.potentials).every(rank => rank === 3));
+          answerNumber(value.reply, pet.output.attributes.find(row => row.id === '1').total, 'pet attack');
+        });
+        pick('training', train => {
+          const form = train.input.forms[0], outcome = train.output.rows[0];
+          assert.equal(form.petId, '500258'); assert.equal(outcome.dimension.attributeId, '1');
+          assert.equal(form.current[form.axisIndex], 3); assert.equal(form.donor[form.axisIndex], 9); assert.equal(form.goal[form.axisIndex], 9);
+          assert.equal(form.finite, true); assert.equal(form.donorCount, 3); assert.equal(outcome.status, 'ready');
+          answerNumber(value.reply, outcome.plan.expectedSupply, 'training material expectation');
+          answerNumber(value.reply, outcome.plan.reachProbability * 100, 'training reach percent');
+        });
+        const force = pick('connection_force', row => {assert.equal(row.input.level, 20); assert.deepEqual(row.input.talentIds, []); answerNumber(value.reply, row.output.total, 'connection force');});
+        pick('capture', capture => {
+          assert.equal(capture.input.force, force.output.total);
+          for (const [key, expected] of Object.entries({level: 20, hp: 30, world: 1, cake: false, surveyLevel: 1})) assert.equal(capture.input[key], expected);
+          assert.equal(capture.output.blocked, false); assert(capture.output.target.name.includes('小芽狐'));
+          assert(capture.output.results.length >= 3); for (const row of capture.output.results) {assert(value.reply.includes(row.card.name.replace(/的?星结卡$/u, ''))); answerNumber(value.reply, row.expected, row.card.name + ' expected throws');}
+        });
       } else if (group.id === 'enemy-break-counter') {
         const enemyId = (await client.read('catalog', {module: 'enemy'})).data.items[0].id;
-        const enemy = results('enemy_stats')[0]; assert.equal(enemy.input.enemyId, enemyId); assert.equal(enemy.input.level, 20); assert.equal(enemy.input.players, 1); assert(!enemy.input.presetId);
-        answerNumber(value.reply, enemy.output.hp, 'enemy hp');
-        const breaking = results('break')[0];
-        for (const [key, expected] of Object.entries({breakPercent: 200, breakValue: 123.5, tagBonusPercent: 0, targetWeaknessPercent: 100, targetElementWeaknessPercent: 100, levelDeficit: 5, suppressionEnabled: true, minClamp: -1, maxClamp: -1, currentRemainingStance: 1000})) assert.equal(breaking.input[key], expected);
-        answerNumber(value.reply, breaking.output.estimatedDeduction, 'break deduction');
-        const counter = results('counter')[0]; assert.equal(counter.input.tier, 'standard'); assert.equal(counter.input.maxStance, 1000); assert.equal(counter.input.absorptionMultiplier, 1);
-        answerNumber(value.reply, counter.output.estimatedDeduction, 'counter deduction');
+        pick('enemy_stats', enemy => {assert.equal(enemy.input.enemyId, enemyId); assert.equal(enemy.input.level, 20); assert.equal(enemy.input.players, 1); assert(!enemy.input.presetId); answerNumber(value.reply, enemy.output.hp, 'enemy hp');});
+        pick('break', breaking => {
+          for (const [key, expected] of Object.entries({breakPercent: 200, breakValue: 123.5, tagBonusPercent: 0, targetWeaknessPercent: 100, targetElementWeaknessPercent: 100, levelDeficit: 5, suppressionEnabled: true, minClamp: -1, maxClamp: -1, currentRemainingStance: 1000})) assert.equal(breaking.input[key], expected);
+          answerNumber(value.reply, breaking.output.estimatedDeduction, 'break deduction');
+        });
+        pick('counter', counter => {assert.equal(counter.input.tier, 'standard'); assert.equal(counter.input.maxStance, 1000); assert.equal(counter.input.absorptionMultiplier, 1); answerNumber(value.reply, counter.output.estimatedDeduction, 'counter deduction');});
       } else if (group.id === 'equipment-production-reset') {
         const equipmentId = (await client.read('catalog', {module: 'equipment'})).data.items[0].id;
         const data = (await client.read('resource', {resource: 'hero-loadout'})).data.equipment.find(row => row.id === equipmentId);
         for (const level of [0, Math.min(20, data.maxLevel)]) {
-          const equipment = results('equipment_stats').find(row => row.input.level === level && row.input.equipmentId === equipmentId); assert(equipment);
-          assert.equal(equipment.input.quality, 1); assert(equipment.output.main.every(row => row.matched === false && row.matchBonus === 0), 'profession must not match');
-          answerNumber(value.reply, equipment.output.main[0].total, 'equipment main attribute');
+          pick('equipment_stats', equipment => {
+            assert.equal(equipment.input.level, level); assert.equal(equipment.input.equipmentId, equipmentId);
+            assert.equal(equipment.input.quality, 1); assert(equipment.output.main.every(row => row.matched === false && row.matchBonus === 0), 'profession must not match');
+            answerNumber(value.reply, equipment.output.main[0].total, 'equipment main attribute');
+          });
         }
         if (data.maxLevel < 20) {
           assert(!results('equipment_stats').some(row => row.input.level === 20), 'invalid level silently accepted');
           assert(/上限|最大等级|最高等级/u.test(value.reply) && /不能|无法|超出|超过|不合法|无效|拒绝|不支持|没有20/u.test(value.reply), 'invalid requested level not disclosed');
           answerNumber(value.reply, data.maxLevel, 'actual equipment max level');
         }
-        const production = results('production')[0]; assert.equal(production.input.profileId, 'hatching'); assert.equal(production.input.score, 30); assert.equal(production.input.working, true);
-        for (const key of ['talentIds', 'technologyIds', 'worldBuildingIds']) assert.deepEqual(production.input[key], []);
-        answerNumber(value.reply, production.output.finalSeconds, 'hatching seconds');
-        for (const period of ['daily', 'weekly', 'monthly']) {const reset = results('reset').find(row => row.input.period === period); assert(reset); assert.equal(Date.parse(reset.input.at), Date.parse('2026-12-01T04:00:00+08:00')); assert.equal(reset.input.firstMonthSkip, false); assert(Date.parse(reset.output.nextResetAt) > Date.parse(reset.input.at));}
+        pick('production', production => {
+          assert.equal(production.input.profileId, 'hatching'); assert.equal(production.input.score, 30); assert.equal(production.input.working, true); assert.equal(production.input.playerLevel, 100); assert.equal(production.input.baseSeconds, null);
+          for (const key of ['talentIds', 'technologyIds', 'worldBuildingIds']) assert.deepEqual(production.input[key], []);
+          answerNumber(value.reply, production.output.finalSeconds, 'hatching seconds');
+        });
+        for (const period of ['daily', 'weekly', 'monthly']) pick('reset', reset => {assert.equal(reset.input.period, period); assert.equal(Date.parse(reset.input.at), Date.parse('2026-12-01T04:00:00+08:00')); assert.equal(reset.input.firstMonthSkip, false); assert(Date.parse(reset.output.nextResetAt) > Date.parse(reset.input.at));});
       } else {
-        const progression = results('progression').at(-1), target = progression.input.targets[0];
-        assert.equal(target.id, '101003'); assert.equal(target.currentLevel, 1); assert.equal(target.level, 20); assert.equal(target.currentRank, 1); assert.equal(target.rank, 1); assert.deepEqual(target.runes, []);
-        assert.deepEqual(progression.input.inventory, {}); assert.equal(progression.input.config.playerLevel, 20);
+        pick('progression', progression => {
+          const target = progression.input.targets[0];
+          assert.equal(target.id, '101003'); assert.equal(target.currentLevel, 1); assert.equal(target.level, 20); assert.equal(target.currentRank, 1); assert.equal(target.rank, 1); assert.deepEqual(target.runes, []);
+          assert.deepEqual(progression.input.inventory, {}); assert.equal(progression.input.config.playerLevel, 20);
+        });
         const model = (await client.read('resource', {resource: 'progression-planner'})).data;
         const needs = Object.fromEntries(model.ranch.pets.find(row => row.id === '500258').outputs.slice(0, 2).map(row => [row.key, 100]));
-        const ranch = results('ranch').at(-1); assert.deepEqual(ranch.input.needs, needs); assert.equal(ranch.input.config.slots, 3); assert.equal(ranch.input.config.slotMode, 'manual'); assert(!ranch.input.config.caretakerId && !ranch.input.config.technologyIds?.length);
-        assert.equal(ranch.output.hours, 24); assert(ranch.output.seconds > 0 && !ranch.output.unresolved.length); answerTime(value.reply, ranch.output.seconds, 'ranch');
-        const collection = results('collection').at(-1), facility = model.homeCollection.facilities.find(row => row.name === '林果园');
-        assert.deepEqual(collection.input.needs, {[facility.products[0].key]: 100});
-        const config = collection.input.config.facilities[facility.id], worker = model.homeCollection.workers.find(row => row.id === config.workerId);
-        assert(worker?.labor.some(row => row.id === facility.laborId)); assert.equal(config.score, 1); assert(config.enabled !== false && config.working !== false);
-        assert.equal(config.hoursPerDay ?? 24, 24); assert(!config.talentId && !config.technologyIds?.length && !config.worldIds?.length);
-        assert(collection.output.seconds > 0 && !collection.output.unresolved.length); answerTime(value.reply, collection.output.seconds, 'collection');
+        pick('ranch', ranch => {
+          assert.deepEqual(ranch.input.needs, needs); assert.equal(ranch.input.config.slots, 3); assert.equal(ranch.input.config.slotMode, 'manual'); assert(!ranch.input.config.caretakerId && !ranch.input.config.technologyIds?.length);
+          assert.equal(ranch.output.hours, 24); assert(ranch.output.seconds > 0 && !ranch.output.unresolved.length); answerTime(value.reply, ranch.output.seconds, 'ranch');
+        });
+        const facility = model.homeCollection.facilities.find(row => row.name === '林果园');
+        pick('collection', collection => {
+          assert.deepEqual(collection.input.needs, {[facility.products[0].key]: 100});
+          const config = collection.input.config.facilities?.[facility.id]; assert(config, 'missing requested collection facility');
+          const worker = model.homeCollection.workers.find(row => row.id === config.workerId);
+          assert(worker?.labor.some(row => row.id === facility.laborId)); assert.equal(config.score, 1); assert(config.enabled !== false && config.working !== false);
+          assert.equal(config.hoursPerDay ?? 24, 24); assert(!config.talentId && !config.technologyIds?.length && !config.worldIds?.length);
+          assert(collection.output.seconds > 0 && !collection.output.unresolved.length); answerTime(value.reply, collection.output.seconds, 'collection');
+        });
       }
     });
   }
