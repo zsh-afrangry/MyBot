@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {answerNumber, answerTime, hasAnswerNumber} from './model-assertions.mjs';
+import {answerNumber, answerTime, factInReply, hasAnswerNumber} from './model-assertions.mjs';
 
 test('actual answer numbers allow two-decimal presentation, not nearby inputs or zero', () => {
   answerNumber('期望130.15，材料1,970', 130.14999999999998, 'damage');
@@ -13,4 +13,13 @@ test('actual answer numbers allow two-decimal presentation, not nearby inputs or
 test('time checks accept correctly converted units but not an arbitrary small number', () => {
   for (const reply of ['1527.43秒', '25.46分钟', '0.42小时']) answerTime(reply, 1527.428571, 'collection');
   assert.throws(() => answerTime('0小时；评分1', 1527.428571, 'collection'));
+});
+test('catalog facts accept labelled source values without requiring a verbatim long quote', () => {
+  const data = {title: '合成矿场', attributes: [{label: '等级', value: '1'}, {label: '建造数量上限', value: 2}]};
+  assert.equal(factInReply(data, '合成矿场等级为Lv.1，是一种建筑。', data.title)?.kind, 'labelled-value');
+  assert.equal(factInReply(data, '建造数量上限：2。', data.title)?.path, '/attributes/1/value');
+  for (const reply of ['合成矿场', '建造数量上限未查到', '等级20，核对日期2026-12-01', '等级来源 https://promilia.wiki/home/1', '同一矿场有1项。']) {
+    assert.equal(factInReply(data, reply, data.title), null);
+  }
+  assert(factInReply({body: '这是合成材料的采集建筑。'}, '它是合成材料的采集建筑。', data.title));
 });

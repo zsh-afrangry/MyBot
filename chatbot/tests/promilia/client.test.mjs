@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {gzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {PromiliaClient, endpoint} from '../../plugins/kurumi-promilia/client.js';
 const json = (body, status = 200, headers = {}) => new Response(body === null ? null : JSON.stringify(body), {status, headers: {'content-type': 'application/json', ...headers}});
 function setup(respond, options = {}) {
@@ -22,7 +23,9 @@ test('fixed HTTPS GET, no redirects/cookies/arbitrary endpoint; safe conditional
 });
 test('gzip, ordinary JSON, MIME/UTF8, corrupt expansion and streamed size boundaries', async () => {
   const gz = setup(() => new Response(gzipSync('{"zero":0}'), {headers: {'content-type': 'application/gzip'}}));
-  assert.deepEqual((await gz.client.read('search', {})).data, {zero: 0});
+  const response = await gz.client.read('search', {});
+  assert.deepEqual(response.data, {zero: 0});
+  assert.equal(response.rawSha256, createHash('sha256').update('{"zero":0}').digest('hex'));
   for (const response of [new Response('html', {headers: {'content-type': 'text/html'}}), new Response('{bad', {headers: {'content-type': 'application/json'}}), new Response(Buffer.from([31, 139, 0]), {headers: {'content-type': 'application/gzip'}})]) {
     const h = setup(() => response); await assert.rejects(h.client.read('search', {})); assert.equal(h.releases(), 1);
   }

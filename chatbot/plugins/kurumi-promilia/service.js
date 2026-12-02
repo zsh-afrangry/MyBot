@@ -87,7 +87,7 @@ export class PromiliaService {
     }
     const result = await waitFor(this.flights.get(key), signal);
     try {this.observe({kind: 'promilia.resource', correlation: trace, data: {resourceKind: kind, params, cacheMode: result.cacheMode, hash: result.hash, stale: result.stale}});} catch {}
-    return result;
+    return {...result, sourceKey: key};
   }
   async load(kind, params, key, {force, trace}) {
     const old = this.cache.get(key), ttl = (kind === 'page' ? this.config.liveTtlMinutes : this.config.ttlMinutes) * 60000;
@@ -101,6 +101,7 @@ export class PromiliaService {
         if (old && ['catalog', 'search'].includes(kind) && data.items.length < old.data.items.length * 0.9) fail('catalog_shrank');
         const hash = digest(data);
         record = {data, hash, checkedAt: now, retrievedAt: hash === old?.hash ? old.retrievedAt : now, url: ORIGIN + endpoint(kind, params).path,
+          ...(response.rawSha256 ? {rawSha256: response.rawSha256} : {}),
           ...(response.etag ? {etag: response.etag} : {}), ...(response.lastModified ? {lastModified: response.lastModified} : {})};
       }
       this.controller.signal.throwIfAborted(); this.cache.put(key, record);

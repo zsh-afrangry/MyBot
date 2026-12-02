@@ -201,10 +201,14 @@ export async function calculate(service, args, options = {}) {
   // References can be reused as explicit inputs, but never silently mixed with a newer dataset.
   const sources = [...snapshots.values()].map(snapshot => ({...citations(snapshot), stale: snapshot.stale, ...(snapshot.warning ? {warning: snapshot.warning} : {})}));
   for (const ref of references.values()) for (const old of ref.sources ?? []) {
-    const current = sources.find(row => row.resourceUrl === old.resourceUrl); if (current && current.sha256 !== old.sha256) fail('result_source_changed');
+    // Several independently extracted models can come from one script URL. Compare the
+    // same data partition, not whichever URL match happens to be first. Ambiguous legacy
+    // references without a partition key stay fail-closed rather than guessing a match.
+    const current = sources.filter(row => old.sourceKey ? row.sourceKey === old.sourceKey : row.resourceUrl === old.resourceUrl);
+    if (current.some(row => row.resourceUrl !== old.resourceUrl || row.sha256 !== old.sha256 || old.rawSha256 && row.rawSha256 !== old.rawSha256)) fail('result_source_changed');
   }
   const result = {modelVersion: MODEL_VERSION, operation: args.operation, sources, references: [...references.values()], nature: 'hypothetical-private-calculation',
-    inputHash: digest(canonical(items.map(row => row.input))), dataHash: digest(sources.map(row => [row.resourceUrl, row.sha256]).sort()),
+    inputHash: digest(canonical(items.map(row => row.input))), dataHash: digest(sources.map(row => [row.sourceKey, row.resourceUrl, row.sha256, row.rawSha256]).sort()),
     ...(args.batch ? {items} : items[0])};
   validateJSON(result, {maxBytes: 16 * 1024 * 1024, maxNodes: 1000000});
   return result;

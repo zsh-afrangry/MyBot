@@ -32,13 +32,15 @@ test('ambiguity and empty queries preserve candidate/coverage boundaries; nested
 });
 test('pagination binds the query and source snapshot; conditional 304 retains original retrieval date', async t => {
   let notModified = false;
-  const h = setup(t, {read: async (kind, params, opts, data) => notModified ? {status: 304} : {status: 200, data: data.catalogs[params.module], etag: '"etag"'}});
+  const rawSha256 = 'a'.repeat(64);
+  const h = setup(t, {read: async (kind, params, opts, data) => notModified ? {status: 304} : {status: 200, data: data.catalogs[params.module], rawSha256, etag: '"etag"'}});
   const first = await h.service.query({action: 'search', module: 'hero', limit: 1}); assert(first.nextCursor);
   const second = await h.service.query({action: 'search', module: 'hero', limit: 1, cursor: first.nextCursor}); assert.equal(second.offset, 1);
   await assert.rejects(h.service.query({action: 'search', module: 'pet', cursor: first.nextCursor}), {code: 'invalid_cursor'});
   h.advance(7 * 3600000); notModified = true;
   const rechecked = await h.service.query({action: 'search', module: 'hero'});
   assert.equal(rechecked.sources[0].retrievedAt, first.sources[0].retrievedAt); assert.notEqual(rechecked.sources[0].checkedAt, first.sources[0].checkedAt);
+  assert.equal(rechecked.sources[0].sourceKey, first.sources[0].sourceKey); assert.equal(rechecked.sources[0].rawSha256, rawSha256);
   assert.equal(h.calls.at(-1).opts.validators.etag, '"etag"');
   h.advance(7 * 3600000); notModified = false; h.data.catalogs.hero.items.push({...h.data.catalogs.hero.items[0], id: '4', title: 'new', detailUrl: '/content/v2/details/hero/4.json.gz'}); h.data.catalogs.hero.count++;
   await assert.rejects(h.service.query({action: 'search', module: 'hero', limit: 1, cursor: first.nextCursor}), {code: 'snapshot_changed'});

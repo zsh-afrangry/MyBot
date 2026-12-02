@@ -13,3 +13,43 @@ export function answerTime(reply, seconds, label) {
   assert(seconds > 0 && [seconds, seconds / 60, seconds / 3600].some(value => hasAnswerNumber(reply, value)),
     'answer missing actual ' + label + '=' + seconds + ' seconds (or minutes/hours)');
 }
+
+const cleanText = value => value.normalize('NFKC').replace(/<[^>]*>/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
+export function factInReply(data, reply, title) {
+  const text = cleanText(reply), titleText = cleanText(title);
+  const clauses = reply.replace(/https?:\/\/[^\s<>]+/gu, '').replace(/20\d\d[-/]\d{1,2}[-/]\d{1,2}/gu, '').split(/[\n。；;]/u);
+  const visit = (value, location = '') => {
+    // A labelled attribute is evidence too: a correct paraphrase need not copy six
+    // consecutive characters. Bind the value to its actual label in the same clause;
+    // unrelated dates, links and bare numbers cannot count as a fact.
+    if (value && !Array.isArray(value) && typeof value === 'object' && typeof value.label === 'string'
+      && ['string', 'number'].includes(typeof value.value)) {
+      const label = cleanText(value.label), leaf = String(value.value);
+      if (label.length >= 2) for (const clause of clauses) {
+        const normalized = cleanText(clause), at = normalized.indexOf(label);
+        if (at < 0) continue;
+        const tail = normalized.slice(at + label.length, at + label.length + 80);
+        if (/^-?\d+(?:\.\d+)?$/u.test(leaf)) {
+          const rawAt = clause.indexOf(value.label), rawTail = rawAt < 0 ? '' : clause.slice(rawAt + value.label.length, rawAt + value.label.length + 80);
+          const number = /-?\d+(?:\.\d+)?/u.exec(rawTail);
+          if (number && Number(number[0]) === Number(leaf)) return {path: location + '/value', matched: {label: value.label, value: value.value}, kind: 'labelled-value'};
+        } else if (cleanText(leaf).length >= 2 && leaf !== title && tail.includes(cleanText(leaf))) {
+          return {path: location + '/value', matched: {label: value.label, value: value.value}, kind: 'labelled-value'};
+        }
+      }
+    }
+    if (typeof value === 'string' && value !== title && /[\p{Script=Han}]/u.test(value) && !/^https?:/u.test(value)) {
+      const leaf = cleanText(value);
+      for (let index = 0; index <= leaf.length - 6; index++) {
+        const match = leaf.slice(index, index + 6);
+        if (!titleText.includes(match) && text.includes(match)) return {path: location, matched: match, kind: 'text-span'};
+      }
+    }
+    if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) {
+      if (/^(?:id|title|name|label|url|href|source\w*|schemaVersion|module|uid|notice|status)$/u.test(key)) continue;
+      const found = visit(child, location + '/' + key); if (found) return found;
+    }
+    return null;
+  };
+  return visit(data);
+}

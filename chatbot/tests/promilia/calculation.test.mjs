@@ -12,6 +12,8 @@ import {battleEffects, damagePanel} from '../../plugins/kurumi-promilia/buffs.js
 import {damageSequence, damageHit} from '../../plugins/kurumi-promilia/damage.js';
 import {resetCalendar} from '../../plugins/kurumi-promilia/calendar.js';
 import {effectiveSkillLevels} from '../../plugins/kurumi-promilia/skills.js';
+import {calculate} from '../../plugins/kurumi-promilia/calculator.js';
+import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {validateShape, OPERATIONS} from '../../plugins/kurumi-promilia/calculation-contracts.js';
 import {PromiliaError, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
 import {setup, actor} from './fixtures.mjs';
@@ -144,4 +146,22 @@ test('calculation rechecks revocation before persisting a result, and cancellati
   const controller = new AbortController(); controller.abort();
   await assert.rejects(h.service.query({action: 'calculate', operation: 'break', input: {}}, {actor, signal: controller.signal}));
   assert.equal(h.service.plans.db.prepare('SELECT COUNT(*) AS n FROM results').get().n, 0);
+});
+test('result references distinguish same-URL data partitions and reject changed data or raw bytes', async () => {
+  const {detail, model} = tinyHero(), sharedUrl = 'https://promilia.wiki/reviewed-synthetic.js';
+  const source = (data, sourceKey, url = sharedUrl) => ({data, sourceKey, url, hash: digest(data), rawSha256: digest('reviewed-synthetic-script'), stale: false, checkedAt: '2026-12-02T00:00:00Z', retrievedAt: '2026-12-02T00:00:00Z'});
+  const snapshots = new Map([
+    ['h', source(detail, 'detail:h', 'https://promilia.wiki/hero/h')], ['hero-loadout', source(model, 'hero-loadout', 'https://promilia.wiki/model.json.gz')],
+    ['grade-rules', source({gb: [], HQ: {}}, 'grade-rules')], ['damage-rules', source(rules, 'damage-rules')],
+  ]);
+  const service = {async target(target) {return snapshots.get(target.resource ?? target.id);}};
+  const request = {operation: 'battle', input: {members: [{heroId: 'h'}]}}, first = await calculate(service, request);
+  const reuse = () => calculate(service, {operation: 'battle', input: {$result: 'stored', path: '/input'}}, {getResult: () => first});
+  assert.deepEqual((await reuse()).output.sequence.totals, first.output.sequence.totals);
+  const partition = snapshots.get('grade-rules'), oldHash = partition.hash;
+  partition.hash = digest('changed extracted data'); await assert.rejects(reuse(), {code: 'result_source_changed'}); partition.hash = oldHash;
+  const oldRaw = partition.rawSha256; partition.rawSha256 = digest('changed raw script');
+  await assert.rejects(reuse(), {code: 'result_source_changed'}); partition.rawSha256 = oldRaw;
+  const legacy = {...first, sources: first.sources.map(({sourceKey, ...row}) => row)};
+  await assert.rejects(calculate(service, {operation: 'battle', input: {$result: 'stored', path: '/input'}}, {getResult: () => legacy}), {code: 'result_source_changed'});
 });

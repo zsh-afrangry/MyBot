@@ -25,7 +25,7 @@ import {MODULES, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
 import {publicTextData, readSelection} from '../../plugins/kurumi-promilia/content.js';
 import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {heldOutQuestions} from './model-questions.mjs';
-import {answerNumber, answerTime} from './model-assertions.mjs';
+import {answerNumber, answerTime, factInReply} from './model-assertions.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/u, ''), flags = process.argv.slice(2);
 const arg = key => flags.includes(key) ? flags[flags.indexOf(key) + 1] : undefined;
@@ -59,22 +59,6 @@ function assertTrial(record, level) {
   assert.equal(input.actions.length, 1); assert.equal(input.actions[0].skillId, '10100312');
   assert(!input.actions[0].broken && !Object.values(input.actions[0].marksBefore ?? {}).some(Boolean));
   assert.equal(member.skillLevels['10100312'] ?? 1, 1);
-}
-const cleanText = value => value.normalize('NFKC').replace(/<[^>]*>/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
-function factInReply(data, reply, title, location = '') {
-  const text = cleanText(reply);
-  if (typeof data === 'string' && data !== title && /[\p{Script=Han}]/u.test(data) && !/^https?:/u.test(data)) {
-    const leaf = cleanText(data);
-    for (let index = 0; index <= leaf.length - 6; index++) {
-      const match = leaf.slice(index, index + 6);
-      if (!cleanText(title).includes(match) && text.includes(match)) return {path: location, matched: match};
-    }
-  }
-  if (data && typeof data === 'object') for (const [key, child] of Object.entries(data)) {
-    if (/^(?:id|title|name|url|href|source\w*|schemaVersion|module|uid|notice|status)$/u.test(key)) continue;
-    const match = factInReply(child, reply, title, location + '/' + key); if (match) return match;
-  }
-  return null;
 }
 async function reset() {assert.equal((await gateway.call('sessions.reset', {key: 'agent:main:kurumi-qq:direct:' + owner, reason: 'new'})).ok, true);}
 async function start() {

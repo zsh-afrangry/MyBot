@@ -81,8 +81,9 @@ export class PromiliaClient {
           try {body = gunzipSync(body, {maxOutputLength: this.maxExpanded});} catch {fail('invalid_compression');}
         }
         if (body.length > this.maxExpanded) fail('response_too_large');
+        meta.rawSha256 = createHash('sha256').update(body).digest('hex');
         const text = new TextDecoder('utf-8', {fatal: true}).decode(body);
-        if (spec.type === 'script-data' && createHash('sha256').update(body).digest('hex') !== spec.sha256) fail('adapter_update_required');
+        if (spec.type === 'script-data' && meta.rawSha256 !== spec.sha256) fail('adapter_update_required');
         if (spec.type === 'html' || spec.type === 'script-data') return {...meta, data: text};
         let data; try {data = JSON.parse(text);} catch {fail('invalid_response');}
         return {...meta, data};
