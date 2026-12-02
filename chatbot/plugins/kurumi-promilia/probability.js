@@ -22,10 +22,13 @@ export function capture(data, input) {
   integer(level, 1, 100); number(hp, 0, 100); integer(world, 1, 4); integer(force, data.forceModel.min, data.forceModel.max); integer(surveyLevel, 1, 10);
   if (typeof cake !== 'boolean' || !Array.isArray(attempts) || attempts.length > 100) fail('invalid_input');
   for (const attempt of attempts) integer(attempt, 1, 10000);
-  if (cardIds && (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > 10 || cardIds.some(id => !data.cards.some(row => row.id === id)))) fail('invalid_card');
+  // The public card key is numeric in this version; the formal ID contract is
+  // string-only. Compare its exact string representation, never the itemId.
+  if (cardIds !== undefined && (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > 10 || new Set(cardIds).size !== cardIds.length
+    || cardIds.some(id => typeof id !== 'string' || !data.cards.some(row => String(row.id) === id)))) fail('invalid_card');
   if (!data.worldLevels.includes(world)) fail('invalid_world_level');
   if (profile.hpMax !== null && hp > profile.hpMax + 1e-8) return {blocked: true, hpMax: profile.hpMax, results: [], notice: '目标实例的血量门槛尚未满足，未进行概率试算。'};
-  const results = data.cards.filter(row => !cardIds || cardIds.includes(row.id)).map(card => {
+  const results = data.cards.filter(row => !cardIds || cardIds.includes(String(row.id))).map(card => {
     const ability = card.ability + (cake ? data.constants.food : 0), survey = target.survey[surveyLevel - 1];
     const difficulty = level + 1 + Math.trunc(f32(f32(f32(100 * f32(hp / 100)) * target.h) / 10000)) - survey;
     const boundary = f32(data.constants.boundary / 10000);

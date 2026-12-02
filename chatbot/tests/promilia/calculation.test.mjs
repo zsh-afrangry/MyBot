@@ -5,7 +5,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {heroStats, roundEven, enemyStats, breakPreview, counterPreview, petConfig} from '../../plugins/kurumi-promilia/numeric.js';
 import {production, productionRate} from '../../plugins/kurumi-promilia/production.js';
-import {training} from '../../plugins/kurumi-promilia/probability.js';
+import {capture, training} from '../../plugins/kurumi-promilia/probability.js';
 import {linearProgram} from '../../plugins/kurumi-promilia/optimizer.js';
 import {sourceBudget} from '../../plugins/kurumi-promilia/progression.js';
 import {battleEffects, damagePanel} from '../../plugins/kurumi-promilia/buffs.js';
@@ -96,6 +96,35 @@ test('training exact rational plans distinguish achieved, finite-zero, impossibl
   const zero = training(model, [{...form, finite: true, donorCount: 0}]).rows[0]; assert.equal(zero.plan.expectedSupply, 0); assert.equal(zero.plan.reachProbability, 0);
   const met = training(model, [{...form, current: Array(6).fill(3)}]).rows[0]; assert.equal(met.plan.expectedTries, 0); assert.equal(met.singleReachProbability, null);
   const missing = training(model, [{...form, current: Array(6).fill(null)}]).rows[0]; assert.equal(missing.plan, null); assert.equal(missing.status, 'needs-input');
+});
+test('formal card selections use exact string keys, not item IDs or coercion, and preserve source order', async t => {
+  const parameters = {normal: {start: [0], guarantee: [3], up: [10000]}};
+  const data = {version: 'synthetic', targets: [{id: 'pet', name: '合成奇波', h: 10000, c: 1000, survey: [0], profiles: [{id: 'normal', kind: 'normal', hpMax: null}]}],
+    cards: [{id: 7, name: '合成卡甲', itemId: '1000007', ability: 30, parameters}, {id: 1, name: '合成卡乙', itemId: '1000001', ability: 40, parameters},
+      {id: 'other', name: '合成卡丙', itemId: '1000002', ability: 50, parameters}],
+    forceModel: {min: 1, max: 10000, initial: 20, levels: [{level: 20, cumulative: 21}], talents: [{id: 't', requiredLevel: 20, gain: 5}]},
+    worldLevels: [1], constants: {boundary: 1000, maxDifficulty: 100, maxInfluence: 12000, food: 10}};
+  const html = '<script>self.__next_f.push(' + JSON.stringify([1, '0:' + JSON.stringify({data}) + '\n']) + ')</script>';
+  const h = setup(t, {read: async () => ({status: 200, data: html})}), input = {targetId: 'pet', profileId: 'normal', level: 20, hp: 30, world: 1, force: 41};
+  const run = async cardIds => {
+    const result = await h.service.query({action: 'calculate', operation: 'capture', input: {...input, ...(cardIds === undefined ? {} : {cardIds})}}, {actor});
+    return h.service.plans.getResult(actor.key, result.resultId);
+  };
+  const all = await run(); assert.deepEqual(all.output.results.map(row => row.card.id), [7, 1, 'other']);
+  for (const cardIds of [['1'], ['other'], ['1', '7']]) {
+    const selected = await run(cardIds); assert.deepEqual(selected.input.cardIds, cardIds);
+    assert.deepEqual(selected.output.results, all.output.results.filter(row => cardIds.includes(String(row.card.id))));
+  }
+  const count = h.service.plans.db.prepare('SELECT COUNT(*) AS n FROM results').get().n;
+  for (const cardIds of [[], ['missing'], ['01'], ['1000001']]) await assert.rejects(run(cardIds), {code: 'invalid_card'});
+  await assert.rejects(run(['1', '1']), {code: 'duplicate_selection'});
+  for (const cardIds of [null, '1', [1], [''], ['1', 7], Array(11).fill('1')]) await assert.rejects(run(cardIds), {code: 'invalid_input'});
+  assert.equal(h.service.plans.db.prepare('SELECT COUNT(*) AS n FROM results').get().n, count, 'invalid selection persisted a result');
+  for (const cardIds of [[], null, [1], ['1', '1'], ['1000001']]) assert.throws(() => capture(data, {...input, cardIds}), {code: 'invalid_card'});
+  const force = await h.service.query({action: 'calculate', operation: 'connection_force', input: {level: 20, talentIds: ['t']}}, {actor});
+  assert.equal(force.value.output.total, 46);
+  for (const [talentIds, code] of [[['missing'], 'invalid_talent'], [['t', 't'], 'duplicate_selection'], [[1], 'invalid_input']])
+    await assert.rejects(h.service.query({action: 'calculate', operation: 'connection_force', input: {level: 20, talentIds}}, {actor}), {code});
 });
 test('two-phase LP covers feasibility, unboundedness and input bounds without arbitrary execution', () => {
   const result = linearProgram([[1, 1], [-1, 0]], [5, -1], [2, 1]); assert.equal(result.status, 'optimal'); assert.deepEqual(result.x, [5, 0]);

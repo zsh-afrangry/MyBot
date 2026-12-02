@@ -10,6 +10,19 @@ test('actual answer numbers allow two-decimal presentation, not nearby inputs or
   assert.throws(() => answerNumber('960', 961, 'material'));
   assert.throws(() => hasAnswerNumber('0', undefined));
 });
+test('answer number punctuation separates values and only valid thousands groups are joined', () => {
+  for (const reply of ['期望32.36，95% 59', '期望32.36,95% 59', '期望32.36, 95% 59']) {
+    answerNumber(reply, 32.35625916280109, 'capture expectation');
+    answerNumber(reply, 95, 'percentile');
+    assert(!hasAnswerNumber(reply, 32.3695)); assert(!hasAnswerNumber(reply, 323695));
+  }
+  for (const reply of ['材料1,970.25，评分30', '材料1,970.25,95%']) answerNumber(reply, 1970.25, 'material');
+  answerNumber('伤害1,234,567.89', 1234567.89, 'damage');
+  answerNumber('变化-1,970.25', -1970.25, 'delta');
+  for (const [reply, wrong] of [['1，970', 1970], ['1,2,3', 123], ['12,34.56', 1234.56], ['1,234,5678', 12345678]])
+    assert(!hasAnswerNumber(reply, wrong), 'punctuation fabricated a number');
+  assert(!hasAnswerNumber('32.35，95%', 32.35625916280109));
+});
 test('time checks accept correctly converted units but not an arbitrary small number', () => {
   for (const reply of ['1527.43秒', '25.46分钟', '0.42小时']) answerTime(reply, 1527.428571, 'collection');
   assert.throws(() => answerTime('0小时；评分1', 1527.428571, 'collection'));

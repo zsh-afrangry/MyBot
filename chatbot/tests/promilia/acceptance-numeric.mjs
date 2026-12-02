@@ -99,6 +99,26 @@ try {
     await assert.rejects(service.query({action: 'calculate', operation: name, batch: Array(21).fill(inputs[name])}, context), {code: 'invalid_input'});
     report.cases.push({name: 'invalid-batch:' + name, passed: true});
   }
+  const captureData = flightProps(resource('capture'), 'data'), captureInput = {cake: false, surveyLevel: 1, ...inputs.capture, attempts: [1, 3, 100]};
+  const captureBaseline = clean(baseline.capture.evaluate(captureData, captureInput));
+  const selectedCards = [...captureData.cards.map(card => [String(card.id)]), captureData.cards.map(card => String(card.id)).reverse()];
+  const profile = captureData.targets.find(row => row.id === captureInput.targetId).profiles.find(row => row.id === captureInput.profileId);
+  const projectCapture = rows => rows.map(({card, base, expected, p95, guarantee, firstPanel}) => ({card: {id: card.id, name: card.name, itemId: card.itemId}, base, expected, p95, guarantee, firstPanel}));
+  for (const cardIds of selectedCards) {
+    const input = {...captureInput, cardIds}, result = await service.query({action: 'calculate', operation: 'capture', input, fields: ['/output']}, context);
+    const stored = service.plans.getResult(actor.key, result.resultId);
+    const expected = captureBaseline.filter(row => cardIds.includes(String(row.card.id)));
+    check('formal-card-selection:' + cardIds.join(','), projectCapture(stored.output.results), projectCapture(expected), input);
+    check('formal-card-attempts:' + cardIds.join(','), stored.output.results.map(row => row.attempts.map(({attempt, probability, panel}) => ({attempt, probability, panel}))),
+      expected.map(row => input.attempts.map(attempt => {const result = baseline.capture.attempt(row.base, row.card.parameters[profile.kind], input.world, attempt); return {attempt, probability: result.probability, panel: result.panel};})), input);
+    check('formal-card-input:' + cardIds.join(','), stored.input.cardIds, cardIds, input);
+  }
+  const forceMaxLevel = Math.max(...captureData.forceModel.levels.map(row => row.level));
+  for (const talent of captureData.forceModel.talents) for (const level of [...new Set([1, Math.max(1, talent.requiredLevel - 1), talent.requiredLevel, forceMaxLevel])]) {
+    const input = {level, talentIds: [talent.id]}, result = await service.query({action: 'calculate', operation: 'connection_force', input, fields: ['/output']}, context);
+    const expected = captureData.forceModel.initial + captureData.forceModel.levels.find(row => row.level === level).cumulative + (level >= talent.requiredLevel ? talent.gain : 0);
+    check('formal-force-talent:' + talent.id + ':' + level, service.plans.getResult(actor.key, result.resultId).output.total, expected, input);
+  }
   const enemy = get('details_enemy_300032').enemyStats;
   for (const level of [1, enemy.maxLevel]) for (const players of [1, 2, 3]) for (const preset of [undefined, ...enemy.presets]) {
     const input = {enemyId: '300032', level, players, ...(preset ? {presetId: preset.id} : {})};
@@ -133,6 +153,11 @@ try {
   const highStored = service.plans.getResult(actor.key, highTargetFight.resultId);
   check('formal-team-target-110', highStored.output.sequence.totals, baseline.load(43201).__test.W(highStored.output.actions, damagePanel(highStored.output.panels[0]), nativeEffects.buffs, nativeEffects.sources, highStored.input.target, highStored.output.enabledSeries, highStored.input.initialMarks).totals, highStored.input);
   const bad = [
+    ...[[[], 'invalid_card'], [['unknown'], 'invalid_card'], [[captureData.cards[0].itemId], 'invalid_card'],
+      [[String(captureData.cards[0].id), String(captureData.cards[0].id)], 'duplicate_selection'], [[captureData.cards[0].id], 'invalid_input']]
+      .map(([cardIds, code]) => ['capture', {...captureInput, cardIds}, code]),
+    ['connection_force', {level: 20, talentIds: ['missing']}, 'invalid_talent'],
+    ['connection_force', {level: forceMaxLevel + 1}, 'invalid_input'],
     ['enemy_stats', {enemyId: '300032', level: enemy.maxLevel + 1}, 'invalid_input'],
     ['enemy_stats', {enemyId: '300032', presetId: 'dungeon:missing:wave:1'}, 'unknown_preset'],
     ['enemy_stats', {enemyId: '300032', presetId: ''}, 'unknown_preset'],

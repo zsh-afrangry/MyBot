@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 
 export function hasAnswerNumber(reply, value) {
   assert(Number.isFinite(value), 'non-finite expected answer');
-  const numbers = [...reply.replaceAll(',', '').replaceAll('，', '').matchAll(/-?\d+(?:\.\d+)?/gu)].map(match => Number(match[0]));
+  // Strip commas only inside a valid thousands-grouped number. List punctuation
+  // after a decimal (e.g. "32.36，95%") must never concatenate adjacent values.
+  const numbers = [...reply.matchAll(/-?\d+(?:,\d+)*(?:\.\d+)?/gu)].flatMap(([token]) =>
+    /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u.test(token) ? [Number(token.replaceAll(',', ''))] : token.split(',').map(Number));
   return numbers.some(number => Math.abs(number - value) <= .0051); // presentation rounded to two decimal places
 }
 export function answerNumber(reply, value, label) {
