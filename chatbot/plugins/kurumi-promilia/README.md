@@ -5,7 +5,7 @@
 ## 给 AI 的使用手册
 
 1. `discover` 看模块和计算目录；`discover topic=usage|query|plans` 按需学规则，`discover operation=<名称>` 看该计算输入结构、单位、默认值与限制。
-2. `search module=<模块> query=<名称>` 解析真实 ID，歧义读候选再澄清。`schema target={module,id}` 查看结构，`read` 用同一 target 与 JSON Pointer 的 `path/fields` 只取必要数据。
+2. `search query=<关键词>` 查跨模块索引，已知模块可加 `module` 查目录，解析真实 ID，歧义读候选再澄清。`schema target={module,id}` 查看结构，`read` 用同一 target 与 JSON Pointer 的 `path/fields` 只取必要数据。
 3. 形成目标、约束、假设和少量有理由的候选；先排除不合法状态，再试算、比较并据收益调整。不穷举全配装，不把启发式候选称为全局最优。
 4. `calculate` 的 `input` 与 `batch` 二选一。普通 batch 最多20个同类候选；battle最多5、progression最多10。模型与来源哈希、规范化输入及完整输出保存在私有结果中。
 5. 结果太大时返回 `needs_projection` 和 `resultId`；用 `schema resultId=...` 查结构、`result resultId=... path=... fields=[...]` 续读，不能把未返回字段当0。数组续页保持原参数及 `nextCursor`；资料变化重新第一页。
@@ -55,7 +55,7 @@
 
 - 新建省略id；修改先 `plan_get` 取得真实id/version，完整替换payload，携带 `id/expectedVersion`。
 - 同一意图重试使用相同requestKey及相同参数；新意图新key。冲突重读，不猜版本。
-- 新会话先 `plan_list`，再get；`plan_compare` 按选定JSON Pointer对比2–8份方案。保存回执失败不声称已保存。
+- 新会话先 `plan_list`，再get；ID逐字使用返回值，未找到先重新列表核对，不反复重试错ID或重建仍在列表的方案。`plan_compare` 必填fields，按JSON Pointer对比2–8份不同方案。保存回执失败不声称已保存。
 - 方案摘要是模型填写的领域状态；核对或续算时按结果引用读取原始input/output，不能只信名字或摘要中的数值。
 - 私有方案和结果存于独立SQLite，支持重启续接；不访问浏览器IndexedDB，不导入账号文件。个人数据、媒体和地图属于二次开发范围。
 

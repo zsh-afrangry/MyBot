@@ -13,7 +13,7 @@ export function fixtureData() {
     for (const row of items) details[`${module}:${row.id}`] = {schemaVersion, module, id: row.id, title: row.title, body: '明确的合成剧情',
       attributes: [{name: '合成等级', value: 0}], numeric: {level: 1, attack: 12.25}, relations: [{href: '/pet/1', name: '关联样例'}], image: {url: '/private-media-not-requested'}};
   }
-  return {catalogs, details, search: {schemaVersion, items: Object.entries(catalogs).flatMap(([module, value]) => value.items.map(row => ({module, ...row})))}};
+  return {catalogs, details, search: {schemaVersion: 'azpr-search/3', items: Object.entries(catalogs).flatMap(([module, value]) => value.items.map(row => ({module, ...row})))}};
 }
 export function setup(t, {read, dependencies = {}, config = {}} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'promilia-test-')), data = fixtureData(), calls = [];

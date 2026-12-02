@@ -2,6 +2,7 @@
 export const ORIGIN = 'https://promilia.wiki';
 export const MODEL_VERSION = 'promilia-3217420-v2';
 export const CONTENT_SCHEMA = 'azpr-content/2';
+export const SEARCH_SCHEMA = 'azpr-search/3';
 export const MODULES = Object.freeze(Object.fromEntries([
   ['hero', '角色', ['numeric', 'skills', 'favorability', 'heroProfile', 'recommendations']],
   ['pet', '奇波', ['numeric', 'petSkills', 'petProgress', 'petFactors', 'petEcology', 'petAcquisition', 'petAttributeModel']],

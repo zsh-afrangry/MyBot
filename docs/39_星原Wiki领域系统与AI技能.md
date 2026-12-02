@@ -100,6 +100,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - M4/M5进行中：已修复8因子槽并升模型v2，真实Wiki刷新独立对照16,305项通过（`m6-numeric-live-01.json`）；真实模型16模块及3道独立题分组通过（`m5-catalog-03.json`、`m5-heldout-02.json`）。完整模型首轮在重启续接时以unrounded诊断替代汇总而失败（`m5-unified-model-01.json`，sourceStable=true），已明确结果口径，继续整批复验，不将分组拼合称完整通过。
 - M6回归：`252dd30`全部已跟踪JS/MJS离线1,077项通过、0跳过；确认核心70、个人领域171分别通过，不与相关203项重叠累计。统一确定性16模块场景通过、sourceStable=true且网关停止/夹具清理核验通过（`m5-unified-fixture-02.json`）；完整真实模型和生产集成仍待完成。
 - 复验`9ccf02e`：全部已跟踪离线1,078项及独立数值16,305项通过。完整真实模型核心3轮（含真实重启）通过，家园查询因验收器只认连续6字原文而误拒合法“等级=1”事实，失败保留在`m5-unified-model-02.json`；验收补充同句标签/值核对，仍要求真实详情、来源哈希及非标题事实。
+- `80dab14`独立数值16,306项、全部JS/MJS离线1,080项及默认36场景整批通过（`m6-numeric-live-04.json`、`m6-all-js-offline-03.log`、`m6-default-fixtures-01.json`）；场景sourceStable=true，6个既有反馈场景未报告清理状态，不冒称全清理。完整模型第3轮因抄错方案ID且没有原始结果续接失败，保留`m5-unified-model-03.json`，补通用恢复指引后重跑。
 
 ### 交接判据与开工状态
 
@@ -129,6 +130,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 验收器按业务语义核对：无actions的battle是合法效果发现，不算伤害候选；首件装备真实上限5，20级须拒绝并说明、补算上限；非匹配职业看matched=false/零加成。允许模型修正中间试算，但最终输入/输出必须符合请求；回答数值收紧为两位小数误差，时间可用秒/分/小时。失败证据保留，不降低来源、归属或持久化判据。
 - 明确伤害汇总和unrounded诊断的解释，并补齐辅助省略技能级时取最高级的默认说明；不改同版公式或放宽数值判据。改回方式为恢复battle契约、返回说明及手册，基准和模型版本不变。
 - 自审复现同URL多份静态JSON让战斗结果引用误报变更（`m6-reference-audit-01.json`）。按来源分区sourceKey匹配，同时保留提取数据sha256和响应解压后字节rawSha256；歧义旧引用拒绝而非猜测。补正常续算/真实变化拒绝回归，不改数值模型；改回方式为恢复引用匹配及元数据字段，旧结果只读仍可保留。
+- 真实全局索引为azpr-search/3，不与目录azpr-content/2共用schema；补独立schema及正式宿主跨模块索引检查，未知版本仍拒绝。方案列表/详情/错误返回补逐字ID核对和原始结果续接指引；重复方案比较拒绝，不自动纠错ID或改动归属，验收只认成功的续接/比较。
 
 ### 待确认
 

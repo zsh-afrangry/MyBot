@@ -30,6 +30,17 @@ test('ambiguity and empty queries preserve candidate/coverage boundaries; nested
   await assert.rejects(service.query({action: 'read', target: {module: 'hero', id: 'nonexistent'}}), {code: 'entity_not_in_catalog'});
   await assert.rejects(service.query({action: 'read', target: {module: 'hero', id: '1'}, path: '/missing'}), {code: 'missing_field'});
 });
+test('cross-module search uses its independent upstream schema and refuses changed or forged indexes', async t => {
+  const h = setup(t);
+  assert.equal(h.data.search.schemaVersion, 'azpr-search/3');
+  const found = await h.service.query({action: 'search', query: '星原甲', where: [{path: '/module', op: 'eq', value: 'hero'}]});
+  assert.equal(found.items.length, 1); assert.equal(found.items[0].module, 'hero'); assert.equal(found.items[0].id, '1');
+  for (const schemaVersion of ['azpr-content/2', 'azpr-search/4']) assert.throws(() => h.service.validate('search', {}, {...h.data.search, schemaVersion}), {code: 'schema_changed'});
+  for (const change of [{module: 'private'}, {detailUrl: '/other'}, {id: '../escape'}]) {
+    assert.throws(() => h.service.validate('search', {}, {...h.data.search, items: [{...h.data.search.items[0], ...change}]}));
+  }
+  assert.throws(() => h.service.validate('search', {}, {...h.data.search, items: [h.data.search.items[0], h.data.search.items[0]]}), {code: 'invalid_response'});
+});
 test('pagination binds the query and source snapshot; conditional 304 retains original retrieval date', async t => {
   let notModified = false;
   const rawSha256 = 'a'.repeat(64);
@@ -84,6 +95,8 @@ test('private plan version/idempotency, comparison, result ownership and restart
   const other = await h.service.query({action: 'plan_save', plan: {...plan, name: '第二方案', requestKey: 'trial:3'}}, options);
   const comparison = await h.service.query({action: 'plan_compare', planIds: [first.id, other.id], fields: ['/payload/power', '/payload/missing']}, options);
   assert.equal(comparison.items[0].values['/payload/power'], 2); assert.deepEqual(comparison.items[0].values['/payload/missing'], {status: 'missing'});
+  await assert.rejects(h.service.query({action: 'plan_compare', planIds: [first.id, first.id], fields: ['/payload/power']}, options), {code: 'invalid_input'});
+  assert.match((await h.service.query({action: 'plan_list'}, options)).notice, /完整ID/);
   const resultId = h.service.plans.putResult(actor.key, {input: {hypothesis: 1}});
   await assert.rejects(h.service.query({action: 'result', resultId}, {actor: {...actor, key: 'qq:user:other'}}), {code: 'result_not_found'});
   await h.service.stop();

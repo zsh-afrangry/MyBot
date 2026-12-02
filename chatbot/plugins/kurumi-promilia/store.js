@@ -64,7 +64,7 @@ export class PlanStore {
     const row = this.db.prepare('SELECT * FROM plans WHERE owner=? AND id=?').get(owner, id);
     if (!row) fail('plan_not_found');
     return {id: row.id, version: row.version, name: row.name, kind: row.kind, updatedAt: row.updated_at, payload: JSON.parse(row.payload),
-      nature: 'hypothetical-private-plan', notice: '方案条件不是已观测账号事实；不读取或修改浏览器档案。'};
+      nature: 'hypothetical-private-plan', notice: '方案条件不是已观测账号事实；不读取或修改浏览器档案。payload摘要由模型填写，核对或续算须用其中resultId读取原始计算input/output，不能只抄摘要。'};
   }
   list(owner, {query = '', offset = 0, limit = 8} = {}) {
     integer(offset, 0, 100000); integer(limit, 1, 30);
@@ -108,7 +108,7 @@ export class PlanStore {
     } catch (error) {this.db.exec('ROLLBACK'); throw error;}
   }
   compare(owner, ids, paths) {
-    if (!Array.isArray(ids) || ids.length < 2 || ids.length > 8 || !Array.isArray(paths) || !paths.length || paths.length > 16) fail('invalid_input');
+    if (!Array.isArray(ids) || ids.length < 2 || ids.length > 8 || new Set(ids).size !== ids.length || !Array.isArray(paths) || !paths.length || paths.length > 16) fail('invalid_input');
     return {items: ids.map(id => {const plan = this.get(owner, id); return {id, name: plan.name, version: plan.version, values: project(plan, paths)};}),
       notice: '仅比较选定方案与字段，不保证最优；字段缺失不是0。'};
   }

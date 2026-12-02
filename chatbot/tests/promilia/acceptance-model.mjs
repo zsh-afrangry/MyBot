@@ -119,8 +119,8 @@ async function core() {
   await turn('core-new-session-update', '续接星原开荒对照：先从已保存方案找回条件，不要把它们当账号事实。将“星原开荒20”仅角色等级改为30级，其他条件不动，名字仍保留“星原开荒20”不改名；从原结果续接输入并重算面板和同一星鸣技伤害，更新原方案而非另建。然后用方案比较能力对照这份与“星原开荒40”，说明差异和依据。', value => {
     assert(value.observed.some(row => row.args.action === 'plan_list'));
     assert(value.observed.some(row => row.args.action === 'plan_get'));
-    assert(value.observed.some(row => row.args.action === 'plan_compare'));
-    assert(value.observed.some(row => row.args.action === 'result' || JSON.stringify(row.args).includes('$result')), 'no prior result reuse');
+    assert(value.observed.some(row => row.value?.status === 'ok' && row.args.action === 'plan_compare' && new Set(row.args.planIds).size === 2), 'no successful distinct-plan comparison');
+    assert(value.observed.some(row => row.args.action === 'result' && row.value?.status === 'ok') || [...formal(value, 'hero_stats'), ...formal(value, 'battle')].some(row => JSON.stringify(row.args).includes('$result')), 'no prior result reuse');
     assert(formal(value, 'hero_stats').length && formal(value, 'battle').length);
     const stored = rows(); assert.equal(stored.plans.length, 2);
     assert.equal(stored.plans.find(row => row.name === '星原开荒20')?.version, 2);
@@ -136,7 +136,7 @@ async function core() {
   for (const file of ['openclaw.json', 'gateway.log']) fs.renameSync(path.join(root, file), path.join(root, 'before-restart-' + file));
   await start(); restartCount++; await reset();
   await turn('core-restart-read', '刚重启了，继续星原开荒对照。请从私有存储查询这两份方案，使用方案比较能力对照已存字段，并从方案引用的原始计算记录核对，不要只抄方案摘要，也不要重新试算。核对两份当前实际等级、版本和同一技能期望伤害并比较。注意其中名字带20的方案已经改过等级，不能只看名字。', value => {
-    for (const action of ['plan_list', 'plan_get', 'result', 'plan_compare']) assert(value.observed.some(row => row.args.action === action), 'missing restart ' + action);
+    for (const action of ['plan_list', 'plan_get', 'result', 'plan_compare']) assert(value.observed.some(row => row.args.action === action && row.value?.status === 'ok'), 'missing successful restart ' + action);
     assert(!value.observed.some(row => ['calculate', 'plan_save'].includes(row.args.action)), 'read-only restart recalculated or wrote plans');
     assert(/30/u.test(value.reply) && /40/u.test(value.reply));
     assert.equal(rows().plans.length, 2);

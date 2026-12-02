@@ -3,7 +3,7 @@ import path from 'node:path';
 import {PromiliaClient, endpoint} from './client.js';
 import {PlanStore, PublicCache, canonical, digest} from './store.js';
 import {citations, describe, flightProps, literalResource, matchWhere, pageText, pointer, publicTextData, readSelection, validateContent} from './content.js';
-import {ACTIONS, CONTENT_SCHEMA, DEFERRED, MODEL_VERSION, MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, integer, keysOnly, normalize, object, validateJSON} from './policy.js';
+import {ACTIONS, SEARCH_SCHEMA, DEFERRED, MODEL_VERSION, MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, integer, keysOnly, normalize, object, validateJSON} from './policy.js';
 import {OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
 import {calculate} from './calculator.js';
 
@@ -62,7 +62,7 @@ export class PromiliaService {
   validate(kind, params, body) {
     if (kind === 'catalog' || kind === 'detail') return validateContent(body, {...params, catalog: kind === 'catalog'});
     if (kind === 'search') {
-      if (!object(body) || body.schemaVersion !== CONTENT_SCHEMA || !Array.isArray(body.items)) fail('schema_changed');
+      if (!object(body) || body.schemaVersion !== SEARCH_SCHEMA || !Array.isArray(body.items)) fail('schema_changed');
       const ids = new Set();
       for (const row of body.items) {
         if (!object(row) || !Object.hasOwn(MODULES, row.module)) fail('invalid_response');
@@ -184,7 +184,8 @@ export class PromiliaService {
       const owner = privateKey();
       // A stable hash covers the complete private list, not just the first display page.
       const all = this.plans.catalog(owner, args.query ?? '');
-      result = this.select(all, {limit: args.limit ?? 8, ...(args.cursor ? {cursor: args.cursor} : {})}, digest(all), ['plans', args.query ?? '']);
+      result = this.select(all, {limit: args.limit ?? 8, ...(args.cursor ? {cursor: args.cursor} : {})}, digest(all), ['plans', args.query ?? ''],
+        {notice: 'planId须逐字使用items返回的id，不猜写；plan_not_found先重新列表核对完整ID，不重复同一失败参数或要求重建仍在列表的方案。get后按结果引用读取原始input/output再续算。'});
     } else if (args.action === 'plan_get' || args.action === 'result') {
       const owner = privateKey(), data = args.action === 'result' ? this.plans.getResult(owner, args.resultId) : this.plans.get(owner, args.planId);
       const selected = Object.fromEntries(SELECT.filter(key => args[key] !== undefined).map(key => [key, args[key]]));

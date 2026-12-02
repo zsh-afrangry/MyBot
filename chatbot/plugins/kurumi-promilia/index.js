@@ -37,7 +37,7 @@ const MESSAGES = {
   schema_changed: '站点结构已变化，需更新适配，未冒充已读取', adapter_update_required: '站点脚本版本需重新核对，未执行陌生逻辑',
   upstream_forbidden: '站点拒绝读取，已退避', rate_limited: '站点限流，请稍后再查', upstream_backoff: '站点仍在退避等待中',
   network_failed: '暂时无法连接站点', timeout: '站点读取超时', not_found: '来源没有这份资料', cancelled: '操作已取消',
-  plan_not_found: '当前身份下未找到方案', result_not_found: '当前身份下未找到该试算结果',
+  plan_not_found: '当前身份下未找到这个ID；先plan_list逐字核对完整id（含每段字符）再get，不重复同一失败ID，不要求重建仍在列表的方案', result_not_found: '当前身份下未找到该试算结果，先从方案核对完整resultId，不猜写',
   version_conflict: '方案已改变，请重新读取再修改', idempotency_conflict: '同一请求键的参数已改变，未重复提交',
   choose_skill_preset: '该技能有多个预设，请先calculate skills取得可用presetId', skill_model_incomplete: '该技能分支或分段仍待核，未编造伤害',
   result_version_changed: '结果的计算模型版本已变化，请重算', result_source_changed: '引用结果的来源资料已变化，请重新取数计算',
