@@ -127,6 +127,7 @@ finally {
   if (model) {model.closeAllConnections(); await new Promise(resolve => model.close(resolve));}
   report.passed &&= report.gracefulStop;
   if (report.passed) fs.rmSync(root, {recursive: true, force: true}); else report.diagnosticsRoot = root;
+  report.fixtureRemoved = !fs.existsSync(root);
   fs.mkdirSync(path.dirname(out), {recursive: true}); fs.writeFileSync(out, JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600});
   console.log(JSON.stringify({passed: report.passed, cases: report.cases.length, evidence: out, error: report.error}));
 }

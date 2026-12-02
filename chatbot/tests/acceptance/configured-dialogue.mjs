@@ -14,14 +14,17 @@ export function configuredModel(repo) {
   const env = JSON.parse(fs.readFileSync('/home/afrangry/.openclaw-fusion/runtime-env.json', 'utf8'));
   const key = env[provider.apiKey?.id];
   if (typeof key !== 'string' || !key) throw Error('model_credential_unavailable');
-  return {primary, modelId, url: url.href.replace(/\/$/u, '') + '/chat/completions', key};
+  const spec = provider.models.find(row => row.id === modelId);
+  if (!spec) throw Error('configured_model_missing');
+  return {primary, modelId, url: url.href.replace(/\/$/u, '') + '/chat/completions', key,
+    maxTokens: spec.maxTokens, contextWindow: spec.contextWindow, reasoning: spec.reasoning === true};
 }
 
-export async function relayConfiguredModel(upstream, request, reply) {
+export async function relayConfiguredModel(upstream, request, reply, {maxTokens = 2000} = {}) {
   const response = await fetch(upstream.url, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60000),
     headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + upstream.key},
-    body: JSON.stringify({...request, model: upstream.modelId, max_tokens: 2000, temperature: 0}),
+    body: JSON.stringify({...request, model: upstream.modelId, max_tokens: maxTokens, temperature: 0}),
   });
   if (!response.ok) throw Error('Configured model HTTP ' + response.status);
   reply.writeHead(200, {'Content-Type': response.headers.get('content-type') ?? 'application/json'});
@@ -68,6 +71,23 @@ export function observedAuthorization(results, {domain, proposalId, payloadHash}
       && grant.domain === domain && grant.proposalId === proposalId && grant.payloadHash === payloadHash));
 }
 
+// Only unwrap a complete matching external boundary. Headers are metadata, never JSON.
+export function unwrapObservedResult(content) {
+  let value = content;
+  for (let i = 0; i < 12; i++) {
+    if (typeof value === 'string') {
+      const boundary = /<<<EXTERNAL_UNTRUSTED_CONTENT id="([a-zA-Z0-9_-]+)">>>\n([\s\S]*?)\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="\1">>>/u.exec(value);
+      if (boundary) value = boundary[2].replace(/^Source:[^\n]*\n(?:Task:[^\n]*\n)?---\n/u, '');
+      try {value = JSON.parse(value); continue;} catch {return value;}
+    }
+    if (Array.isArray(value) && value.length === 1) {value = value[0].text; continue;}
+    if (value?.result) {value = value.result; continue;}
+    if (value?.content?.length === 1) {value = value.content[0].text; continue;}
+    return value;
+  }
+  throw Error('tool_result_unwrap_failed');
+}
+
 export function observeToolResults() {
   const calls = new Map(), seen = new Set();
   return (messages, results) => {
@@ -78,14 +98,7 @@ export function observeToolResults() {
       const id = message.tool_call_id;
       if (message.role !== 'tool' || !id || seen.has(id) || !calls.has(id)) continue;
       seen.add(id);
-      let value = message.content;
-      for (let i = 0; i < 7; i++) {
-        if (typeof value === 'string') {try {value = JSON.parse(value); continue;} catch {break;}}
-        if (Array.isArray(value) && value.length === 1) {value = value[0].text; continue;}
-        if (value?.result) {value = value.result; continue;}
-        if (value?.content?.length === 1) {value = value.content[0].text; continue;}
-        break;
-      }
+      const value = unwrapObservedResult(message.content);
       results.push({...calls.get(id), value});
     }
   };

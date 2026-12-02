@@ -14,7 +14,7 @@ export const HERO_CONFIG = o({level: i(1), rank: i(1, 20), runeSlots: a(i(1, 20)
   equipment: a(o({id: s(), level: i(0), star: i(1, 20), quality: i(1, 20)}, ['id']), 5, {min: 5}),
 });
 const bonus = o({id, value: n(-1e6, 1e6), isRatio: b}, ['id', 'value', 'isRatio']);
-const PET_CONFIG = o({mode: e('battle', 'arena'), level: i(1), potentials: map(i(1, 9), 6), factorIds: a(id, 10), pulseCount: i(0, 100), favorabilityLevel: i(1, 10), inheritanceEnabled: b,
+const PET_CONFIG = o({mode: e('battle', 'arena'), level: i(1), potentials: map(i(1, 9), 6), factorIds: a(id, 8), pulseCount: i(0, 100), favorabilityLevel: i(1, 10), inheritanceEnabled: b,
   holder: o({attack: n(), defense: n(), hp: n()}), catalogBonuses: a(bonus, 100), surveyBonuses: a(bonus, 100)});
 const RANCH_CONFIG = o({slotMode: e('manual', 'home'), slots: i(0), homeLevel: i(1), caretakerId: id, working: b, score: i(1), talentId: id, technologyIds: a(id),
   hoursPerDay: n(0, 24), mode: e('auto', 'manual'), minBatchMinutes: n(1, 1440), configuration: a(o({id, count: i(1)}, ['id', 'count'])), replacements: map(id)});
@@ -39,7 +39,7 @@ export const OPERATIONS = {
   hero_stats: operation('角色配装面板、黑绿字、词条与套装', o({heroId: id, config: HERO_CONFIG}, ['heroId']),
     'rows属性原始单位（ratio属性100=1%）；raw、skills、sets、config与warnings', ['hero-loadout', 'hero详情/numeric'], '默认Lv1/临阶1/定弦0/无装备；临阶最低等级不满足返回显式试算警告。'),
   equipment_stats: operation('单件装备等级／品质／职业匹配面板', o({equipmentId: id, level: i(0), quality: i(1, 20), profession: s()}, ['equipmentId']), 'main[]原始属性值', ['hero-loadout'], '默认等级0、品质1、无职业匹配。星级技能在hero_stats计算。'),
-  pet_stats: operation('奇波战斗／竞技场面板、资质与牵绊继承', o({petId: id, config: PET_CONFIG}, ['petId']), 'attributes、qualification、crown、inherited、config', ['pet-attribute-model', 'pet详情'], '默认战斗Lv1、潜能3、无因子／源脉／继承；竞技场仅本地预览；因子最多4个且不重复。'),
+  pet_stats: operation('奇波战斗／竞技场面板、资质与牵绊继承', o({petId: id, config: PET_CONFIG}, ['petId']), 'attributes、qualification、crown、inherited、config', ['pet-attribute-model', 'pet详情'], '默认战斗Lv1、潜能3、无因子／源脉／继承；竞技场仅本地预览；因子最多8个且不重复（同版面板8槽，非完整遗传合法性判定）。'),
   enemy_stats: operation('敌人等级、预设与多人修正', o({enemyId: id, level: i(1), presetId: id, players: i(1, 3)}, ['enemyId']), 'attack/defense/hp/weaknessPoint、correctionRaw', ['enemy详情/enemyStats'], '默认Lv1、单人、无预设；只使用已联接的预设。'),
   break: operation('破韧扣槽与剩余槽预览', o({breakPercent: n(0, 1e6), breakValue: n(), tagBonusPercent: n(-100, 1e6), targetWeaknessPercent: n(0, 1e6), targetElementWeaknessPercent: n(0, 1e6), suppressionEnabled: b,
     levelDeficit: i(0, 110), minClamp: n(-1), maxClamp: n(-1), currentRemainingStance: nullable(n())}), 'rawDeduction、estimatedDeduction、remainingStancePreview', ['break-rules'], '百分数为100=100%；默认0基础、目标倍率100%、无压制、无夹取；按同版round-to-even，服务器剩余槽为准。'),
@@ -51,7 +51,7 @@ export const OPERATIONS = {
     goal: a(nullable(i(1, 9)), 6, {min: 6}), finite: b, donorCount: nullable(i(0, 999))}, ['petId', 'axisIndex', 'current', 'donor', 'goal']), 100, {min: 1})}, ['forms']),
     'rows单步分布／exact分数／plan；summary汇总', ['training'], '6维顺序从资源dimensions取得；档位1–9、未知null；finite默认false，true需donorCount。达到目标与陪练耗尽是不同终点。'),
   production: operation('家园工种效率、产出与孵化时间', o({profileId: id, score: i(1), talentIds: a(id), technologyIds: a(id), worldBuildingIds: a(id), conditions: map(s(), 30), playerLevel: i(1), baseSeconds: nullable(n()), working: b}, ['profileId']),
-    'combined/timeRatio/efficiency（比值非百分数）、hatching.finalSeconds、active/ignored/locked', ['pet-production'], '默认评分1、玩家100、working=true、无增益，2024/2023/1021条件默认字符串1；working=false仅孵化可用。条件用原始键值；孵化最短时间和float32保留。'),
+    'combined/timeRatio/efficiency（比值非百分数）、孵化finalSeconds（output根字段）、active/ignored/locked', ['pet-production'], '默认评分1、玩家100、working=true、无增益，2024/2023/1021条件默认字符串1；working=false仅孵化可用。条件用原始键值；孵化最短时间和float32保留。'),
   progression: operation('多对象养成成本合并、显式库存扣减及刷取／制作／周期／牧场／采集排程', o({targets: a(TARGET, 100, {min: 1}), inventory: map(n(0, 1e12), 1000), choices: map(s(), 1000), config: BUDGET_CONFIG}, ['targets']),
     'targets[].input/costs/warnings、costs合计、budget.rows/farms/crafts/periods/unresolved/estimatedSeconds', ['progression-planner'], '省略目标字段使用该对象Wiki默认目标，须读input核对；inventory是本次假设。数量原生材料单位，时间秒；周期／随机期望不是保证集齐。'),
   ranch: operation('联合产物牧场排程与同率替换候选', o({needs: map(n(0, 1e9), 100), config: RANCH_CONFIG, playerLevel: i(1)}, ['needs']),

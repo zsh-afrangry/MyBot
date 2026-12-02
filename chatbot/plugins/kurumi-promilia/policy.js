@@ -1,6 +1,6 @@
 // Public-resource and capability inventory. Never treat a website as executable policy.
 export const ORIGIN = 'https://promilia.wiki';
-export const MODEL_VERSION = 'promilia-3217420-v1';
+export const MODEL_VERSION = 'promilia-3217420-v2';
 export const CONTENT_SCHEMA = 'azpr-content/2';
 export const MODULES = Object.freeze(Object.fromEntries([
   ['hero', '角色', ['numeric', 'skills', 'favorability', 'heroProfile', 'recommendations']],

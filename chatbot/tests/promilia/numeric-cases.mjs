@@ -39,12 +39,12 @@ export function numericCases({baseline, get, heroes, pets, damageRules, gradeRul
   for (const detail of pets) for (const mode of ['battle', 'arena']) for (const level of [1, 20, Math.min(80, detail.numeric.maxLevel)]) {
     const pulses = detail.petProgress.pulse.stages.flatMap(row => row.nodes);
     if (mode === 'arena' && !petModel.arena?.pets[detail.id]) continue;
-    for (const pulseCount of [0, pulses.length]) {
-      const input = {mode, level, pulseCount, potentials: {'1': 9, '3': 3, '5': 5, '7': 8, '229': 7, '230': 4}, factorIds: petModel.factors.filter(row => row.static).slice(0, 3).map(row => row.id), favorabilityLevel: 10,
+    for (const pulseCount of [0, pulses.length]) for (const factorCount of [0, 3, 8]) {
+      const input = {mode, level, pulseCount, potentials: {'1': 9, '3': 3, '5': 5, '7': 8, '229': 7, '230': 4}, factorIds: petModel.factors.filter(row => row.static).slice(0, factorCount).map(row => row.id), favorabilityLevel: 10,
         inheritanceEnabled: true, holder: {attack: 1234, defense: 300, hp: 5000}, catalogBonuses: [], surveyBonuses: []};
       const actual = petStats(detail.numeric, detail.petAttributeModel, petModel, pulses, input), expected = baseline.load(84357).f(detail.numeric, detail.petAttributeModel, petModel, pulses, input);
       const project = value => ({attributes: value.attributes.map(({id, total, base, bonus}) => ({id, total, base, bonus})), qualification: value.qualification, inherited: value.inherited});
-      check(`pet:${detail.id}:${mode}:${level}:${pulseCount}`, project(actual), project(expected), input);
+      check(`pet:${detail.id}:${mode}:${level}:${pulseCount}:${factorCount}`, project(actual), project(expected), input);
     }
   }
   for (const target of captureData.targets.filter((_, i) => i % 11 === 0)) for (const profile of target.profiles) for (const level of [1, 20, 100]) for (const world of captureData.worldLevels) {

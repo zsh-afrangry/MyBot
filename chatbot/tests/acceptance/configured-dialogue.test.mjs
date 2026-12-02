@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {findObservedToolResult, observedAuthorization, observeToolResults} from './configured-dialogue.mjs';
+import {findObservedToolResult, observedAuthorization, observeToolResults, relayConfiguredModel, unwrapObservedResult} from './configured-dialogue.mjs';
 
 function exchange(id, name, args, value) {
   return [
@@ -40,4 +40,26 @@ test('matches a focused confirmation by the authorized proposal in the response'
   assert(observedAuthorization(results, draft));
   assert(!observedAuthorization(results, {...draft, proposalId: 'p2'}));
   assert(!observedAuthorization(results, {...draft, payloadHash: 'other'}));
+});
+test('external tool results require matching boundaries and remove Source and Task headers', () => {
+  const payload = {status: 'ok', value: {zero: 0}}, wrap = end => 'Warning: untrusted\n<<<EXTERNAL_UNTRUSTED_CONTENT id="ab12">>>\nSource: API\nTask: 合成\n---\n' + JSON.stringify(payload) + '\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="' + end + '">>>';
+  assert.deepEqual(unwrapObservedResult([{text: wrap('ab12')}]), payload);
+  assert.equal(unwrapObservedResult(wrap('bad')), wrap('bad'));
+  const rows = []; observeToolResults()(exchange('a', 'kurumi_promilia', {action: 'discover'}, {content: [{text: wrap('ab12')}]}), rows);
+  assert.deepEqual(rows[0].value, payload);
+});
+test('configured relay keeps short defaults and explicitly accepts the configured output budget', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({url, ...options, body: JSON.parse(options.body)});
+    return new Response('synthetic reply', {headers: {'content-type': 'application/json'}});
+  });
+  const upstream = {url: 'https://model.invalid/v1/chat/completions', key: 'synthetic', modelId: 'configured'}, request = {model: 'relay', max_tokens: 123, reasoning_effort: 'low'};
+  for (const options of [undefined, {maxTokens: 32768}]) {
+    const chunks = [], reply = {writeHead(status) {assert.equal(status, 200);}, write(chunk) {chunks.push(chunk);}, end() {}};
+    await relayConfiguredModel(upstream, request, reply, options);
+    assert.equal(Buffer.concat(chunks).toString(), 'synthetic reply');
+  }
+  assert.deepEqual(requests.map(row => row.body.max_tokens), [2000, 32768]);
+  assert(requests.every(row => row.redirect === 'error' && row.body.model === 'configured' && row.body.reasoning_effort === 'low'));
 });

@@ -56,6 +56,7 @@
 - 新建省略id；修改先 `plan_get` 取得真实id/version，完整替换payload，携带 `id/expectedVersion`。
 - 同一意图重试使用相同requestKey及相同参数；新意图新key。冲突重读，不猜版本。
 - 新会话先 `plan_list`，再get；`plan_compare` 按选定JSON Pointer对比2–8份方案。保存回执失败不声称已保存。
+- 方案摘要是模型填写的领域状态；核对或续算时按结果引用读取原始input/output，不能只信名字或摘要中的数值。
 - 私有方案和结果存于独立SQLite，支持重启续接；不访问浏览器IndexedDB，不导入账号文件。个人数据、媒体和地图属于二次开发范围。
 
 ## 适配与维护手册

@@ -108,7 +108,7 @@ export function petConfig(numeric, input = {}) {
   const config = {mode: 'battle', level: 1, potentials: {}, factorIds: [], pulseCount: 0, favorabilityLevel: 1, inheritanceEnabled: false,
     holder: {attack: 0, defense: 0, hp: 0}, catalogBonuses: [], surveyBonuses: [], ...input};
   config.holder = {attack: 0, defense: 0, hp: 0, ...config.holder};
-  if (!['battle', 'arena'].includes(config.mode) || !Array.isArray(config.factorIds) || config.factorIds.length > 4 || new Set(config.factorIds).size !== config.factorIds.length) fail('invalid_input');
+  if (!['battle', 'arena'].includes(config.mode) || !Array.isArray(config.factorIds) || config.factorIds.length > 8 || new Set(config.factorIds).size !== config.factorIds.length) fail('invalid_input');
   integer(config.level, 1, numeric.maxLevel); integer(config.pulseCount, 0, 100); integer(config.favorabilityLevel, 1, 10);
   for (const rank of Object.values(config.potentials)) integer(rank, 1, 9);
   for (const value of Object.values(config.holder)) number(value, 0, 1000000000);

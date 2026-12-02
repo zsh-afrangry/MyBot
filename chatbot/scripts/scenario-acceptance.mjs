@@ -1,6 +1,7 @@
 // Isolated defaults use only loopback fixtures; production runs read-only service checks.
 // --model calls the configured paid model with synthetic conversations.
 // --live on web-dialogue also queries Tavily and a public IANA page; no QQ or production-state writes.
+// Explicit promilia reads the public Wiki; --model adds paid multi-turn + saved-plan/restart tests.
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {accessSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
@@ -67,6 +68,9 @@ const scenarios = {
     workload:'48/200页文字层续跑、跨语言检索、跨页整理与不可信正文',requires:['Poppler','Bubblewrap'],timeoutMs:180000,modelTimeoutMs:900000},
   'web-dialogue': {target:'isolated',file:'web/acceptance-dialogue-host.mjs',
     workload:'联网搜索、读取搜索结果原文与来源关联',requires:['Tavily plugin'],timeoutMs:120000,modelTimeoutMs:480000},
+  promilia: {target: 'isolated', file: 'promilia/acceptance-host.mjs', args: ['--live-wiki'],
+    modelFile: 'promilia/acceptance-model.mjs', modelArgs: ['--suite', 'all'], explicitOnly: true,
+    workload: '星原16类公开资料、16类计算、私有方案跨会话/重启和独立攻略题', timeoutMs: 240000, modelTimeoutMs: 3600000},
   'access-exec': admin('exec_root', '普通目录写入范围同步与撤权', ['Landlock']),
   'access-project': admin('coding_project', '项目准入、检查预设与历史任务', ['Landlock', 'Git']),
   'host-admin': {target: 'isolated', file: 'host-admin/acceptance-host.mjs',
@@ -105,6 +109,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target production [--scenario dep
 
 --out 须位于仓库的 test-output/ 内，是尚不存在的报告文件。
 --model 调用真实模型；不指定场景时运行代表场景（含提醒到点）。bilibili-autonomy 的模型验收须显式指定场景。
+promilia 须显式指定；不带 --model 只读真实 Wiki 做确定性查询，带 --model 另验计算/方案和攻略题。
 --due 只运行确认、Cron 到点及回执场景。--live 仅用于 --model 的 web-dialogue，调用真实 Tavily 和公共网页。
 --diagnostic-fault 用于复现独立场景的受控失败：confirmation 可用 gateway-start 或 reminder-lookup，bills-feedback 可用 bills-assertion，host-admin 可用 host-fixture。
 生产目标目前只覆盖只读部署核验。`;
@@ -189,7 +194,7 @@ async function runIsolated(id, model, directory, signal, diagnosticFault, due, l
   const missing = info.requires.filter(name => Object.hasOwn(localDependencies, name) && !executable(name));
   if (missing.length) return {...info, status: 'blocked', reason: 'missing_dependencies', missing,
     failure:{phase:'environment',step:'dependencies',category:'blocked'}};
-  const argv = [join(repo, 'chatbot/tests', scenario.file), '--out', evidence, ...(scenario.args ?? []),
+  const argv = [join(repo, 'chatbot/tests', model && scenario.modelFile ? scenario.modelFile : scenario.file), '--out', evidence, ...(model && scenario.modelArgs ? scenario.modelArgs : scenario.args ?? []),
     ...(model ? ['--model'] : []), ...(due ? ['--due-dialogue'] : []),
     ...(diagnosticFault ? ['--diagnostic-fault',diagnosticFault] : []), ...(live ? ['--live'] : [])];
   let current, lastPassed, firstFailed, stoppedAt;

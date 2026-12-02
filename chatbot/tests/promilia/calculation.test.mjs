@@ -41,6 +41,10 @@ test('round-to-even ties, float32 panel splits and full-stack equipment gates re
   assert.throws(() => heroStats(numeric, model, {runeSlots: [999]}), {code: 'invalid_rune_slot'});
   assert.throws(() => heroStats(numeric, model, {...config, equipment: [{id: ''}, {id: 'e'}, {id: ''}, {id: ''}, {id: ''}]}), {code: 'invalid_equipment_slot'});
   assert.throws(() => petConfig({maxLevel: 100}, {factorIds: ['x', 'x']}), {code: 'invalid_input'});
+  const factorIds = Array.from({length: 8}, (_, index) => String(index + 1));
+  assert.deepEqual(petConfig({maxLevel: 100}, {factorIds}).factorIds, factorIds);
+  assert.throws(() => petConfig({maxLevel: 100}, {factorIds: [...factorIds, '9']}), {code: 'invalid_input'});
+  assert.throws(() => validateShape(OPERATIONS.pet_stats.input, {petId: '1', config: {factorIds: [...factorIds, '9']}}), {code: 'invalid_input'});
 });
 test('enemy preset multiplayer float32 correction, break clamps and counter minimum do not conflate', () => {
   const data = {maxLevel: 1, levels: [{level: 1, attack: 100, defense: 200, hp: 1000, weaknessPoint: 100}], presets: [{id: 'p', attributes: [{id: '5', raw: 15000}], multiplayer: [{players: 3, attributes: [{id: '5', raw: 20000}]}]}]};
