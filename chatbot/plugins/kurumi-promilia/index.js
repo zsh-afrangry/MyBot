@@ -39,6 +39,10 @@ const MESSAGES = {
   network_failed: '暂时无法连接站点', timeout: '站点读取超时', not_found: '来源没有这份资料', cancelled: '操作已取消',
   plan_not_found: '当前身份下未找到方案', result_not_found: '当前身份下未找到该试算结果',
   version_conflict: '方案已改变，请重新读取再修改', idempotency_conflict: '同一请求键的参数已改变，未重复提交',
+  choose_skill_preset: '该技能有多个预设，请先calculate skills取得可用presetId', skill_model_incomplete: '该技能分支或分段仍待核，未编造伤害',
+  result_version_changed: '结果的计算模型版本已变化，请重算', result_source_changed: '引用结果的来源资料已变化，请重新取数计算',
+  unknown_effect_series: '效果序列不在当前目录，请先用battle省略actions查看目录', unknown_effect_group: '层数分组不在当前效果目录',
+  model_data_missing: '所需数值模型缺失或无法闭合，未按0处理', duplicate_selection: '选择项重复，未重复计入',
 };
 export function createPromiliaPlugin({serviceFactory = (config, deps) => new PromiliaService(config, deps)} = {}) {
   const plugin = {id: 'kurumi-promilia', name: 'Promilia domain system', register(api) {

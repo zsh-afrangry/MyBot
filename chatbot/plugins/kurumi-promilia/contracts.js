@@ -1,5 +1,7 @@
 // Progressive guidance: the tool's top-level schema stays small; details are requested only when needed.
 import {fail} from './policy.js';
+import {OPERATIONS} from './calculation-contracts.js';
+export {OPERATIONS};
 
 export const USAGE = [
   '把问题拆成目标、对象、约束和证据；先discover看目录，再schema看相关结构，最后read取字段。search解析真实ID，别名无命中改用有根据短词；多候选核对后澄清，不猜ID。',
@@ -26,9 +28,8 @@ export const PLAN_GUIDE = {
   plan_compare: {planIds: '2–8个真实方案ID', fields: '1–16个JSON Pointer，作用于完整方案，如/payload/input或/payload/resultId'},
   notice: '所有归属取可信当前调用者，不接受owner/qq/path参数；私有试算方案独立SQLite持久保存，不读浏览器，不是账号事实。',
 };
-// M3 extends this registry with independently verified formula contracts.
-export const OPERATIONS = {};
 export function operationContract(name) {
   if (!Object.hasOwn(OPERATIONS, name)) fail('unknown_operation');
-  return {operation: name, ...OPERATIONS[name]};
+  return {operation: name, ...OPERATIONS[name], schemaNotation: 'type/min/max为范围，required必填，其余省略按limits默认；object仅允许列出的properties，record为键值表。先schema相关sources取得真实ID和可选项。',
+    reuse: 'input任意子值可用{$result:"自己此前的resultId",path:"/input/config"}引用；同类batch最多20（battle5、progression10），与input二选一。数据或模型变更拒绝混用旧引用。结果保存完整input/output/sources，fields只控制本次返回；result按resultId+path/fields续读。'};
 }

@@ -5,6 +5,7 @@ import {PlanStore, PublicCache, canonical, digest} from './store.js';
 import {citations, describe, flightProps, literalResource, matchWhere, pageText, pointer, publicTextData, readSelection, validateContent} from './content.js';
 import {ACTIONS, CONTENT_SCHEMA, DEFERRED, MODEL_VERSION, MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, integer, keysOnly, normalize, object, validateJSON} from './policy.js';
 import {OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
+import {calculate} from './calculator.js';
 
 const SELECT = ['path', 'fields', 'where', 'query', 'limit', 'cursor'];
 const ARGS = {
@@ -48,7 +49,7 @@ export class PromiliaService {
     for (const key of ['cacheRoot', 'planRoot']) if (typeof config[key] !== 'string' || !path.isAbsolute(config[key])) fail('invalid_config');
     this.config = {timeoutMs: 20000, ttlMinutes: 360, liveTtlMinutes: 10, maxOutputBytes: 20000, ...config};
     integer(this.config.timeoutMs, 100, 60000); integer(this.config.ttlMinutes, 1, 1440); integer(this.config.liveTtlMinutes, 1, 60); integer(this.config.maxOutputBytes, 4096, 24000);
-    this.clock = clock; this.observe = observe; this.calculator = calculator;
+    this.clock = clock; this.observe = observe; this.calculator = calculator ?? calculate;
     this.client = client ?? new PromiliaClient({timeoutMs: this.config.timeoutMs, clock, observe});
     this.cache = cache ?? new PublicCache(config.cacheRoot, {clock}); this.plans = plans ?? new PlanStore(config.planRoot, {clock});
     this.flights = new Map(); this.controller = new AbortController(); this.closed = false;
@@ -198,7 +199,7 @@ export class PromiliaService {
       operationContract(args.operation);
       if (!this.calculator) fail('calculation_not_ready');
       const owner = privateKey();
-      result = await this.calculator(this, args, opts); assertCurrent(); signal?.throwIfAborted();
+      result = await this.calculator(this, args, {...opts, getResult: id => {assertCurrent(); return this.plans.getResult(owner, id);}}); assertCurrent(); signal?.throwIfAborted();
       const resultId = this.plans.putResult(owner, {modelVersion: MODEL_VERSION, operation: args.operation, ...result});
       result = this.select(result, {fields: args.fields}, digest(result), ['calculation', resultId], {resultId});
     }
