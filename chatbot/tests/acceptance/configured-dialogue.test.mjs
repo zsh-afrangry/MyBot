@@ -48,18 +48,20 @@ test('external tool results require matching boundaries and remove Source and Ta
   const rows = []; observeToolResults()(exchange('a', 'kurumi_promilia', {action: 'discover'}, {content: [{text: wrap('ab12')}]}), rows);
   assert.deepEqual(rows[0].value, payload);
 });
-test('configured relay keeps short defaults and explicitly accepts the configured output budget', async t => {
-  const requests = [];
+test('configured relay keeps short defaults and explicitly accepts the configured output and transport time budgets', async t => {
+  const requests = [], timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', timeoutMs => {timeouts.push(timeoutMs); return new AbortController().signal;});
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push({url, ...options, body: JSON.parse(options.body)});
     return new Response('synthetic reply', {headers: {'content-type': 'application/json'}});
   });
   const upstream = {url: 'https://model.invalid/v1/chat/completions', key: 'synthetic', modelId: 'configured'}, request = {model: 'relay', max_tokens: 123, reasoning_effort: 'low'};
-  for (const options of [undefined, {maxTokens: 32768}]) {
+  for (const options of [undefined, {maxTokens: 32768}, {maxTokens: 32768, timeoutMs: 300000}]) {
     const chunks = [], reply = {writeHead(status) {assert.equal(status, 200);}, write(chunk) {chunks.push(chunk);}, end() {}};
     await relayConfiguredModel(upstream, request, reply, options);
     assert.equal(Buffer.concat(chunks).toString(), 'synthetic reply');
   }
-  assert.deepEqual(requests.map(row => row.body.max_tokens), [2000, 32768]);
+  assert.deepEqual(requests.map(row => row.body.max_tokens), [2000, 32768, 32768]);
+  assert.deepEqual(timeouts, [60000, 60000, 300000]);
   assert(requests.every(row => row.redirect === 'error' && row.body.model === 'configured' && row.body.reasoning_effort === 'low'));
 });

@@ -20,9 +20,9 @@ export function configuredModel(repo) {
     maxTokens: spec.maxTokens, contextWindow: spec.contextWindow, reasoning: spec.reasoning === true};
 }
 
-export async function relayConfiguredModel(upstream, request, reply, {maxTokens = 2000} = {}) {
+export async function relayConfiguredModel(upstream, request, reply, {maxTokens = 2000, timeoutMs = 60000} = {}) {
   const response = await fetch(upstream.url, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + upstream.key},
     body: JSON.stringify({...request, model: upstream.modelId, max_tokens: maxTokens, temperature: 0}),
   });

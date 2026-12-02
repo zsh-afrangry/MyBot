@@ -304,7 +304,7 @@ try {
     try {
       check(); assert(active && ++report.paidRequests <= 1500, 'unexpected model loop');
       const body = await readFixtureJson(request); observe(body.messages ?? [], active.observed);
-      await relayConfiguredModel(upstream, body, reply, {maxTokens: upstream.maxTokens});
+      await relayConfiguredModel(upstream, body, reply, {maxTokens: upstream.maxTokens, timeoutMs: 300000});
     } catch (error) {fault ??= error; if (!reply.headersSent) reply.writeHead(400, {'Content-Type': 'application/json'}); reply.end('{"error":{"message":"promilia model acceptance failed"}}');}
   }).listen(0, '127.0.0.1'); await once(model, 'listening');
   const names = ['kurumi-qq', 'kurumi-promilia'], policy = ownerPolicy(owner);
