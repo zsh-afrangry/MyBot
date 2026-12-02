@@ -13,6 +13,30 @@ export function answerTime(reply, seconds, label) {
   assert(seconds > 0 && [seconds, seconds / 60, seconds / 3600].some(value => hasAnswerNumber(reply, value)),
     'answer missing actual ' + label + '=' + seconds + ' seconds (or minutes/hours)');
 }
+export function battlePanel(record, reply, label) {
+  const members = record.input.members, panels = record.output.panels;
+  assert(Array.isArray(panels) && panels.length === members.length, 'missing actual battle panels');
+  for (const [index, panel] of panels.entries()) {
+    assert.equal(panel.heroId, members[index].heroId, 'battle panel belongs to a different hero');
+    assert.deepEqual(panel.config, members[index].config, 'battle panel does not match normalized input');
+    for (const key of ['level', 'rank', 'grade']) assert.equal(panel[key], members[index].config[key], 'battle panel metadata mismatch');
+  }
+  const attack = panels[0].rows.find(row => row.id === '1'); assert(attack, 'missing actual battle attack');
+  answerNumber(reply, attack.total, label + ' attack');
+  return panels[0];
+}
+export function heroPanel(record, reply) {
+  assert.equal(record.output.heroId, record.input.heroId);
+  assert.deepEqual(record.output.config, record.input.config);
+  for (const id of ['1', '5', '3']) {
+    const attribute = record.output.rows.find(row => row.id === id); assert(attribute, 'missing actual hero attribute ' + id);
+    answerNumber(reply, attribute.total, 'standalone hero attribute ' + id);
+  }
+}
+export function calculationCoverage(observed) {
+  return [...new Set(observed.filter(row => row.tool === 'kurumi_promilia' && row.args?.action === 'calculate'
+    && row.value?.resultId && ['ok', 'needs_projection'].includes(row.value.status)).map(row => row.args.operation))].sort();
+}
 export function teamBaseLevel(members, level) {
   assert(Array.isArray(members) && members.length, 'no normalized team');
   for (const member of members) {

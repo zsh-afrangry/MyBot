@@ -22,10 +22,11 @@ import {createOneBotPeer, textOfSend, waitForAcceptance, waitForOneBotTurn} from
 import {scenarioProgress, scenarioSignal} from '../acceptance/scenario-lifecycle.mjs';
 import {PromiliaClient} from '../../plugins/kurumi-promilia/client.js';
 import {MODULES, MODEL_VERSION} from '../../plugins/kurumi-promilia/policy.js';
+import {OPERATIONS} from '../../plugins/kurumi-promilia/calculation-contracts.js';
 import {publicTextData, readSelection} from '../../plugins/kurumi-promilia/content.js';
 import {digest} from '../../plugins/kurumi-promilia/store.js';
 import {heldOutQuestions} from './model-questions.mjs';
-import {answerNumber, answerTime, factInReply, verifiedResult} from './model-assertions.mjs';
+import {answerNumber, answerTime, battlePanel, calculationCoverage, factInReply, heroPanel, verifiedResult} from './model-assertions.mjs';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/u, ''), flags = process.argv.slice(2);
 const arg = key => flags.includes(key) ? flags[flags.indexOf(key) + 1] : undefined;
@@ -38,7 +39,7 @@ fs.mkdirSync(evidence, {recursive: false, mode: 0o700});
 const report = {passed: false, modelVersion: MODEL_VERSION, level: 'official isolated Gateway + formal QQ/Promilia plugins + loopback OneBot + configured paid model + real Wiki',
   realQqSends: 0, paidRequests: 0, suite, cases: [], turns: []};
 let gateway, peer, model, upstream, active, fault, config, step, restartCount = 0;
-const observe = observeToolResults(), client = new PromiliaClient();
+const observe = observeToolResults(), client = new PromiliaClient(), coveredOperations = new Set();
 const check = () => {scenarioSignal.throwIfAborted(); peer.check(); if (fault) throw fault;};
 const rows = () => {
   const db = new DatabaseSync(path.join(root, 'private/plans.sqlite'), {readOnly: true});
@@ -78,7 +79,9 @@ async function turn(label, message, verify) {
       dialogue: captureDialogueEvidence({root, owner, startedAt, finishedAt: Date.now(), messageIds: [String(event.message_id)]})};
     fs.writeFileSync(path.join(evidence, label + '.json'), JSON.stringify(value, null, 2), {flag: 'wx', mode: 0o600});
     report.turns.push({label, requests: report.paidRequests, evidence: path.relative(repo, path.join(evidence, label + '.json')), dialogue: value.dialogue});
-    await verify?.(value); report.cases.push({label, passed: true}); scenarioProgress(label, 'passed', 'check');
+    await verify?.(value);
+    for (const operation of calculationCoverage(value.observed)) coveredOperations.add(operation);
+    report.cases.push({label, passed: true}); scenarioProgress(label, 'passed', 'check');
     console.log(JSON.stringify({label, passed: true, paidRequests: report.paidRequests})); return value;
   } catch (error) {
     fs.writeFileSync(path.join(evidence, label + '-failure.json'), JSON.stringify({message, observed: active.observed, sends: peer.sends.slice(before).map(textOfSend)}, null, 2), {mode: 0o600});
@@ -89,9 +92,8 @@ async function core() {
   let initialFight, unchangedPlan;
   await turn('core-create', '帮我建立星原开荒对照。寒悠悠单人输出，只比较20级与40级：临阶1、星赐全未开、好感1、定弦0，无灵子与装备。先查资料再用计算器比较面板，并自行选择同一个可用的完整星鸣技预设比较盾前期望伤害；技能基础等级1。目标60级、防御500、元素抗性和通用抗性均0、未破架势、无等级压制；不启用任何可选条件增益、队友或印记。说明选择思路、计算限制和真实来源日期，不宣称全局最优。分别把完整条件、计算结果引用和来源保存为“星原开荒20”和“星原开荒40”两份私有方案，别当成我的账号事实。', value => {
     assert(value.observed.some(row => row.args.action === 'discover'));
-    const hero = inputs(formal(value, 'hero_stats')), battle = inputs(formal(value, 'battle'));
+    const battle = inputs(formal(value, 'battle'));
     for (const level of [20, 40]) {
-      assert(hero.some(input => input.heroId === '101003' && input.config?.level === level), 'missing panel candidate ' + level);
       assert(battle.some(input => input.members?.[0]?.heroId === '101003' && input.members[0].config?.level === level && input.actions?.length), 'missing battle candidate ' + level);
     }
     const stored = rows(); assert.equal(stored.plans.length, 2);
@@ -100,14 +102,14 @@ async function core() {
       const refs = stored.results.filter(row => JSON.stringify(plan.payload).includes(row.id)); assert(refs.length, 'plan lacks an actual stored result reference');
       assert(refs.every(row => row.owner === plan.owner));
     }
-    const fights = computed(stored, 'battle').filter(row => row.input.actions.length), selected = [];
+    const fights = computed(stored, 'battle').filter(row => row.input.actions.length && formal(value, 'battle').some(call => call.value.resultId === row.resultId)), selected = [];
     for (const level of [20, 40]) {
       const plan = stored.plans.find(row => row.name === '星原开荒' + level);
       selected.push(verifiedResult(fights, fight => {
         assertTrial(fight, level);
         assert(JSON.stringify(plan.payload).includes(fight.resultId), 'plan lacks its actual battle result');
         answerNumber(value.reply, fight.output.sequence.totals.expected, 'Lv' + level + ' expected damage');
-        answerNumber(value.reply, fight.output.panels[0].rows.find(row => row.id === '1').total, 'Lv' + level + ' attack');
+        battlePanel(fight, value.reply, 'Lv' + level);
       }, 'saved Lv' + level + ' battle'));
       assert(JSON.stringify(plan.payload).includes('https://promilia.wiki/'), 'plan lacks source URL');
     }
@@ -133,8 +135,7 @@ async function core() {
     }, 'updated saved battle');
     // Battle computes and persists the primary panel too. A second hero_stats call
     // is redundant, not a business requirement; verify the actual recomputed panel.
-    assert.equal(revised.output.panels[0].config.level, 30);
-    answerNumber(value.reply, revised.output.panels[0].rows.find(row => row.id === '1').total, 'updated attack');
+    battlePanel(revised, value.reply, 'updated');
     assert.equal(revised.input.actions[0].presetId, initialFight.input.actions[0].presetId, 'changed skill preset');
     assert.deepEqual(stored.plans.find(row => row.name === '星原开荒40'), unchangedPlan, 'unrequested plan changed');
     verifiedResult(computed(stored, 'battle'), row => {
@@ -191,7 +192,7 @@ async function catalog() {
 const calculationGroups = [
   {id: 'pet-training-capture', operations: ['pet_stats', 'training', 'capture', 'connection_force'], message: '给小芽狐做一份纯试算：战斗模式20级、六维潜能均3、无因子源脉与继承，算面板；再算攻击潜能从3到9、陪练同档9且只有3只的训练概率和材料。角色等级20、未开连结天赋，算连结力，并用这个连结力比较20级、世界1、小芽狐公开首个合法实例、血量30%、无糕点、图志1时各种星结卡的首投和期望次数。自行查真实对象与卡片，不能猜公式或声称是官方实测概率，给数值、单位、限制和来源。'},
   {id: 'enemy-break-counter', operations: ['enemy_stats', 'break', 'counter'], message: '查敌人目录第一个对象的20级单人基础面板（无副本预设），核对它叫什么。另做独立数值试算：破韧倍率200%、破韧值123.5、标签加成0%、目标两项弱点倍率都100%、低5级且启用等级压制、无夹取，当前剩余槽1000；再算标准档专属反制对最大架势1000、吸收倍率1的扣槽。用计算器区分这两种机制、取整和服务器限制，引用来源。'},
-  {id: 'equipment-production-reset', operations: ['equipment_stats', 'production', 'reset'], message: '做三个互相独立的星原试算：取装备目录首件，分别算等级0和20、品质1、不匹配职业时的主属性；若20超出这件装备的真实上限，说明为何不能算并补算真实上限，不得静默把20当上限。家园孵化评分30、玩家等级100、没有任何额外天赋科技世界增益且正在工作时，算最终孵化秒数；再算北京时间2026年12月1日04:00:00恰好到点之后下一次日、周、月重置，首月跳过不开。自行发现计算能力，给真实名称、数值、单位和来源，不要把它们当成我的账号状态。'},
+  {id: 'equipment-production-reset', operations: ['hero_stats', 'equipment_stats', 'production', 'reset'], message: '做四个互相独立的星原试算：先单独用角色面板计算器核对寒悠悠20级、临阶1、星赐全关、好感1、定弦0、无灵子无装备的攻击、生命、防御，不做伤害试算。取装备目录首件，分别算等级0和20、品质1、不匹配职业时的主属性；若20超出这件装备的真实上限，说明为何不能算并补算真实上限，不得静默把20当上限。家园孵化评分30、玩家等级100、没有任何额外天赋科技世界增益且正在工作时，算最终孵化秒数；再算北京时间2026年12月1日04:00:00恰好到点之后下一次日、周、月重置，首月跳过不开。自行发现计算能力，给真实名称、数值、单位和来源，不要把它们当成我的账号状态。'},
   {id: 'progression-ranch-collection', operations: ['progression', 'ranch', 'collection'], message: '星原家园开荒计划，都是假设：寒悠悠从1到20级，临阶维持1、星赐不点，零库存、玩家等级20，其余来源配置默认，算材料和时间预算并说明未闭合部分。另读取小芽狐的放牧产物，取它前两种材料各100作为联合需求，手动给3个栏位、每天24小时，无照料员与科技，自动选候选排程。再查林果园的第一个基础产物，需求100，设施启用、每天24小时，自动从合法工种选一只工人、评分1，不选天赋科技世界建筑，算家园采集时间。三部分都实际用计算器，不要用模型心算代替或声称全局最优。'},
 ];
 async function calculations() {
@@ -238,6 +239,13 @@ async function calculations() {
         });
         pick('counter', counter => {assert.equal(counter.input.tier, 'standard'); assert.equal(counter.input.maxStance, 1000); assert.equal(counter.input.absorptionMultiplier, 1); answerNumber(value.reply, counter.output.estimatedDeduction, 'counter deduction');});
       } else if (group.id === 'equipment-production-reset') {
+        pick('hero_stats', hero => {
+          assert.equal(hero.input.heroId, '101003');
+          const config = hero.input.config;
+          for (const [key, expected] of Object.entries({level: 20, rank: 1, favorability: 1, grade: 0})) assert.equal(config[key], expected);
+          assert.deepEqual(config.runeSlots, []); assert(!config.soul.id && config.equipment.every(row => !row.id));
+          heroPanel(hero, value.reply);
+        });
         const equipmentId = (await client.read('catalog', {module: 'equipment'})).data.items[0].id;
         const data = (await client.read('resource', {resource: 'hero-loadout'})).data.equipment.find(row => row.id === equipmentId);
         for (const level of [0, Math.min(20, data.maxLevel)]) {
@@ -325,7 +333,10 @@ try {
   if (suite === 'catalog' || suite === 'all') await catalog();
   if (suite === 'calculations' || suite === 'all') await calculations();
   if (suite === 'heldout' || suite === 'all') await heldout();
-  assert(report.cases.length, 'no registered case selected'); report.passed = true;
+  assert(report.cases.length, 'no registered case selected');
+  report.calculationOperations = [...coveredOperations].sort();
+  if (suite === 'all') assert.deepEqual(report.calculationOperations, Object.keys(OPERATIONS).sort(), 'incomplete formal calculation operation coverage');
+  report.business = rows(); report.passed = true;
 } catch (error) {
   report.error = {step, code: error.code, message: String(error.message).slice(0, 6000), stack: error.stack?.slice(0, 3000)};
   scenarioProgress(step ?? 'environment', 'failed', 'check'); process.exitCode = 1;

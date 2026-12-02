@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {answerNumber, answerTime, factInReply, hasAnswerNumber, teamBaseLevel, verifiedResult} from './model-assertions.mjs';
+import {answerNumber, answerTime, battlePanel, calculationCoverage, factInReply, hasAnswerNumber, heroPanel, teamBaseLevel, verifiedResult} from './model-assertions.mjs';
 
 test('actual answer numbers allow two-decimal presentation, not nearby inputs or zero', () => {
   answerNumber('期望130.15，材料1,970', 130.14999999999998, 'damage');
@@ -14,6 +14,34 @@ test('time checks accept correctly converted units but not an arbitrary small nu
   for (const reply of ['1527.43秒', '25.46分钟', '0.42小时']) answerTime(reply, 1527.428571, 'collection');
   assert.throws(() => answerTime('0小时；评分1', 1527.428571, 'collection'));
   assert.throws(() => answerTime('约1527秒，即25分27秒', 1527.428571, 'collection'));
+});
+test('battle panel evidence needs its actual normalized hero/config and answer, not a redundant API call', () => {
+  const config = {level: 20, rank: 1, grade: 0, favorability: 1, runeSlots: []};
+  const record = {input: {members: [{heroId: 'a', config}]}, output: {panels: [{heroId: 'a', config: structuredClone(config),
+    level: 20, rank: 1, grade: 0, rows: [{id: '1', total: 116.209999999}]}]}};
+  assert.equal(battlePanel(record, '攻击116.21', 'Lv20'), record.output.panels[0]);
+  for (const mutate of [row => {row.output.panels = [];}, row => {row.output.panels[0].heroId = 'b';},
+    row => {row.output.panels[0].config.level = 40;}, row => {row.output.panels[0].config.favorability = 10;},
+    row => {row.output.panels[0].level = 40;}, row => {row.output.panels[0].rows = [];}]) {
+    const wrong = structuredClone(record); mutate(wrong); assert.throws(() => battlePanel(wrong, '攻击116.21', 'Lv20'));
+  }
+  assert.throws(() => battlePanel(record, '攻击116.20', 'Lv20'));
+});
+test('independent operation coverage only counts successful formal calls, never inferred battle suboperations', () => {
+  const call = (operation, status = 'ok', resultId = 'stored') => ({tool: 'kurumi_promilia', args: {action: 'calculate', operation}, value: {status, resultId}});
+  assert.deepEqual(calculationCoverage([call('battle')]), ['battle']);
+  assert.deepEqual(calculationCoverage([call('hero_stats', 'error'), call('hero_stats', 'ok', null), {...call('hero_stats'), tool: 'other'},
+    {...call('hero_stats'), args: {action: 'result', operation: 'hero_stats'}}]), []);
+  assert.deepEqual(calculationCoverage([call('hero_stats'), call('battle', 'needs_projection'), call('hero_stats')]), ['battle', 'hero_stats']);
+});
+test('standalone hero panel checks attack, hp and defense by actual native attribute IDs', () => {
+  const record = {input: {heroId: 'a', config: {level: 20}}, output: {heroId: 'a', config: {level: 20},
+    rows: [{id: '1', total: 116.212}, {id: '5', total: 497.864}, {id: '3', total: 20.3698}]}};
+  heroPanel(record, '攻击116.21、生命497.86、防御20.37');
+  for (const mutate of [row => {row.output.heroId = 'b';}, row => {row.output.config.level = 40;},
+    row => {row.output.rows[1].id = '2';}, row => {row.output.rows[1].total = 498;}]) {
+    const wrong = structuredClone(record); mutate(wrong); assert.throws(() => heroPanel(wrong, '攻击116.21、生命497.86、防御20.37'));
+  }
 });
 test('team level checks reject omitted or maximum support levels rather than trusting a reply claim', () => {
   teamBaseLevel([{heroId: 'a', skillLevels: {a1: 1, a2: 1}}, {heroId: 'b', skillLevels: {b1: 1}}], 1);

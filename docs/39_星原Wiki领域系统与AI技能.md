@@ -110,6 +110,9 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 结果导航相关离线215项与build通过（`m6-offline-15.log`）；涵盖单项/batch直接导航、嵌套字段转义、重复/无效/跨身份引用及数量/字节边界。原有默认整批6个场景不提供清理状态，未冒称全清理；本次不改验收判据或数值公式。
 - `a1531fc`全部离线1,089项、刷新独立数值16,775项及正式宿主查询通过（`m6-all-js-offline-08.log`、`m6-numeric-live-11.json`、`m5-unified-fixture-07.json`）。第9轮通过核心3轮、16模块8轮、全部4计算组及孵化保留题，在辅助题被中继单次60秒超时中断（`m5-unified-model-09.json`，sourceStable=true）；整批仍失败，后两题未验收。只为该长上下文场景显式放宽中继传输超时后整批复验。
 - 中继超时参数相关离线215项、插件build及模型验收脚本语法通过（`m6-offline-16.log`、`m6-build-promilia-10.log`）；默认60秒与本场景300秒均有断言。第9轮保持超时失败结论，业务公式、题目与严格断言不变。
+- `ef889d5`全部离线1,089项、刷新独立数值16,775项、正式宿主查询及默认36场景整批通过（`m6-all-js-offline-09.log`、`m6-numeric-live-12.json`、`m5-unified-fixture-08.json`、`m6-default-fixtures-04.json`，场景sourceStable=true）。默认整批6项清理状态未报告；严格辅助单题22次付费请求通过并核实停止/删除（`m5-support-timeout-01.json`），不替代整批。
+- 第10轮在core-create因额外要求独立hero_stats而失败（`m5-unified-model-10.json`）；只读诊断确认battle已重算两档实际面板、完整条件/伤害/方案引用均正确（`m6-core-panel-audit-10.json`），原失败不改判。验收核对实际持久面板，并在独立计算题覆盖hero_stats、整批显式断言16接口成功调用，继续完整复验。
+- 面板证据/独立接口覆盖相关离线218项、build、语法及diff检查通过（`m6-offline-18.log`、`m6-build-promilia-11.log`）；含配置/角色/回答错误拒绝、原生攻生防ID及失败调用不计覆盖负例。新核验函数在第10轮原始业务记录上通过（`m6-battle-panel-helper-audit-10.json`），仅为诊断，不把旧整批改判。
 
 ### 交接判据与开工状态
 
@@ -145,6 +148,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
 - 布尔字段按所命名功能解释，不由后端重判自然语言；通用契约要求回答/保存前核对规范化输入与原请求。重置输出列明实际首月跳过开关与中文状态，默认false和日历公式不变；敌人预设改为有界字符串并精确验证详情成员，实体路径ID仍严格限制。改回仅涉及契约、开关元数据及预设选择校验，不改数值模型或私有归属。
 - `plan_get`提供已有原始结果的可直接调用导航，按本身份实际存储验证引用，去重且最多8个，兼容普通与batch结果；不把payload摘要提升为原始事实、不自动重算，不泄露其他身份记录。改回仅涉及返回导航及说明，私有存储和原始结果结构不变。
 - 真实模型长上下文场景的中继单请求超时显式设300秒，外层单回合900秒与整批3600秒不变；其他场景保留60秒默认。第9轮实际在中继AbortSignal.timeout处中断，不算业务通过，不自动重发未知付费请求；改回仅移除本场景的timeoutMs参数。
+- 核心建方案/续接核对battle持久面板的真实角色、完整规范化配置及回答数值，不要求重复hero_stats；独立计算题另验hero_stats成功调用、持久输入与攻生防，整批只按实际成功调用统计16接口。改回仅涉及验收器，不改业务公式或权限，保留第10轮原失败。
 
 ### 待确认
 
