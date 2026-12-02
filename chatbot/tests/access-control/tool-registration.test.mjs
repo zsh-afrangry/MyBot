@@ -12,6 +12,7 @@ const runtimeConfig = new URL('../../../config/runtime.config.json', import.meta
 const mappingInputs = new Map([
   ['automations', [{action: 'list'}]],
   ['e7_data', [{action: 'codes'}]],
+  ['kurumi_promilia', ['discover', 'schema', 'search', 'read', 'calculate', 'result', 'plan_list', 'plan_get', 'plan_save', 'plan_compare'].map(action => ({action}))],
   ['kurumi_flights', ['query', 'reminder', 'track_propose', 'track_commit', 'track_list', 'track_status', 'track_cancel'].map(action => ({action}))],
   ['kurumi_access', [{action: 'list'}]],
   ['kurumi_host_admin', [{action: 'list'}]],

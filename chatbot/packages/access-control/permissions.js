@@ -13,6 +13,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.code', 'tasks.research', 'tasks.read',
   'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'files.read', 'files.manage', 'lease.read', 'lease.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
+  'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
 ]);
 export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMISSIONS]);
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
@@ -50,6 +51,12 @@ function actions(groups, fallback) {
 }
 
 const POLICIES = {
+  kurumi_promilia: {
+    resolve: args => args.action === 'schema' && args.resultId ? 'promilia.calculate'
+      : actions({'promilia.read': ['discover', 'schema', 'search', 'read'], 'promilia.calculate': ['calculate', 'result'],
+        'promilia.plans.read': ['plan_list', 'plan_get', 'plan_compare'], 'promilia.plans.manage': ['plan_save']}).resolve(args),
+    permissions: ['promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage'],
+  },
   kurumi_media: actions({'media.read': ['read', 'discover', 'discussion', 'frames', 'notifications']}),
   kurumi_pdf: actions({'documents.read': ['open', 'extract', 'status', 'search', 'pages']}),
   kurumi_media_interaction: actions({'media.interact': ['propose', 'commit']}),

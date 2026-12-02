@@ -83,6 +83,7 @@
             "knowledge_bill_add",
             "knowledge_bill_manage",
             "e7_data",
+            "kurumi_promilia",
             "kurumi_flights",
             "kurumi_media",
             "kurumi_media_interaction",
@@ -221,6 +222,7 @@
       "personal-planning",
       "personal-reminders",
       "kurumi-e7",
+      "kurumi-promilia",
       "kurumi-flights",
       "kurumi-media",
       "kurumi-coding",
@@ -248,6 +250,7 @@
         "/home/afrangry/kurumi-fusion/chatbot/plugins/personal-planning",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/personal-reminders",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-e7",
+        "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-promilia",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-flights",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-media",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-coding",
@@ -490,6 +493,17 @@
           "liveTtlMinutes": 30,
           "timeoutMs": 15000,
           "maxResponseBytes": 2097152
+        }
+      },
+      "kurumi-promilia": {
+        "enabled": true,
+        "config": {
+          "cacheRoot": "/home/afrangry/.openclaw-fusion/state/kurumi-promilia/public",
+          "planRoot": "/home/afrangry/.openclaw-fusion/state/kurumi-promilia/private",
+          "ttlMinutes": 360,
+          "liveTtlMinutes": 10,
+          "timeoutMs": 20000,
+          "maxOutputBytes": 20000
         }
       },
       "kurumi-coding": {

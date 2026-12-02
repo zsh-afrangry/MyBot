@@ -1,0 +1,18 @@
+{
+  "id": "kurumi-promilia",
+  "name": "Promilia domain system",
+  "version": "0.1.0",
+  "description": "Owner-only progressive public Promilia wiki queries, versioned calculations and private hypothetical plans",
+  "activation": {"onStartup": true},
+  "contracts": {"tools": ["kurumi_promilia"]},
+  "toolMetadata": {"kurumi_promilia": {"optional": true, "replaySafe": false}},
+  "configSchema": {
+    "type": "object", "additionalProperties": false, "required": ["cacheRoot", "planRoot"],
+    "properties": {
+      "cacheRoot": {"type": "string", "pattern": "^/"}, "planRoot": {"type": "string", "pattern": "^/"},
+      "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 60000},
+      "ttlMinutes": {"type": "integer", "minimum": 1, "maximum": 1440}, "liveTtlMinutes": {"type": "integer", "minimum": 1, "maximum": 60},
+      "maxOutputBytes": {"type": "integer", "minimum": 4096, "maximum": 24000}
+    }
+  }
+}
