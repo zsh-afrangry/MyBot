@@ -146,18 +146,15 @@ test('protected lists compare the registered configuration without exposing comm
   const f = await setup(t), api = await f.session();
   assert.equal((await f.call('/api/whitelist/managed')).status, 401);
   const lists = (await api('/whitelist/managed')).body;
+  assert.deepEqual(Object.keys(lists).sort(), ['directories', 'tools']);
   assert.deepEqual(lists.tools, {source: ['fixture_tool'], runtime: ['fixture_tool'], aligned: true});
   assert.deepEqual(lists.directories.source, ['/synthetic/extra']);
-  assert.deepEqual(lists.projects.source[0].checks, ['fixture-check']);
-  assert.doesNotMatch(JSON.stringify(lists), /private-fixture-command/u);
   const configFile = path.join(f.source, 'config/runtime.config.json');
   const config = JSON.parse(fs.readFileSync(configFile));
   config.agents.entries.main.tools.alsoAllow.push('new_tool');
-  config.plugins.entries['kurumi-coding'].config.projects[0].checks[0].command = 'new-private-fixture-command';
   fs.writeFileSync(configFile, JSON.stringify(config));
   const changed = (await api('/whitelist/managed')).body;
   assert.equal(changed.tools.aligned, false);
-  assert.equal(changed.projects.aligned, false);
   assert.equal((await api('/change/preview', {data: {kind: 'owner_tool', operation: 'add', tool: 'new_tool'}})).status, 400);
 });
 

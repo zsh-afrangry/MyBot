@@ -11,7 +11,7 @@ test('the due reminder selector rejects incompatible targets before starting a s
   const script = fileURLToPath(new URL('../../scripts/scenario-acceptance.mjs', import.meta.url));
   for (const args of [
     ['--target', 'production', '--scenario', 'deployment', '--due'],
-    ['--target', 'isolated', '--scenario', 'coding', '--due'],
+    ['--target', 'isolated', '--scenario', 'host-admin', '--due'],
     ['--target', 'isolated', '--scenario', 'confirmation', '--due', '--diagnostic-fault', 'gateway-start'],
   ]) {
     const result = spawnSync(process.execPath, [script, ...args], {encoding: 'utf8', timeout: 10000});

@@ -18,7 +18,6 @@ const mappingInputs = new Map([
   ['kurumi_host_admin', [{action: 'list'}]],
   ['kurumi_files', [{action: 'roots'}]],
   ['kurumi_lease', [{action: 'list'}]],
-  ['kurumi_code', [{action: 'list'}]],
   ['kurumi_document', [{action: 'list'}]],
   ['kurumi_pdf', ['open', 'extract', 'status', 'search', 'pages'].map(action => ({action}))],
   ['kurumi_media', ['read', 'discover', 'discussion', 'frames', 'notifications'].map(action => ({action}))],
@@ -35,13 +34,10 @@ const mappingInputs = new Map([
   ['email_inbox', [{action: 'folders'}, {action: 'list'}, {action: 'save_attachment'}, {action: 'mark_read'}, {action: 'commit_manage'}]],
   // Probe every current action of these exempt tools to catch even a partial mapping.
   ['kurumi_paper', [{action: 'fetch'}, {action: 'text'}, {action: 'page'}]],
-  ['kurumi_project_git', [{action: 'status'}, {action: 'diff'}, {action: 'branch'}, {action: 'commit'}]],
 ]);
 
 const manifestExceptions = new Map([
   ['kurumi-research/kurumi_paper', 'Researcher only. Trusted background policy checks tasks.research and the researcher allowlist.'],
-  ['kurumi-tasks/kurumi_project_check', 'Legacy project checks only. The project Agent has its own tasks.code gate, and codeEnabled=false disables new legacy coding tasks.'],
-  ['kurumi-tasks/kurumi_project_git', 'Legacy project Git only. The project Agent has its own tasks.code gate, and codeEnabled=false disables new legacy coding tasks.'],
   ['kurumi-qq/kurumi_test_wait', 'Only registered for the named test session with testIngress enabled. The checked-in runtime config has testIngress=false.'],
 ]);
 

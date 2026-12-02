@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {runSandbox} from '../sandbox/index.js';
+import {runSandbox} from './sandbox.js';
 import {atomicJson} from './index.js';
 
 export const PDF_READING_VERSION = 2;

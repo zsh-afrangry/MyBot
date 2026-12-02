@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 25,
+  "revision": 26,
   "subjects": [
     {
       "qq": "365999865",
@@ -41,7 +41,6 @@
         "memory.manage": true,
         "bills.read": true,
         "bills.manage": true,
-        "tasks.code": true,
         "tasks.research": true,
         "tasks.read": true,
         "automations.read": true,

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {AccessError, toolPermissions} from '../../packages/access-control/index.js';
-import {validateWriteFence, writeFenceRoots} from '../../packages/coding-runtime/write-fence.js';
+import {validateWriteFence, writeFenceRoots} from '../../packages/host-exec/write-fence.js';
 import {stringListChange, stringListPreview, stringListView} from './policy.js';
 
 const protectedTools = new Set(['kurumi_access', 'personal_confirmation']);
@@ -89,13 +89,13 @@ function directoryEntries(cfg) {
 }
 
 function protectedRoots(cfg, env) {
-  const home = os.homedir(), coding = cfg.plugins?.entries?.['kurumi-coding']?.config;
+  const home = os.homedir();
   return [
     ...systemRoots, env.sourceRoot, env.stateRoot, admin(cfg)?.sourceRoot,
     path.join(home, 'kurumi-backups'), path.join(home, 'kurumi-archive'),
     ...(cfg.plugins?.load?.paths ?? []),
     ...Object.values(cfg.agents?.entries ?? {}).map(entry => entry.workspace),
-    cfg.agents?.defaults?.workspace, coding?.writeBoundary?.root, coding?.dsh?.home,
+    cfg.agents?.defaults?.workspace, hostExec(cfg)?.writeBoundary?.root,
   ].filter(value => typeof value === 'string' && path.isAbsolute(value));
 }
 

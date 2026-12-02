@@ -73,22 +73,6 @@ export function clearCopiedGatewayLeases(target) {
   }
 }
 
-export function snapshotCodingActivity(file) {
-  if (!fs.existsSync(file)) return {tasks: [], rounds: [], events: []};
-  const db = new DatabaseSync(file, {readOnly: true});
-  try {
-    const tasks = hasTable(db, 'coding_tasks')
-      ? db.prepare('SELECT id, facts FROM coding_tasks ORDER BY id').all().map(row => [row.id, JSON.parse(row.facts).executionRoundId ?? null]) : [];
-    const rounds = hasTable(db, 'coding_results')
-      ? db.prepare('SELECT task_id, round_id FROM coding_results ORDER BY task_id, round_id').all().map(row => [row.task_id, row.round_id]) : [];
-    const events = hasTable(db, 'coding_result_events')
-      ? db.prepare('SELECT task_id, round_id, seq FROM coding_result_events ORDER BY task_id, round_id, seq').all().map(row => [row.task_id, row.round_id, row.seq]) : [];
-    return {tasks, rounds, events};
-  } finally {
-    db.close();
-  }
-}
-
 export function snapshotCronDefinitions(file) {
   const db = new DatabaseSync(file, {readOnly: true});
   try {

@@ -11,7 +11,7 @@
 //   config/  runtime config + credential plane + systemd units (mode 600)
 //   state/   consistent snapshots of every Fusion SQLite database + channel/agent JSON state
 // KnowledgeMap and DSH are independent projects: their source, data and installations are outside
-// this backup. Fusion-owned API settings/tokens and coding pilot state are captured.
+// this backup. Fusion-owned API settings/tokens and the native exec write root are captured.
 //   meta/    git state, service state, versions, sizes
 //   MANIFEST.sha256 over everything
 //
@@ -119,7 +119,6 @@ const copies = [
   [`${STATE_DIR}/http-token`, 'http-token'],
   [`${STATE_DIR}/ws-token`, 'ws-token'],
   [`${STATE_DIR}/config-journal-fingerprint.key`, 'config-journal-fingerprint.key'],
-  [`${STATE_DIR}/projects.json`, 'projects.json'],
   [`${STATE_DIR}/plugins/package.json`, 'plugins.package.json'],
   [`${STATE_DIR}/plugins/package-lock.json`, 'plugins.package-lock.json'],
   [`${REPO_ROOT}/config/runtime.config.json`, 'repo-runtime.config.json'],
@@ -207,12 +206,12 @@ for (const e of fs.readdirSync(STATE_DIR, { withFileTypes: true })) {
 log(`runtime state copied (fail-safe, everything except skips): ${copied.sort().join(' ')}`);
 for (const skipped of SKIP_TOP_LEVEL) if (fs.existsSync(path.join(STATE_DIR, skipped))) log(`  skipped by design: ${skipped}`);
 
-// The coding pilot is the sole approved external writable project. Preserve its own Git and
-// current control state, not generated DSH sessions. Its database was snapshotted above.
+// Preserve the native exec write root and retained local artifacts.
+// Databases under this root were snapshotted above.
 const pilotOut=path.join(dest,'external/pilot');
 fs.mkdirSync(pilotOut,{recursive:true,mode:0o700});
 const pilotCopy=sh('rsync',['-a','--exclude=*.sqlite*','--exclude=*.db*','--exclude=node_modules','--exclude=__pycache__',PILOT_ROOT+'/',pilotOut+'/']);
-if(pilotCopy.status!==0)fail('coding pilot copy','rsync failed');
+if(pilotCopy.status!==0)fail('native exec root copy','rsync failed');
 
 // Material that must exist for a restore to be usable. Missing entries are hard failures.
 // Paths are relative to the backup root: database snapshots keep their absolute layout under
@@ -222,8 +221,6 @@ const REQUIRED = [
   ...externalRuntime.credentials.map(c=>[c.backup,'dedicated production connector credential']),
   ...((runtimeEntries?.['kurumi-host-control']??runtimeEntries?.['kurumi-qq'])?.config?.proactive?.enabled
     ? [['state/runtime/home/afrangry/.openclaw-fusion/state/proactive/proactive.sqlite','N3 control, delivery and self-record database']] : []),
-  ['external/pilot/source/.git/HEAD','coding pilot repository'],
-  ['state/runtime/'+PILOT_ROOT.replace(/^\//,'')+'/state/coding.sqlite','coding control database'],
   ...(runtimeEntries?.['personal-reminder-list']?.enabled
     ? [['state/runtime/home/afrangry/.openclaw-fusion/state/personal-reminder-list/list.sqlite', 'reminder-list database']] : []),
   ['state/runtime/home/afrangry/.openclaw-fusion/state/openclaw.sqlite', 'core state database'],

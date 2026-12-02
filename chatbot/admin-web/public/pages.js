@@ -282,19 +282,10 @@ function protectedLists(data) {
     [...new Set([...(entry.source ?? []), ...(entry.runtime ?? [])])].sort().map(value =>
       [mono(value), status(entry.source, value), status(entry.runtime, value)]),
     entry.source && entry.runtime ? '没有附加条目' : '未读取到名单'), aligned(entry.aligned));
-  const projectCell = (list, row) => !list ? chip('未读取', 'amber') : !row ? chip('未登记') :
-    div('row-title', mono(row.root), h('small', null, row.branch ? 'Git · ' + row.branch : '目录'),
-      row.checks.length ? h('small', null, row.checks.join(' · ')) : null);
-  const {source, runtime, aligned: projectsAligned} = data.projects;
-  const ids = [...new Set([...(source ?? []).map(p => p.id), ...(runtime ?? []).map(p => p.id)])].sort();
+
   return stack(
     list('主人附加工具', '显式登记的工具名。实际执行仍受宿主和业务权限限制。', data.tools),
-    list('额外可写目录', '原生 exec 围栏的附加根。', data.directories),
-    panel('登记的编码项目', '对照目录、目标分支与检查项。', table(['项目 ID', '仓库', '运行副本', '同步状态'], ids.map(id => {
-      const a = source?.find(p => p.id === id), b = runtime?.find(p => p.id === id);
-      return [mono(id), projectCell(source, a), projectCell(runtime, b),
-        aligned(source && runtime ? JSON.stringify(a) === JSON.stringify(b) : null)];
-    }), source && runtime ? '没有登记的项目' : '未读取到项目'), aligned(projectsAligned)));
+    list('额外可写目录', '原生 exec 围栏的附加根。', data.directories));
 }
 
 export async function access(ctx) {
@@ -467,12 +458,11 @@ export async function logs(ctx) {
     results);
 }
 
-const taskViews = [['cron', '定时任务'], ['runs', '宿主运行'], ['coding', '编码委托'], ['reminders', '个人提醒'],
+const taskViews = [['cron', '定时任务'], ['runs', '宿主运行'], ['reminders', '个人提醒'],
   ['mail', '邮件草稿'], ['papers', '论文翻译'], ['documents', '受管文件']];
 const taskConfig = {
   cron: ['OpenClaw 调度', '筛查最近一次执行结果和下次执行时间。从 Cron ID 进入关联日志。'],
   runs: ['宿主任务记录', '包括宿主已记录的后台任务和 Cron 运行。投递与执行分别显示。'],
-  coding: ['编码任务', '查看编码委托的稳定编号、项目和状态。'],
   reminders: ['一次性提醒', '按排期查看提醒状态与失败码。'],
   mail: ['邮件草稿', '查看草稿生命周期。正文、附件和 SMTP 响应不在此展示。'],
   papers: ['论文翻译任务', '查看最近更新的任务、投递状态和关联链路。'],
@@ -489,9 +479,6 @@ function taskTable(data, kind) {
   if (kind === 'runs') return table(['任务 / 类型', 'Agent', '执行状态', '投递状态', '开始记录', '链路'], data.map(r => [
     div('row-title', mono(r.id), h('small', null, [r.type, r.kind].filter(Boolean).join(' · '))), mono(r.agent),
     eventState(r.status), eventState(r.delivery), time(r.created), logLink('runId', r.runId),
-  ]));
-  if (kind === 'coding') return table(['任务 ID', '登记项目', '状态', '创建时间'], data.map(r => [
-    mono(r.id), mono(r.project), eventState(r.status), time(r.created),
   ]));
   if (kind === 'reminders') return table(['提醒 ID', '状态', '执行计划', '失败码'], data.map(r => [
     mono(r.id), eventState(r.status), time(r.scheduled), mono(r.code),

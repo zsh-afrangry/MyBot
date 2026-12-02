@@ -1,7 +1,7 @@
 // Isolated OpenClaw Gateway, deterministic loopback model, simulated OneBot HTTP/WS.
 // Writes only its temporary source checkout and state, plus a new --out report.
 // owner_tool starts the real KnowledgeMap API on a disposable SQLite database.
-// Uses synthetic QQ identities and (for coding_project) a local ACP stub.
+// Uses synthetic QQ identities and disposable local services.
 // --category member --model sends synthetic dialogue to the configured paid model.
 // No real QQ, DSH, production writes or production restart.
 import {FIXTURE_CONTEXT_WINDOW, readFixtureJson} from '../acceptance/fixture-model.mjs';
@@ -19,7 +19,6 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {agentFor, sessionFor} from '../../packages/access-control/index.js';
-import {git} from '../../plugins/kurumi-coding/workspaces.js';
 import {applyPersonaFile, personaFiles} from '../../../scripts/fusion/lib/persona-workspaces.mjs';
 import {syncConfig} from '../../../scripts/fusion/sync-config.mjs';
 import {createOneBotPeer, readOneBotLedger, textOfSend, waitForAcceptance, waitForOneBotTurn} from '../acceptance/onebot-peer.mjs';
@@ -35,7 +34,7 @@ import {withHostControl} from './host-config.mjs';
 const [flag, out, mode, category = 'member', ...extra] = process.argv.slice(2);
 const realModel = category === 'member' && extra.length === 1 && extra[0] === '--model';
 assert(flag === '--out' && path.isAbsolute(out ?? '') && !fs.existsSync(out), 'Require a new absolute --out');
-assert((mode === undefined || mode === '--category') && ['member', 'mail_recipient', 'mail_sender', 'owner_tool', 'exec_root', 'coding_project'].includes(category) && (!extra.length || realModel));
+assert((mode === undefined || mode === '--category') && ['member', 'mail_recipient', 'mail_sender', 'owner_tool', 'exec_root'].includes(category) && (!extra.length || realModel));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 assert(path.resolve(out).startsWith(path.resolve(repo, 'test-output') + path.sep), 'Use test-output for evidence');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-access-admin-host-'));
@@ -48,7 +47,7 @@ const runtimeFile = path.join(state, 'openclaw.json');
 const syncRoots = {repoRoot: source, stateRoot: state, rollbackRoot: path.join(root, 'rollback'),
   log: {log() {}, error() {}}};
 const owner = '100001', bot = '100002', member = '100003';
-const toolRun = category === 'owner_tool', projectRun = category === 'coding_project';
+const toolRun = category === 'owner_tool';
 const token = randomBytes(24).toString('hex');
 const readPolicy = () => JSON.parse(fs.readFileSync(policyFile, 'utf8'));
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', {mode: 0o600});
@@ -69,7 +68,7 @@ fs.writeFileSync(path.join(source, 'scripts/fusion/templates/AGENTS.md'), '{{PER
 fs.copyFileSync(path.join(repo, 'scripts/fusion/templates/MEMBER_AGENTS.md'), path.join(source, 'scripts/fusion/templates/MEMBER_AGENTS.md'));
 for (const file of ['http-token', 'ws-token']) fs.writeFileSync(path.join(state, file), token, {mode: 0o600});
 
-let active, proposal, child, stopCurrent, removeDisconnectHandler, completingTask, knowledgeMap, mockImap, imapAddr, liveConfig;
+let active, proposal, child, stopCurrent, removeDisconnectHandler, knowledgeMap, mockImap, imapAddr, liveConfig;
 let upstream;
 const observeResults = observeToolResults();
 const onebot = await createOneBotPeer({token, botId: bot, subjects: [owner, member]});
@@ -102,9 +101,7 @@ const server = http.createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions' || req.method !== 'POST') {res.writeHead(404).end(); return;}
     const body = await readFixtureJson(req);
     res.setHeader('content-type', 'application/json');
-    assert(++report.requests <= (projectRun ? 125 : toolRun ? 90 : 60), 'Unexpected model request count');
-    // Only the synthetic ACP gate can release the background notice, between foreground turns.
-    if (!active && completingTask) return modelReply(body, undefined, res, '合成任务完成 ' + completingTask);
+    assert(++report.requests <= (toolRun ? 90 : 60), 'Unexpected model request count');
     assert(active, 'Unexpected foreground model request');
     if (active.member) {
       const names = body.tools?.map(tool => tool.function?.name) ?? [];
@@ -153,27 +150,11 @@ const mail = 'kurumi-mail', mailRun = category === 'mail_recipient', senderRun =
 const execRun = category === 'exec_root', fixed = path.join(root, 'exec-fixed');
 const base = path.join(root, 'ordinary'), extraRoot = path.join(base, '目录 A');
 const launcher = '/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run';
-const coding = 'kurumi-coding', pilot = path.join(root, 'pilot'), codingRoot = path.join(pilot, 'coding-state');
-const projectRoot = path.join(pilot, 'synthetic-project'), gates = path.join(pilot, 'gates');
-const fakePeer = path.join(pilot, 'synthetic-peer'), fakeHome = path.join(pilot, 'fake-home');
-const projectCheckProfiles = Object.fromEntries(['basic', 'other'].map(id => [id, [{name: id + ' check', argv: ['/usr/bin/true']}]]));
-let projectHead;
 if (execRun) {
   fs.mkdirSync(fixed);
   fs.mkdirSync(extraRoot, {recursive: true});
 }
-if (projectRun) {
-  for (const dir of [projectRoot, gates, fakeHome]) fs.mkdirSync(dir, {recursive: true});
-  git(projectRoot, 'init', '-b', 'main');
-  fs.writeFileSync(path.join(projectRoot, 'value.mjs'), 'export const value = 1;\n');
-  git(projectRoot, 'add', '.');
-  git(projectRoot, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-m', 'Synthetic project');
-  projectHead = git(projectRoot, 'rev-parse', 'HEAD').trim();
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-  fs.writeFileSync(fakePeer, '#!/bin/bash\nexec ' + [process.execPath,
-    path.join(repo, 'chatbot/tests/coding/acp-peer.mjs'), '--project-registry-fixture', gates].map(quote).join(' ') + ' "$@"\n', {mode: 0o700});
-}
-const plugins = ['kurumi-qq', admin, confirmation, ...(mailRun || senderRun ? [mail] : []), ...(toolRun ? [bills] : []), ...(projectRun ? [coding] : [])];
+const plugins = ['kurumi-qq', admin, confirmation, ...(mailRun || senderRun ? [mail] : []), ...(toolRun ? [bills] : [])];
 const workspace = path.join(state, 'workspace');
 const model = {primary: 'fixture/fixture'};
 const config = withHostControl({
@@ -185,8 +166,7 @@ const config = withHostControl({
       cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
   agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model},
     entries: {main: {workspace, model, tools: {profile: 'messaging',
-      alsoAllow: ['personal_confirmation', 'kurumi_access', ...(mailRun ? ['email_draft', 'email_send'] : []), ...(senderRun ? ['email_inbox'] : []), ...(execRun ? ['exec'] : []),
-        ...(projectRun ? ['kurumi_code'] : [])],
+      alsoAllow: ['personal_confirmation', 'kurumi_access', ...(mailRun ? ['email_draft', 'email_send'] : []), ...(senderRun ? ['email_inbox'] : []), ...(execRun ? ['exec'] : [])],
       deny: ['read', 'write', 'edit', 'apply_patch', ...(!execRun ? ['exec'] : []), 'process', 'message', 'sessions_spawn'],
       ...(execRun ? {exec: {host: 'gateway', mode: 'full', timeoutSeconds: 10, notifyOnExit: false}} : {}),
     }}}},
@@ -198,12 +178,9 @@ const config = withHostControl({
       exec: {workdir: fixed, timeoutSeconds: 10, writeBoundary: {root: fixed, launcher}},
     }} : {})}, [admin]: {enabled: true, config: {sourceRoot: source,
       ...(category !== 'member' ? {enabledCategories: [category]} : {}),
-      ...(execRun ? {execDirectoryBases: [base]} : {}), ...(projectRun ? {projectCheckProfiles} : {})}},
+      ...(execRun ? {execDirectoryBases: [base]} : {})}},
     [confirmation]: {enabled: true, hooks: {allowConversationAccess: true}},
     ...(mailRun || senderRun ? {[mail]: {enabled: true}} : {}),
-    ...(projectRun ? {[coding]: {enabled: true, config: {pilot: true, root: codingRoot, worktrees: path.join(pilot, 'worktrees'),
-      dsh: {command: fakePeer, home: fakeHome, model: ['fixture', 'fixture']}, projects: [],
-      writeBoundary: {root: pilot, launcher}}}} : {}),
   }, slots: {memory: 'none'}},
   tools: {codeMode: false, deny: [...(!execRun ? ['exec'] : []), 'process', 'message', 'sessions_spawn'],
     web: {search: {enabled: false}, fetch: {enabled: false}}},
@@ -768,93 +745,6 @@ async function execScenario() {
   report.cases.push('Removal revokes new writes after sync; prior files and the fixed root are preserved');
 }
 
-async function projectScenario() {
-  const key = 'synthetic-project', select = (action, fields = {}) => ({action, category, ...fields});
-  const ok = result => assert.equal(result.ok, true, JSON.stringify(result));
-  const code = (args, verify) => ({name: 'kurumi_code', args, verify});
-  const denied = reason => result => assert(JSON.stringify(result).includes(reason), JSON.stringify(result));
-  const startTask = verify => code({action: 'start', projectId: key, task: 'Run the synthetic check.'}, verify);
-  const show = async change => {
-    const preview = await turn(owner, '预览合成编码项目变更', [adminTool(select('propose', {change}), result => {
-      ok(result); assert.equal(result.status, 'pending'); proposal = result;
-    })]);
-    const sentText = preview.sent.flatMap(msg => msg.message).filter(segment => segment.type === 'text')
-      .map(segment => segment.data.text).join('\n');
-    assert(sentText.includes(proposal.previewText));
-  };
-  const write = (...steps) => turn(owner, '确认', [
-    confirm(ok), commit(result => { ok(result); assert.equal(result.activation, 'pending_sync'); }), ...steps,
-  ]);
-  const projectList = result => assert.deepEqual(result.projects, []);
-  await turn(owner, '检查空的项目名单', [
-    code({action: 'list'}, projectList),
-    adminTool(select('propose', {change: {op: 'add', key, root: projectRoot, kind: 'git', branch: 'main',
-      checkProfile: 'invented'}}), isError('coding_check_profile_not_approved')),
-  ]);
-  await show({op: 'add', key, root: projectRoot, kind: 'git', branch: 'main', checkProfile: 'basic'});
-  await write(startTask(denied('unknown_coding_project')));
-  const added = proposal;
-  report.cases.push('Confirmed addition uses a known check profile and cannot start before sync');
-
-  await restart();
-  let taskId, candidate;
-  await turn(owner, '先跑测试任务并尝试移除进行中的项目', [
-    changeStatus(added, 'active'),
-    startTask(result => { assert(result.id, JSON.stringify(result)); taskId = result.id; }),
-    adminTool(select('propose', {change: {op: 'remove', key}}), isError('coding_project_tasks_unsettled')),
-  ]);
-  const db = new DatabaseSync(path.join(codingRoot, 'coding.sqlite'), {readOnly: true});
-  try {
-    completingTask = taskId;
-    fs.writeFileSync(path.join(gates, 'start'), '');
-    for (let i = 0; i < 160; i++) {
-      const task = JSON.parse(db.prepare('SELECT facts FROM coding_tasks WHERE id=?').get(taskId).facts);
-      const facts = db.prepare('SELECT facts FROM coding_results WHERE task_id=? AND round_id=?').get(taskId, task.executionRoundId);
-      if (facts && JSON.parse(facts.facts).finishedAt && ['platform_accepted', 'generation_failed', 'unknown'].includes(task.delivery?.state)) {
-        assert.equal(task.state, 'ready', JSON.stringify({state: task.state, reason: task.reason}));
-        assert.equal(task.delivery.state, 'platform_accepted', task.delivery.code);
-        break;
-      }
-      if (i === 159) assert.fail('Synthetic coding task did not settle');
-      await delay(50, undefined, {signal: scenarioSignal});
-    }
-  } finally { completingTask = undefined; db.close(); }
-  await turn(owner, '生成旧合入候选', [code({action: 'preview', taskId}, result => {
-    ok(result); candidate = result.proposalId;
-  })]);
-  const continueTask = reason => code({action: 'continue', taskId, task: 'Continue fixture.'}, denied(reason));
-  const mergeTask = reason => code({action: 'merge', taskId, proposalId: candidate}, denied(reason));
-  await show({op: 'update', key, checkProfile: 'other'});
-  await write(changeStatus(added, 'active', 'superseded'), continueTask('coding_project_pending_sync'), mergeTask('coding_project_pending_sync'));
-  report.cases.push('While a task is active the project cannot be removed; source updates stop old execution until sync');
-
-  await restart();
-  const historical = result => assert(result.id === taskId && result.state === 'ready' && result.projectActive === false);
-  await turn(owner, '确认新检查和旧任务记录', [
-    changeStatus(added, 'not_active', 'superseded'), changeStatus(proposal, 'active'),
-    adminTool(select('get', {key}), result => { ok(result); assert(result.inSync && result.runtime.checkProfile === 'other'); }),
-    code({action: 'status', taskId}, historical),
-    code({action: 'result', taskId}, result => { historical(result.task); assert(result.result.page.text.includes('fixture execution start')); }),
-    continueTask('coding_project_registration_changed'), mergeTask('coding_project_registration_changed'),
-  ]);
-  const history = new DatabaseSync(path.join(codingRoot, 'coding.sqlite'), {readOnly: true});
-  try {
-    assert.equal(history.prepare('SELECT status FROM confirmation_proposals WHERE proposal_id=?').get(candidate).status, 'cancelled');
-  } finally { history.close(); }
-  report.cases.push('Synced updates retire old execution and cancel the old merge candidate while preserving the historical result');
-
-  await show({op: 'remove', key});
-  await write(startTask(denied('coding_project_pending_sync')));
-  await restart();
-  await turn(owner, '验证最后一个项目撤销后记录仍能查', [
-    code({action: 'list'}, projectList), code({action: 'status', taskId}, historical),
-    startTask(denied('unknown_coding_project')), continueTask('unknown_coding_project'), mergeTask('unknown_coding_project'),
-  ]);
-  assert.equal(git(projectRoot, 'rev-parse', 'HEAD').trim(), projectHead);
-  assert.equal(fs.readFileSync(path.join(projectRoot, 'value.mjs'), 'utf8'), 'export const value = 1;\n');
-  report.cases.push('An empty registry starts normally, preserves historical files, and rejects new execution and merge');
-}
-
 try {
   if (realModel) {
     scenarioProgress('configure model for synthetic member conversation', 'started', 'environment');
@@ -900,7 +790,6 @@ try {
   else if (senderRun) await mailSenderScenario();
   else if (toolRun) await toolScenario();
   else if (execRun) await execScenario();
-  else if (projectRun) await projectScenario();
   else if (realModel) await memberModelScenario();
   else await memberScenario();
   report.passed = true;

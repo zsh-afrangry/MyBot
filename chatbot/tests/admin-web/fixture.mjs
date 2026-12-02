@@ -42,8 +42,6 @@ export async function fixture() {
     'kurumi-memory': {enabled: true, config: {continuity: {enabled: true, summaryTtlDays: 7}}},
     'kurumi-host-control': {config: {exec: {workdir: '/synthetic/default',
       writeBoundary: {root: '/synthetic/default', additionalRoots: ['/synthetic/extra']}}}},
-    'kurumi-coding': {config: {projects: [{id: 'example', root: '/synthetic/project', branch: 'test',
-      checks: [{name: 'fixture-check', command: 'private-fixture-command'}]}]}},
   }}};
   put('config/access-control.json', policy);
   put('config/runtime.config.json', runtimeIntent);

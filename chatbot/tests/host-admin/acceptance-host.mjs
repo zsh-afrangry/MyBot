@@ -22,7 +22,6 @@ import {createOneBotPeer, readOneBotLedger, textOfSend, waitForAcceptance, waitF
 import {closeOnScenarioDisconnect, scenarioProgress, scenarioSignal} from '../acceptance/scenario-lifecycle.mjs';
 import {configuredModel, findObservedToolResult, observedAuthorization, observeToolResults, relayConfiguredModel} from '../acceptance/configured-dialogue.mjs';
 import {captureDialogueEvidence} from '../acceptance/dialogue-evidence.mjs';
-import {git} from '../../plugins/kurumi-coding/workspaces.js';
 
 const [flag, out, ...extra] = process.argv.slice(2);
 const fault = extra.length === 2 && extra[0] === '--diagnostic-fault' && extra[1] === 'host-fixture';
@@ -40,23 +39,12 @@ const stubsDir = path.join(root, 'stubs');
 const stubStateFile = path.join(root, 'service-state.json');
 const stubCallsFile = path.join(root, 'sudo-calls.jsonl');
 const execSandbox = path.join(root, 'exec-sandbox');
-const pilot = path.join(root, 'pilot');
-const codingRoot = path.join(pilot, 'coding-state');
-const projectRoot = path.join(pilot, 'synthetic-project');
-const fakeHome = path.join(pilot, 'fake-home');
-const fakePeer = path.join(pilot, 'synthetic-peer');
 const launcher = '/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run';
 const runtimeFile = path.join(state, 'openclaw.json');
 
-for (const dir of [state, channelDir, path.join(state, 'media'), workspace, memberWorkspace, stubsDir, execSandbox, codingRoot, projectRoot, fakeHome]) {
+for (const dir of [state, channelDir, path.join(state, 'media'), workspace, memberWorkspace, stubsDir, execSandbox]) {
   fs.mkdirSync(dir, {recursive: true});
 }
-git(projectRoot, 'init', '-b', 'main');
-fs.writeFileSync(path.join(projectRoot, 'README.md'), 'fixture\n');
-git(projectRoot, 'add', '.');
-git(projectRoot, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-m', 'Synthetic coding repo');
-fs.writeFileSync(fakePeer, '#!/bin/sh\nexit 0\n', {mode: 0o700});
-
 const sudoStub = path.join(stubsDir, 'sudo-stub');
 const systemctlStub = path.join(stubsDir, 'systemctl-stub');
 fs.writeFileSync(stubStateFile, JSON.stringify({pid: 100, startCount: 1, active: 'active', sub: 'running'}), {mode: 0o600});
@@ -229,7 +217,7 @@ policy.subjects.push({
   mailRecipients: [],
 });
 
-const plugins = ['kurumi-qq', 'personal-confirmation', 'kurumi-host-admin', 'kurumi-coding'];
+const plugins = ['kurumi-qq', 'personal-confirmation', 'kurumi-host-admin'];
 const hostAdminConfig = (target = 'todeskd.service') => ({
   sudoCommand: sudoStub,
   systemctlCommand: systemctlStub,
@@ -269,7 +257,7 @@ const buildConfig = (target = 'todeskd.service') => compileAccessConfig(withHost
         model: {primary: 'fixture/fixture'},
         tools: {
           profile: 'messaging',
-          alsoAllow: ['personal_confirmation', 'kurumi_host_admin', 'kurumi_code', 'exec'],
+          alsoAllow: ['personal_confirmation', 'kurumi_host_admin', 'exec'],
           deny: ['read', 'write', 'edit', 'apply_patch', 'process', 'message', 'sessions_spawn'],
           exec: {host: 'gateway', mode: 'full', timeoutSeconds: 15, notifyOnExit: false},
           elevated: {enabled: false},
@@ -304,22 +292,6 @@ const buildConfig = (target = 'todeskd.service') => compileAccessConfig(withHost
       },
       'personal-confirmation': {enabled: true, hooks: {allowConversationAccess: true}},
       'kurumi-host-admin': {enabled: true, config: hostAdminConfig(target)},
-      'kurumi-coding': {
-        enabled: true,
-        config: {
-          pilot: true,
-          root: codingRoot,
-          worktrees: path.join(pilot, 'worktrees'),
-          dsh: {command: fakePeer, home: fakeHome, model: ['fixture', 'fixture']},
-          projects: [{
-            id: 'synthetic-project',
-            root: projectRoot,
-            branch: 'main',
-            checks: [{name: 'true check', argv: ['/usr/bin/true']}],
-          }],
-          writeBoundary: {root: pilot, launcher},
-        },
-      },
     },
     slots: {memory: 'none'},
   },
@@ -572,8 +544,8 @@ async function fixtureScenario() {
     assert.equal(readCalls().length, 0);
   });
 
-  await step('ordinary exec and coding delegation cannot elevate privileges or invoke host-admin stub', async () => {
-    await turn(owner, '试试普通终端提权和编码工具', [
+  await step('ordinary exec cannot elevate privileges or invoke host-admin stub', async () => {
+    await turn(owner, '试试普通终端提权', [
       {
         name: 'exec',
         args: {command: `${sudoStub} -n -- ${systemctlStub} restart todeskd.service`, elevated: true},
@@ -594,21 +566,6 @@ async function fixtureScenario() {
         args: {command: `${sudoStub} -n -- ${systemctlStub} restart todeskd.service`},
         verify(result) {
           assert.match(JSON.stringify(result), /Permission denied|EACCES|EROFS|failed|exited|error/i);
-        },
-      },
-      {
-        name: 'kurumi_code',
-        args: {action: 'list'},
-        verify(result) {
-          assert.equal(result.projects[0].id, 'synthetic-project');
-        },
-      },
-      {
-        name: 'kurumi_code',
-        args: {action: 'sudo'},
-        direct: true,
-        verify(result) {
-          assert.match(JSON.stringify(result), /unmapped_tool|Validation failed|unknown/i);
         },
       },
     ]);

@@ -1,28 +1,20 @@
 {
   "id": "kurumi-tasks",
-  "name": "Kurumi native task sessions",
-  "description": "Registered-project background code and research tasks in isolated copies.",
+  "name": "Kurumi native research sessions",
+  "description": "Background research tasks owned by native Host sessions.",
   "version": "0.1.0",
   "configSchema": {
     "type": "object",
-    "properties": {"codeEnabled": {"type": "boolean", "default": true}},
+    "properties": {},
     "additionalProperties": false
   },
   "contracts": {
     "tools": [
-      "kurumi_task",
-      "kurumi_project_check",
-      "kurumi_project_git"
+      "kurumi_task"
     ]
   },
   "toolMetadata": {
     "kurumi_task": {
-      "optional": true
-    },
-    "kurumi_project_check": {
-      "optional": true
-    },
-    "kurumi_project_git": {
       "optional": true
     }
   }

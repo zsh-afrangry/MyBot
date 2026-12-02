@@ -15,7 +15,7 @@ import {createRequire} from 'node:module';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {compileAccessConfig} from '../../packages/access-control/config.js';
 import {ownerPolicy,memberRow,OWNER,MEMBER} from '../access-control/fixtures.mjs';
-import {probeWriteFence} from '../../packages/coding-runtime/write-fence.js';
+import {probeWriteFence} from '../../packages/host-exec/write-fence.js';
 const {WebSocketServer} = createRequire(new URL('../../plugins/kurumi-qq/package.json', import.meta.url))('ws');
 
 const arg = process.argv.indexOf('--out'), out = arg < 0 ? undefined : process.argv[arg + 1];

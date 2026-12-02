@@ -1,6 +1,6 @@
 // Scholarly reading owns text/page extraction; shared source acquisition owns PDF bytes.
 import fs from 'node:fs';
-import {runSandbox} from '../../packages/sandbox/index.js';
+import {runSandbox} from '../../packages/documents/sandbox.js';
 import {paperUrl, downloadScholarlyPdf, paperDirectory as directory, paperFile as managedFile} from '../../packages/scholarly-source/index.js';
 export {paperUrl};
 const pending = new Map();

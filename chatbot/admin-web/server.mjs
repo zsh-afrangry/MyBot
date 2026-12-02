@@ -208,7 +208,7 @@ export async function createConsole({sourceRoot, runtimeRoot, stateRoot, docsRoo
       else if (method === 'GET' && p === '/api/memory') result = await memory(context, {withContent: url.searchParams.get('content') === '1'});
       else if (method === 'GET' && p === '/api/log-sources') result = logSources;
       else if (method === 'GET' && p === '/api/logs') result = await queryLogs(context, parseLogQuery(url.searchParams));
-      else if (method === 'GET' && /^\/api\/ops\/(cron|runs|mail|coding|reminders|papers|documents)$/u.test(p)) {
+      else if (method === 'GET' && /^\/api\/ops\/(cron|runs|mail|reminders|papers|documents)$/u.test(p)) {
         result = operations(context, p.slice('/api/ops/'.length));
       } else if (method === 'GET' && p === '/api/audit') result = {rows: readAudit(stateRoot)};
       else if (method === 'GET' && p === '/api/git') result = await gitOverview(context);

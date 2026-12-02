@@ -2,7 +2,7 @@
 // This is an ordinary-file write fence, not network or process isolation. Contract: docs/28.
 import fs from 'node:fs';
 import path from 'node:path';
-import {confinedProcess, probeWriteFence, fencedDirectory, writeFenceRoots} from '../coding-runtime/write-fence.js';
+import {confinedProcess, probeWriteFence, fencedDirectory, writeFenceRoots} from './write-fence.js';
 
 const fail = code => {throw Object.assign(Error(code), {code});};
 const inside = (file, root) => file === root || file.startsWith(root + path.sep);

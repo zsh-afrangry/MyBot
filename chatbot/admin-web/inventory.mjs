@@ -28,7 +28,6 @@ const groups = [
   ['宿主与运维', [
     ['qq', 'QQ 与 SnowLuma', [32, 9], ['kurumi-qq'], 'system'],
     ['host', 'OpenClaw 宿主与调度', [1, 9, 21], ['kurumi-host-control', 'kurumi-tasks', 'deepseek'], 'tasks'],
-    ['coding', '编码委托与原生 exec', [28], ['kurumi-coding'], 'tasks/coding'],
     ['logs', '跨模块链路日志', [18], ['kurumi-logs'], 'logs'],
     ['recovery', '备份、恢复与资产', [12], [], 'system'],
     ['console', 'Fusion 管理台', [33], [], 'overview'],

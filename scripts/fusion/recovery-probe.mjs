@@ -7,8 +7,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
-import {snapshotCodingActivity,snapshotCronDefinitions,verifyCronProbe} from './lib/recovery-checks.mjs';
-import {isDeepStrictEqual} from 'node:util';
+import {snapshotCronDefinitions,verifyCronProbe} from './lib/recovery-checks.mjs';
 const [target,scope='legacy']=process.argv.slice(2),runtime=target+'/runtime',repo=target+'/repos/kurumi-fusion',sdk=target+'/sdk/openclaw';
 assert(['legacy','fusion-only'].includes(scope),'Unknown recovery probe scope');
 assert(!fs.existsSync('/home/afrangry/.openclaw-fusion'),'Production state must be invisible');
@@ -16,10 +15,6 @@ assert(!fs.existsSync('/home/afrangry/kurumi-fusion'),'Production source must be
 assert(!fs.existsSync('/run/user'),'Host service bus must be invisible');
 assert(!fs.existsSync('/sys/class/net'),'Host network topology must be invisible');
 const cfg=JSON.parse(fs.readFileSync(runtime+'/openclaw.json'));
-// A restored task may become needs_reconciliation on startup, but no new round
-// or execution event should appear in the isolated probe.
-const codingFile=cfg.plugins.entries['kurumi-coding'].config.root+'/coding.sqlite';
-const codingBefore=snapshotCodingActivity(codingFile);
 const cronBefore=snapshotCronDefinitions(runtime+'/state/openclaw.sqlite');
 const req=createRequire(repo+'/chatbot/plugins/kurumi-qq/index.js');
 assert(req.resolve('ws').startsWith(target+'/'));
@@ -83,35 +78,14 @@ try{
   await delay(1000);
  }
  assert(qqConnected,'Restored channel must connect to isolated OneBot');
- const {projectCatalog}=await import('file://'+repo+'/chatbot/plugins/kurumi-tasks/projects.js');
- const {runSandbox}=await import('file://'+repo+'/chatbot/packages/sandbox/index.js');
- let projectChecks=0;
- for(const project of projectCatalog(cfg))for(const check of project.checks){
-  const result=await runSandbox(project,check.argv,{timeoutMs:check.timeoutMs});
-  assert.equal(result.code,0,'Restored project check failed: '+result.output.slice(-1500));projectChecks++;
- }
-
- // Check the real restored execution fence and retained development task store without running DSH.
- const {projectPolicy}=await import('file://'+repo+'/chatbot/plugins/kurumi-coding/workspaces.js');
- const {probeWriteFence}=await import('file://'+repo+'/chatbot/packages/coding-runtime/write-fence.js');
- const coding=cfg.plugins.entries['kurumi-coding'].config;
- let externalDshUnavailableRejected=false;
- if(scope==='fusion-only'){
-  assert(!fs.existsSync(coding.dsh.command),'Independent DSH must not be restored');
-  assert.throws(()=>projectPolicy(coding),e=>e.code==='ENOENT'&&e.path===coding.dsh.command);
-  externalDshUnavailableRejected=true;
-  // Check remaining Fusion Git/path policy using an inert availability fixture; never run it.
-  projectPolicy({...coding,dsh:{...coding.dsh,command:'/usr/bin/false'}});
- }else projectPolicy(coding);
- probeWriteFence(coding.writeBoundary);
- const fenceAllowed=coding.writeBoundary.root+'/recovery-fence-allowed',fenceDenied=runtime+'/recovery-fence-denied';
+ const {probeWriteFence}=await import('file://'+repo+'/chatbot/packages/host-exec/write-fence.js');
+ const boundary=cfg.plugins.entries['kurumi-host-control'].config.exec.writeBoundary;
+ probeWriteFence(boundary);
+ const fenceAllowed=boundary.root+'/recovery-fence-allowed',fenceDenied=runtime+'/recovery-fence-denied';
  const fenceScript=`const fs=require('fs'),a=require('node:assert/strict');fs.writeFileSync(${JSON.stringify(fenceAllowed)},'allowed');a.throws(()=>fs.writeFileSync(${JSON.stringify(fenceDenied)},'denied'));`;
- const fenceCheck=spawnSync(coding.writeBoundary.launcher,['--ro','/','--rw','/dev/null','--rw',coding.writeBoundary.root,'--',process.execPath,'-e',fenceScript],{encoding:'utf8',timeout:5000});
+ const fenceCheck=spawnSync(boundary.launcher,['--ro','/','--rw','/dev/null','--rw',boundary.root,'--',process.execPath,'-e',fenceScript],{encoding:'utf8',timeout:5000});
  assert.equal(fenceCheck.status,0,'Restored execution fence failed: '+fenceCheck.stderr.slice(-800));
  assert.equal(fs.readFileSync(fenceAllowed,'utf8'),'allowed');assert(!fs.existsSync(fenceDenied));fs.unlinkSync(fenceAllowed);
- const codingAfter=snapshotCodingActivity(codingFile);
- assert(isDeepStrictEqual(codingAfter,codingBefore),'A coding task, execution round or event changed during the probe');
- const codingTasks=codingAfter.tasks.length;
  const python=cfg.plugins.entries['kurumi-papers'].config.python;
  assert(python.startsWith(runtime+'/venvs/'));
  const py=spawnSync(python,['-B','-c','import sys, babeldoc, pdf2zh_next, pymupdf; print(sys.version.split()[0])'],{encoding:'utf8',timeout:30000});
@@ -122,7 +96,7 @@ try{
  assert(verifyCronProbe(cronBefore,cronAfter,{legacyHeartbeat,isolatedStore:runtime+'/cron/jobs.json'}),'Cron job definitions changed during the probe');
  const enabledJobs=cronAfter.filter(job=>job.enabled===1).length;
 
- fs.writeFileSync(target+'/isolation-result.json',JSON.stringify({ok:true,loaded,productionInvisible:true,hostBusInvisible:true,networkNamespace:true,gatewayHealth:true,mockOneBotDelivery:2,imageStaging:true,projectChecks,codingPolicy:true,codingPolicyUsesInertBackend:scope==='fusion-only',externalDshUnavailableRejected,codingWriteFence:true,codingTasks,paperPython:py.stdout.trim(),enabledJobs,realDelivery:false,cronEnabled:false},null,2));
+ fs.writeFileSync(target+'/isolation-result.json',JSON.stringify({ok:true,loaded,productionInvisible:true,hostBusInvisible:true,networkNamespace:true,gatewayHealth:true,mockOneBotDelivery:2,imageStaging:true,hostExecWriteFence:true,paperPython:py.stdout.trim(),enabledJobs,realDelivery:false,cronEnabled:false},null,2));
  console.log('Isolated Gateway health and all plugin imports passed; production paths and network inaccessible');
 }finally{
  if(!exited)child.kill('SIGTERM');

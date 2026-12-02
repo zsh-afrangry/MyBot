@@ -88,7 +88,6 @@
             "kurumi_media",
             "kurumi_media_interaction",
             "e7_image",
-            "kurumi_code",
             "exec",
             "kurumi_host_admin",
             "kurumi_files",
@@ -142,8 +141,7 @@
             "process",
             "message",
             "sessions_spawn",
-            "kurumi_memory",
-            "kurumi_project_git"
+            "kurumi_memory"
           ]
         }
       }
@@ -225,7 +223,6 @@
       "kurumi-promilia",
       "kurumi-flights",
       "kurumi-media",
-      "kurumi-coding",
       "kurumi-host-admin",
       "kurumi-files",
       "deepseek",
@@ -253,7 +250,6 @@
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-promilia",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-flights",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-media",
-        "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-coding",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-host-admin",
         "/home/afrangry/kurumi-fusion/chatbot/plugins/kurumi-files",
         "/home/afrangry/.openclaw-fusion/plugins/node_modules/@openclaw/deepseek-provider",
@@ -282,10 +278,7 @@
         }
       },
       "kurumi-tasks": {
-        "enabled": true,
-        "config": {
-          "codeEnabled": false
-        }
+        "enabled": true
       },
       "tavily": {
         "enabled": true
@@ -304,34 +297,11 @@
             "mail_recipient",
             "owner_tool",
             "exec_root",
-            "coding_project",
             "mail_sender"
           ],
           "execDirectoryBases": [
             "/home/afrangry/kurumi-whitelist-acceptance/exec"
-          ],
-          "projectCheckProfiles": {
-            "acceptance-readme": [
-              {
-                "name": "README exists",
-                "argv": [
-                  "/usr/bin/test",
-                  "-f",
-                  "README.md"
-                ]
-              }
-            ],
-            "acceptance-readme-nonempty": [
-              {
-                "name": "README is nonempty",
-                "argv": [
-                  "/usr/bin/test",
-                  "-s",
-                  "README.md"
-                ]
-              }
-            ]
-          }
+          ]
         }
       },
       "personal-weather": {
@@ -504,172 +474,6 @@
           "liveTtlMinutes": 10,
           "timeoutMs": 20000,
           "maxOutputBytes": 20000
-        }
-      },
-      "kurumi-coding": {
-        "enabled": true,
-        "config": {
-          "pilot": true,
-          "root": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/state",
-          "worktrees": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/worktrees",
-          "autoPreviewOnReady": true,
-          "dsh": {
-            "command": "/opt/deepseek-harness/node_modules/.bin/dsh",
-            "home": "/var/lib/dsh/.dsh",
-            "model": [
-              "volc-ark",
-              "deepseek-v4-1-flash-economy-261017"
-            ]
-          },
-          "backends": {
-            "opencode": {
-              "driver": "acp",
-              "label": "OpenCode ACP",
-              "command": "/home/afrangry/.local/bin/opencode",
-              "args": [
-                "acp"
-              ],
-              "model": "volc-ark/deepseek-v4-1-flash-economy-261017",
-              "configFile": "/home/afrangry/.config/opencode/opencode.json"
-            }
-          },
-          "projects": [
-            {
-              "id": "dsh-pilot",
-              "root": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/source",
-              "branch": "main",
-              "checks": [
-                {
-                  "name": "fixed pilot assertions",
-                  "argv": [
-                    "/usr/bin/node",
-                    "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/fixed-check.mjs"
-                  ]
-                },
-                {
-                  "name": "project node tests",
-                  "argv": [
-                    "/usr/bin/node",
-                    "--test"
-                  ]
-                },
-                {
-                  "name": "independent python quicksort",
-                  "argv": [
-                    "/usr/bin/python3",
-                    "-B",
-                    "/home/afrangry/kurumi-fusion/chatbot/scripts/check-coding-pilot-python.py"
-                  ],
-                  "skipExitCode": 77,
-                  "timeoutMs": 15000
-                }
-              ]
-            },
-            {
-              "id": "writeback-test",
-              "root": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/writeback-test",
-              "kind": "directory",
-              "checks": [
-                {
-                  "name": "writeback baseline files",
-                  "argv": [
-                    "/usr/bin/node",
-                    "-e",
-                    "const fs=require('fs');process.exit(fs.existsSync('a.txt')&&fs.existsSync('b.txt')?0:1)"
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "repository",
-              "root": "/home/afrangry/repository",
-              "branch": "master",
-              "externalRoot": true,
-              "allowRemote": true,
-              "checks": [
-                {
-                  "name": "python syntax check",
-                  "argv": [
-                    "/home/afrangry/miniconda3/bin/python3",
-                    "-B",
-                    "-c",
-                    "import ast, pathlib; [ast.parse(p.read_text('utf-8'), filename=str(p)) for p in sorted(pathlib.Path('.').rglob('*.py')) if '.git' not in p.parts and 'node_modules' not in p.parts]"
-                  ],
-                  "timeoutMs": 30000
-                },
-                {
-                  "name": "git diff check",
-                  "argv": [
-                    "/usr/bin/git",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "diff",
-                    "--check",
-                    "HEAD"
-                  ],
-                  "timeoutMs": 15000
-                }
-              ]
-            },
-            {
-              "id": "kurumi-fusion",
-              "root": "/home/afrangry/kurumi-fusion",
-              "branch": "main",
-              "externalRoot": true,
-              "allowRemote": true,
-              "selfMaintenance": true,
-              "checks": [
-                {
-                  "name": "access control policy check",
-                  "argv": [
-                    "/usr/bin/node",
-                    "chatbot/scripts/access-control.mjs",
-                    "--check"
-                  ],
-                  "timeoutMs": 15000
-                },
-                {
-                  "name": "pure node fusion stack and retention tests",
-                  "argv": [
-                    "/usr/bin/node",
-                    "--test",
-                    "scripts/fusion/test/backup-layout.test.mjs",
-                    "scripts/fusion/test/backup-retention.test.mjs",
-                    "scripts/fusion/test/health-cron.test.mjs",
-                    "scripts/fusion/test/register-project.test.mjs",
-                    "scripts/fusion/test/runtime-retention.test.mjs",
-                    "scripts/fusion/test/stack.test.mjs"
-                  ],
-                  "timeoutMs": 20000
-                },
-                {
-                  "name": "js syntax check",
-                  "argv": [
-                    "/usr/bin/node",
-                    "-e",
-                    "const fs=require('fs'),p=require('path'),{execFileSync}=require('child_process');const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name==='node_modules'||e.name==='dist'||e.name==='.git')continue;const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(/\\.(mjs|js)$/.test(e.name))execFileSync(process.execPath,['--check',f]);}};for(const root of ['chatbot','scripts/fusion'])walk(root);"
-                  ],
-                  "timeoutMs": 30000
-                },
-                {
-                  "name": "git diff check",
-                  "argv": [
-                    "/usr/bin/git",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "diff",
-                    "--check",
-                    "HEAD"
-                  ],
-                  "timeoutMs": 15000
-                }
-              ]
-            }
-          ],
-          "writeBoundary": {
-            "root": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029",
-            "launcher": "/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run"
-          }
         }
       },
       "deepseek": {

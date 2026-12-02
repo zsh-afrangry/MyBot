@@ -38,7 +38,6 @@ try {
   const entries = config.plugins.entries;
   const boundaries = [
     ['kurumi-host-control', entries['kurumi-host-control']?.config?.exec?.writeBoundary],
-    ['kurumi-coding', entries['kurumi-coding']?.config?.writeBoundary],
   ];
   const launcher = path.join(FENCE_ROOT, 'bin/landlock-run');
   for (const [id, boundary] of boundaries) {

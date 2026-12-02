@@ -8,7 +8,7 @@
 // Design rule, learned the hard way: a check that inspects a PRODUCTION absolute path proves
 // nothing about the restored copy. An earlier version assembled a partial runtime, verified
 // `plugins.load.paths` against the live filesystem, and read memory through the live source — so it
-// reported success while the restored copy was missing token files, the project registry, the
+// reported success while the restored copy was missing token files, the
 // plugin prefix and the research cache. Everything below is resolved INSIDE --target.
 //
 // Checks, in increasing order of strength:
@@ -40,7 +40,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {artifactKindsForRestore,hashFile,treeHash,discoverDatabases,extractArtifact} from './lib/backup-layout.mjs';
 import {lockedPackages} from './lib/package-manifests.mjs';
 import {assertOpenClawRelease} from './lib/openclaw-release.mjs';
-import {newRecoveryTarget,remap,remapLinks,assertNoProduction,sandboxArgs,disablePaperRecovery,disableKnowledgeMapRecovery,disableOwnerFileRecovery,disableExternalCodingRecovery,disableProactiveRecovery,disableConnectorRecovery} from './lib/recovery-isolation.mjs';
+import {newRecoveryTarget,remap,remapLinks,assertNoProduction,sandboxArgs,disablePaperRecovery,disableKnowledgeMapRecovery,disableOwnerFileRecovery,disableProactiveRecovery,disableConnectorRecovery} from './lib/recovery-isolation.mjs';
 import {carryDisabledHeartbeat,expectedAfterHeartbeatMigration,clearCopiedGatewayLeases,snapshotCronDefinitions,verifyCronMigration} from './lib/recovery-checks.mjs';
 
 const argv = process.argv.slice(2);
@@ -302,7 +302,7 @@ try {
 } catch (e) {
   check('assemble: runtime config loads', false, e.message);
 }
-for (const f of ['runtime-env.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key', 'projects.json']) {
+for (const f of ['runtime-env.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key']) {
   const src = path.join(backup, 'config', f);
   if (fs.existsSync(src)) {
     fs.copyFileSync(src, path.join(runtime, f));
@@ -384,13 +384,10 @@ if(cfg&&restoredRepo){
  const fence=expected.scope==='fusion-only'?expected.artifacts.find(a=>a.kind==='exec-fence'):null;
  cfg=remap(cfg,runtime,restoredRepo,fence?{execFenceRoot:runtime+'/tools/'+fence.rootName}:{});
  disableOwnerFileRecovery(cfg);
- disableExternalCodingRecovery(cfg);
   disableProactiveRecovery(cfg);
   disableConnectorRecovery(cfg,target);
  disableKnowledgeMapRecovery(cfg,runtime);
- const registry=remap(JSON.parse(fs.readFileSync(runtime+'/projects.json')),runtime,restoredRepo);
- assertNoProduction(cfg);assertNoProduction(registry);
- fs.writeFileSync(runtime+'/projects.json',JSON.stringify(registry,null,2),{mode:0o600});
+ assertNoProduction(cfg);
  remapLinks(runtime,runtime,restoredRepo);remapLinks(restoredRepo,runtime,restoredRepo);remapLinks(target+'/pilot',runtime,restoredRepo);
  // Legacy DSH material is disabled; Fusion-only points use an empty placeholder, never host auth.
  fs.mkdirSync(target+'/dsh-home',{recursive:true,mode:0o700});
@@ -417,18 +414,6 @@ if(cfg&&restoredRepo){
  if(!skipDeps){
   fs.mkdirSync(restoredRepo+'/node_modules',{recursive:true});
   fs.symlinkSync(sdk,pluginPrefix+'/node_modules/openclaw');
-  // Worker checks allow this immutable package prefix. Inside the namespace it is the archived
-  // SDK bind mount, never the host installation. Rebuild only disposable dependency links.
-  for(const project of registry.projects){
-   if(!project.root.startsWith(runtime+'/projects/'))throw Error('Restored project outside recovery projects');
-   if((project.readOnlyDependencies??[]).some(p=>p!=='/home/afrangry/.npm-global/lib/node_modules/openclaw'))throw Error('Unrecognized recovery dependency mount');
-   fs.mkdirSync(project.root+'/node_modules',{recursive:true});
-   for(const [name,to] of [['openclaw','/home/afrangry/.npm-global/lib/node_modules/openclaw'],['ws','/home/afrangry/.npm-global/lib/node_modules/openclaw/node_modules/ws']]){
-    const link=project.root+'/node_modules/'+name;
-    if(!fs.lstatSync(link,{throwIfNoEntry:false}))fs.symlinkSync(to,link);
-   }
-  }
-
   for(const [name,to] of [['openclaw',sdk],['ws',sdk+'/node_modules/ws']])fs.symlinkSync(to,restoredRepo+'/node_modules/'+name);
   for(const {relative: rel} of packagePlan.filter(p => p.build)){
    const build=sh('bwrap',[...sandboxArgs(target),'--chdir',restoredRepo+'/'+rel,'/usr/bin/npm','run','build']);

@@ -10,7 +10,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'mail.inbox.read', 'mail.inbox.attachment', 'mail.inbox.manage',
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
   'reminders.read', 'reminders.manage', 'reminder-list.read', 'reminder-list.manage', 'reminder-list.schedule',
-  'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.code', 'tasks.research', 'tasks.read',
+  'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.research', 'tasks.read',
   'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'files.read', 'files.manage', 'lease.read', 'lease.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
   'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
@@ -35,7 +35,7 @@ const DIRECT = {
 const CONFIRMATION = {
   flights: ['flights.track', 'flights.track'],
   personal_reminder: ['reminders.read', 'reminders.manage'], personal_profile: ['profile.read', 'profile.manage'],
-  planning: ['planning.read', 'planning.manage'], mail: ['mail.history', 'mail.send'], coding: ['tasks.read', 'tasks.code'],
+  planning: ['planning.read', 'planning.manage'], mail: ['mail.history', 'mail.send'],
   access: ['access.manage', 'access.manage'], host_sudo: ['host.sudo.read', 'host.sudo.manage'],
   host_files: ['files.read', 'files.manage'], scoped_lease: ['lease.read', 'lease.manage'],
   bills_import: ['bills.read', 'bills.manage'], mail_inbox: ['mail.inbox.read', 'mail.inbox.manage'],
@@ -88,11 +88,10 @@ const POLICIES = {
   kurumi_memory_records: actions({'memory.read': ['search', 'get', 'history'],
     'memory.manage': ['write', 'revise', 'supersede', 'retract', 'forget']}),
   kurumi_memory_raw: actions({'memory.raw.read': ['around', 'search']}),
-  kurumi_code: actions({'tasks.read': ['list', 'status', 'result', 'diff', 'archive'],
-    'tasks.code': ['start', 'continue', 'cancel', 'rollback', 'reconcile', 'preview', 'merge']}),
   kurumi_task: {
-    resolve: args => args.action === 'start' ? args.kind === 'research' ? 'tasks.research' : 'tasks.code' : 'tasks.read',
-    permissions: ['tasks.read', 'tasks.research', 'tasks.code'],
+    resolve: args => args.action === 'start' && args.kind === 'research' ? 'tasks.research'
+      : ['list', 'status', 'cancel'].includes(args.action) ? 'tasks.read' : undefined,
+    permissions: ['tasks.read', 'tasks.research'],
   },
   automations: actions({'automations.read': ['list', 'get', 'status', 'runs']}, 'automations.manage'),
   kurumi_document: actions({'papers.rename': ['rename'], 'papers.import': ['fetch'], 'papers.read': ['list', 'get', 'find']}),

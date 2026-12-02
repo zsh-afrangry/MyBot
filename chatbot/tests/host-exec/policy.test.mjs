@@ -127,7 +127,8 @@ test('source enables only owner native exec; member agents, background agents an
   assert.equal(access.subjects.find(row=>row.permissions['host.exec']===true).role,'owner');
   for (const [id,agent] of Object.entries(config.agents.entries)) if (id!=='main') assert(agent.tools.deny?.includes('exec')||!agent.tools.allow?.includes('exec'),id);
   assert.equal(config.channels['kurumi-qq'].testIngress,false);
-  assert.equal(config.plugins.entries['kurumi-host-control'].config.exec.writeBoundary.root,config.plugins.entries['kurumi-coding'].config.writeBoundary.root);
+  assert.equal(config.plugins.entries['kurumi-host-control'].config.exec.writeBoundary.root,
+    '/home/afrangry/.local/share/kurumi-coding-pilot-20261029');
 });
 
 test('ordinary files use registered directories without Git: read/edit/copy/move/suffix/delete and Chinese names across roots', t => {

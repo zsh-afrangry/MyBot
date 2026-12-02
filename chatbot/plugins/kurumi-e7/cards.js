@@ -4,7 +4,7 @@ import {constants} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {runSandbox} from '../../packages/sandbox/index.js';
+import {runSandbox} from '../../packages/documents/sandbox.js';
 import {imageType, MAX_IMAGE_BYTES} from '../../packages/qq-delivery/image.js';
 import {heroProjection} from './query.js';
 import {text} from './text.js';

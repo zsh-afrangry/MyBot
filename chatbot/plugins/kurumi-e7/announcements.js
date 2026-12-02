@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {runSandbox} from '../../packages/sandbox/index.js';
+import {runSandbox} from '../../packages/documents/sandbox.js';
 import {fail, object} from './policy.js';
 
 const PAGE_LIMIT = 20;

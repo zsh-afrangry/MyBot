@@ -121,7 +121,6 @@ node scripts/fusion/sync-persona.mjs --apply
 | 禁用某类工具 | 同上，`tools.deny` / `tools.fs` | `sync-config.mjs --apply` |
 | 插件开关或参数 | 同上，`plugins.entries.<id>` | `sync-config.mjs --apply` |
 | E7 主人查询与发图 | `plugins.entries.kurumi-e7`、main 的 `e7_data` / `e7_image` 与身份表的 `e7.read` / `e7.image` | 差异审阅后同步并重启；权限、缓存与验收见[文档27](../docs/27_E7数据插件设计.md) |
-| 编码委托单目录试点 | `kurumi-coding`插件allow/load/entry及main的`kurumi_code`；`kurumi-tasks.config.codeEnabled=false`关闭旧编码启动，模板改由专用工具路由；原生exec独立配置与授权 | 仅登记`dsh-pilot`；Linux Landlock限定普通文件写入试点目录，DSH profile/会话/临时文件留在该目录、既有凭据只读复用。主人已批准同步、重启Fusion和本人QQ测试；额外目录申请累计记录并拒绝，具体合入另行确认；结果采集与Python宿主检查见[文档28](../docs/28_本机编码工具委托与实验任务.md#执行结果与完成回传) |
 | 主人原生exec | main的`alsoAllow/deny/exec`、全局exec deny、`kurumi-host-control.config.exec`及身份表owner的`host.exec` | 可信授权后固定gateway及操作者登记的普通文件写入根；现有试点加主人具体批准的下载/文档目录，不得仅设workdir。`sync-config --diff/--apply`、同步主人模板、重启Fusion，规则及限制见[文档28](../docs/28_本机编码工具委托与实验任务.md#主人原生exec) |
 | 发送限额 / 分段 / 默认引用 | 同上，`channels.kurumi-qq`；replyToMode=off保留SDK显式引用，普通消息不自动引用 | `sync-config.mjs --apply`；策略见文档9，重启Fusion |
 | 搜索 provider | 同上，`tools.web` | `sync-config.mjs --apply` |
@@ -194,7 +193,7 @@ node scripts/fusion/health.mjs                # 服务、QQ、频道、数据库
 
 ## 恢复副本
 
-生产配置包含本机路径，不能原样用于隔离启动。恢复工具会重映射配置、项目注册表和符号链接，换成测试凭据，并只在Bubblewrap中执行构建与Gateway探针。详见[文档12](../docs/12_目录资产与Git备份整理.md)；不要直接运行恢复仓库中的生产启动脚本。
+生产配置包含本机路径，不能原样用于隔离启动。恢复工具会重映射配置和符号链接，换成测试凭据，并只在Bubblewrap中执行构建与Gateway探针。详见[文档12](../docs/12_目录资产与Git备份整理.md)；不要直接运行恢复仓库中的生产启动脚本。
 
 返回[文档入口](../docs/README.md)。
 

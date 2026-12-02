@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 const failure = code => Object.assign(Error(code), {code});
 const inside = (file, root) => file === root || file.startsWith(root + path.sep);
 // The primary root owns runtime scratch data. Extra roots are operator grants,
-// never tool arguments; coding configurations continue to use one root.
+// never tool arguments.
 export function writeFenceRoots(boundary) {
   const extra = boundary?.additionalRoots === undefined ? [] : boundary.additionalRoots;
   if (!Array.isArray(extra) || extra.length > 16) throw failure('invalid_coding_write_boundary');

@@ -1,7 +1,6 @@
 // Shared identity/capability checks; no filesystem I/O, model parsing or default-allow fallback.
 // Runtime policy is compiled from config/access-control.json by sync-config. See docs/24.
 import {PERMISSIONS, OWNER_PERMISSIONS, toolPermission} from './permissions.js';
-import {validLocalCodingEnrollment} from './local-coding.js';
 export {PERMISSIONS, SHARED_PERMISSIONS, OWNER_PERMISSIONS, MEMBER_TOOLS, toolPermission, toolPermissions} from './permissions.js';
 export const CHANNEL = 'kurumi-qq';
 export const QQ_ID = /^[0-9]{5,12}$/;
@@ -16,8 +15,7 @@ export const agentFor = row => row.role === 'owner' ? 'main' : `qq-user-${row.qq
 export const sessionFor = row => `agent:${agentFor(row)}:${CHANNEL}:direct:${row.qq}`;
 
 export function validatePolicy(value) {
-  if (!keysOnly(value, ['version', 'revision', 'subjects', 'localCodingAcceptance']) || value.version !== 1 || !Number.isSafeInteger(value.revision) || value.revision < 1 || !Array.isArray(value.subjects) || value.subjects.length > 100) deny('invalid_access_policy');
-  if (Object.hasOwn(value, 'localCodingAcceptance') && !validLocalCodingEnrollment(value.localCodingAcceptance)) deny('invalid_local_coding_enrollment');
+  if (!keysOnly(value, ['version', 'revision', 'subjects']) || value.version !== 1 || !Number.isSafeInteger(value.revision) || value.revision < 1 || !Array.isArray(value.subjects) || value.subjects.length > 100) deny('invalid_access_policy');
   const policy = structuredClone(value), ids = new Set();
   for (const row of policy.subjects) {
     if (!keysOnly(row, ['qq', 'kind', 'role', 'enabled', 'permissions', 'mailRecipients', 'mailSenders', 'note', 'expiresAt'])
@@ -97,10 +95,10 @@ export function toolPolicyDecision(event, ctx, cfg) {
     const delegatedRequester = requester == null || (requester.channel === CHANNEL
       && (requester.senderId == null || requester.senderId === owner.qq) && requester.senderIsOwner === true
       && (!requester.accountId || requester.accountId === 'default'));
-    const task = /^agent:(researcher|project-[a-z0-9-]+):kurumi-task-[a-f0-9]{24}$/.exec(ctx.sessionKey ?? '');
+    const task = /^agent:researcher:kurumi-task-[a-f0-9]{24}$/.test(ctx.sessionKey ?? '');
     // Background lanes are minted by the owner-only task tool/Gateway, and carry no member authority.
-    if (task && ctx.agentId===task[1] && delegatedRequester) {
-      activeSubject(cfg,owner.qq,'chat.use');activeSubject(cfg,owner.qq,task[1]==='researcher'?'tasks.research':'tasks.code');
+    if (task && ctx.agentId==='researcher' && delegatedRequester) {
+      activeSubject(cfg,owner.qq,'chat.use');activeSubject(cfg,owner.qq,'tasks.research');
       const tools=cfg.agents?.entries?.[ctx.agentId]?.tools?.allow??[];
       if(tools.includes(event.toolName)||['tool_search','tool_describe','tool_call','dispatch_action'].includes(event.toolName))return;
       deny('unmapped_background_tool');

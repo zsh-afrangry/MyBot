@@ -11,6 +11,7 @@ import {queryOptions,SOURCES,RESULT_BYTES,settings} from '../../plugins/kurumi-l
 import {LogQueryService,technicalResult} from '../../plugins/kurumi-logs/service.js';
 import {readQuery,cliArguments} from '../../plugins/kurumi-logs/query.js';
 import {paginateQueryContent,queryTextWeight,queryOutputFits} from '../../packages/log-query/log-query-privacy.mjs';
+import {collectEvents} from '../../packages/log-query/index.js';
 import {ownerPolicy,memberRow,context} from '../access-control/fixtures.mjs';
 import {OWNER_PERMISSIONS,SHARED_PERMISSIONS,toolPermission,toolPolicyDecision,validatePolicy} from '../../packages/access-control/index.js';
 const BACKEND=fileURLToPath(new URL('../../../',import.meta.url));
@@ -92,6 +93,18 @@ function fixture(t){
  fs.writeFileSync(path.join(root,'channel/trace-events.jsonl'),[{source:'reminder-list',kind:'reminder-list.notice.generation_failed',at,data:{status:'generation_failed',text:'private-body',apiKey:'private-key'}},{source:'e7',kind:'e7.http',at,data:{httpStatus:304}},{source:'e7',kind:'e7.http',at,data:{httpStatus:500}}].map(x=>JSON.stringify({schemaVersion:1,...x})).join('\n')+'\n');
  return {root,config:{backendRoot:BACKEND,runtimeRoot:root,snowlumaRoot:root},file:path.join(root,'channel/trace-events.jsonl')};
 }
+test('historical coding traces remain readable without a coding plugin or configuration', t => {
+ const f=fixture(t),row={schemaVersion:1,source:'coding',kind:'coding.ready',at:new Date(NOW-1000).toISOString(),
+  correlation:{taskId:'historical-task'},data:{status:'ready',projectId:'retired-project'}};
+ fs.writeFileSync(f.file,JSON.stringify(row)+'\n');
+ const before=fs.readFileSync(f.file);
+ const events=collectEvents({runtimeRoot:f.root,sources:['trace-events'],from:NOW-2000,to:NOW,fullContent:true});
+ assert.equal(events.length,1);
+ assert.equal(events[0].source,row.source);assert.equal(events[0].kind,row.kind);
+ assert.equal(events[0].correlation.taskId,row.correlation.taskId);
+ assert.deepEqual(events[0].data,row.data);
+ assert.deepEqual(fs.readFileSync(f.file),before);
+});
 test('run queries keep one Cron execution and its linked detail', async t => {
   const f = fixture(t);
   const cronJobId = 'fixture-schedule';
@@ -159,7 +172,7 @@ test('relocated plugin adapter still queries the configured backend instead of i
  const f=fixture(t),capture=path.join(f.root,'capture/package-0/node_modules/kurumi-logs');fs.mkdirSync(capture,{recursive:true});
  fs.writeFileSync(path.join(f.root,'capture/package-0/package.json'),JSON.stringify({type:'module'}));
  for(const name of ['query.js','policy.js'])fs.copyFileSync(new URL('../../plugins/kurumi-logs/'+name,import.meta.url),path.join(capture,name));
- for (const file of ['log-query/sources.js','log-query/daily-feedback-query.js','access-control/index.js','access-control/permissions.js','access-control/local-coding.js']) {
+ for (const file of ['log-query/sources.js','log-query/daily-feedback-query.js','access-control/index.js','access-control/permissions.js']) {
   const target=path.resolve(capture,'../../packages',file);fs.mkdirSync(path.dirname(target),{recursive:true});
   fs.copyFileSync(new URL('../../packages/'+file,import.meta.url),target);
  }

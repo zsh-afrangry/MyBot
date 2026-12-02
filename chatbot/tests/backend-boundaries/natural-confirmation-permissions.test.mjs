@@ -31,7 +31,7 @@ test('member identity cannot inherit owner confirmation, even when the outer dom
 });
 test('tool discovery includes exact domains, re-preview instruction and bounded multi-target schema',async()=>{
  const f=fixture(),tool=f.tool();assert(tool.parameters.required.includes('domain'));
- assert.deepEqual(tool.parameters.properties.domain.enum,['flights','personal_reminder','personal_profile','planning','mail','coding','access','host_sudo','host_files','scoped_lease','bills_import','mail_inbox','media_interaction']);
+ assert.deepEqual(tool.parameters.properties.domain.enum,['flights','personal_reminder','personal_profile','planning','mail','access','host_sudo','host_files','scoped_lease','bills_import','mail_inbox','media_interaction']);
  assert.equal(tool.parameters.properties.targets.maxItems,16);assert.match(tool.description,/MUST use action=preview/);
  const result=await tool.execute('unbound',{action:'confirm',domain:'personal_reminder',targets:[target('personal_reminder')]});
  assert.equal(result.details.code,'confirmation_not_current');

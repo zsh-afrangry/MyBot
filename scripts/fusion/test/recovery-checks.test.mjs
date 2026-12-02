@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {carryDisabledHeartbeat,expectedAfterHeartbeatMigration,clearCopiedGatewayLeases,snapshotCodingActivity,snapshotCronDefinitions,verifyCronMigration,verifyCronProbe} from '../lib/recovery-checks.mjs';
+import {carryDisabledHeartbeat,expectedAfterHeartbeatMigration,clearCopiedGatewayLeases,snapshotCronDefinitions,verifyCronMigration,verifyCronProbe} from '../lib/recovery-checks.mjs';
 
 const tmp=()=>fs.mkdtempSync('/tmp/kurumi-recovery-checks-');
 
@@ -30,18 +30,6 @@ test('lease cleanup changes only the gateway and agent leases in a contained sta
   const check=new DatabaseSync(file,{readOnly:true});assert.equal(check.prepare('SELECT count(*) n FROM state_leases').get().n,1);assert.equal(check.prepare('SELECT scope FROM state_leases').get().scope,'other');assert.equal(check.prepare('SELECT count(*) n FROM agent_database_leases').get().n,0);check.close();
   const other=tmp();try{fs.mkdirSync(other+'/runtime/state',{recursive:true});fs.symlinkSync(file,other+'/runtime/state/openclaw.sqlite');assert.throws(()=>clearCopiedGatewayLeases(other),/regular/);}finally{fs.rmSync(other,{recursive:true});}
   const linked=tmp();try{fs.mkdirSync(linked+'/runtime/state',{recursive:true});fs.linkSync(file,linked+'/runtime/state/openclaw.sqlite');assert.throws(()=>clearCopiedGatewayLeases(linked),/regular/);}finally{fs.rmSync(linked,{recursive:true});}
- }finally{fs.rmSync(dir,{recursive:true});}
-});
-
-test('coding activity detects new rounds and events even when the task count is unchanged',()=>{
- const dir=tmp(),file=dir+'/coding.sqlite';
- try{
-  const db=new DatabaseSync(file);db.exec("CREATE TABLE coding_tasks(id TEXT,facts TEXT); CREATE TABLE coding_results(task_id TEXT,round_id TEXT,facts TEXT); CREATE TABLE coding_result_events(task_id TEXT,round_id TEXT,seq INTEGER,facts TEXT); INSERT INTO coding_tasks VALUES ('task','{\"state\":\"running\",\"executionRoundId\":\"r1\"}'); INSERT INTO coding_results VALUES ('task','r1','{}');");
-  const before=snapshotCodingActivity(file);
-  db.prepare('UPDATE coding_tasks SET facts=?').run(JSON.stringify({state:'needs_reconciliation',executionRoundId:'r1'}));
-  assert.deepEqual(snapshotCodingActivity(file),before);
-  db.exec("INSERT INTO coding_result_events VALUES ('task','r1',1,'{}');");assert.notDeepEqual(snapshotCodingActivity(file),before);
-  db.exec("DELETE FROM coding_result_events; INSERT INTO coding_results VALUES ('task','r2','{}');");assert.notDeepEqual(snapshotCodingActivity(file),before);db.close();
  }finally{fs.rmSync(dir,{recursive:true});}
 });
 

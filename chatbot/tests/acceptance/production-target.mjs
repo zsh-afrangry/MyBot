@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {isDeepStrictEqual, promisify} from 'node:util';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {accessPolicy, agentFor, allowedMembers, MEMBER_TOOLS, sessionFor} from '../../packages/access-control/index.js';
-import {validateWriteFence, writeFenceRoots} from '../../packages/coding-runtime/write-fence.js';
+import {validateWriteFence, writeFenceRoots} from '../../packages/host-exec/write-fence.js';
 import {REPO_ROOT} from '../../../scripts/fusion/lib/runtime-paths.mjs';
 import {classifyHealth} from './scenario-reporting.mjs';
 
@@ -32,8 +32,6 @@ function accessProjection(cfg) {
     recipients: entries['kurumi-mail'].config.allowedRecipients,
     senders: entries['kurumi-mail'].config.allowedSenders,
     exec: entries['kurumi-host-control'].config.exec,
-    projects: entries['kurumi-coding'].config.projects,
-    projectWriteBoundary: entries['kurumi-coding'].config.writeBoundary,
     hostAdmin: entries['kurumi-host-admin']?.config,
     hostFiles: entries['kurumi-files']?.config,
   };
@@ -114,7 +112,7 @@ export async function verifyProductionDeployment({repo}) {
     await step('loaded-plugins', async () => {
       const result = await rpc('plugins.list');
       const plugins = result.plugins.map(p => ({id: p.id, state: p.runtime?.state ?? null}));
-      const required = ['kurumi-qq', 'kurumi-host-control', 'kurumi-access-admin', 'personal-confirmation', 'kurumi-mail', 'kurumi-coding', 'kurumi-host-admin', 'kurumi-files'];
+      const required = ['kurumi-qq', 'kurumi-host-control', 'kurumi-access-admin', 'personal-confirmation', 'kurumi-mail', 'kurumi-host-admin', 'kurumi-files'];
       if (required.some(id => !plugins.some(p => p.id === id && p.state === 'active'))) {
         throw Error('required_plugins_missing');
       }
@@ -151,7 +149,7 @@ export async function verifyProductionDeployment({repo}) {
       return {verifiedSessions, withoutSession};
     });
     await step('owner-admin-categories', () => {
-      const {admin, exec: ownerExec, recipients, senders, projects, projectWriteBoundary} = accessProjection(cfg);
+      const {admin, exec: ownerExec, recipients, senders} = accessProjection(cfg);
       const repoCfg = JSON.parse(readFileSync(join(repo, 'config/runtime.config.json'), 'utf8'));
       const categories = repoCfg.plugins.entries['kurumi-access-admin'].config.enabledCategories;
       if (owner.permissions['access.manage'] !== true || admin.sourceRoot !== REPO_ROOT
@@ -161,10 +159,9 @@ export async function verifyProductionDeployment({repo}) {
         throw Error('owner_admin_registration_mismatch');
       }
       validateWriteFence(ownerExec.writeBoundary);
-      validateWriteFence(projectWriteBoundary);
       const extraRoots = writeFenceRoots(ownerExec.writeBoundary).length - 1;
       return {categories: categories.length + 1, recipients: recipients.length,
-        ...(Array.isArray(senders) ? {senders: senders.length} : {}), extraRoots, projects: projects.length};
+        ...(Array.isArray(senders) ? {senders: senders.length} : {}), extraRoots};
     });
     for (const [name, script] of [['managed-config-aligned', 'sync-config.mjs'], ['persona-projection-aligned', 'sync-persona.mjs'],
       ['installed-dependencies-approved', 'verify-dependencies.mjs']]) {

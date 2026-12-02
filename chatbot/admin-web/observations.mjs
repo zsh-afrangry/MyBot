@@ -95,16 +95,6 @@ export function operations({runtimeRoot}, group) {
     total: tableCount(db, 'mail_drafts'),
     rows: db.prepare('SELECT draft_id id, status, created_at_utc created, sent_at_utc sent FROM mail_drafts ORDER BY created_at_utc DESC LIMIT ?').all(MANAGED_LIMIT).map(row => ({...row, id: compact(row.id), status: compact(row.status)})),
   }));
-  if (group === 'coding') {
-    const configured = config?.plugins?.entries?.['kurumi-coding']?.config?.root;
-    if (typeof configured !== 'string' || !path.isAbsolute(configured)) return {available: false, reason: 'not_configured'};
-    return dbRead(path.join(configured, 'coding.sqlite'), db => ({
-      total: tableCount(db, 'coding_tasks'),
-      rows: db.prepare(`SELECT id, json_extract(facts, '$.status') status, json_extract(facts, '$.projectId') project,
-        json_extract(facts, '$.createdAt') created FROM coding_tasks ORDER BY created DESC, id LIMIT ?`).all(MANAGED_LIMIT)
-        .map(row => ({...row, id: compact(row.id), status: compact(row.status), project: compact(row.project)})),
-    }));
-  }
   if (group === 'documents' || group === 'papers') {
     const configured = config?.plugins?.entries?.['kurumi-papers']?.config?.root;
     const directory = path.join(typeof configured === 'string' && path.isAbsolute(configured) ? configured : root('documents'),

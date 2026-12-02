@@ -1,1 +1,1 @@
-{"name":"@kurumi/host-exec","private":true,"type":"module","exports":"./index.js"}
+{"name":"@kurumi/host-exec","private":true,"type":"module","exports":{".":"./index.js","./write-fence":"./write-fence.js"}}

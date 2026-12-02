@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {treeHash, EXEC_FENCE_ROOT, LEGACY_EXEC_FENCE_ROOT} from './backup-layout.mjs';
-import {probeWriteFence} from '../../../chatbot/packages/coding-runtime/write-fence.js';
+import {probeWriteFence} from '../../../chatbot/packages/host-exec/write-fence.js';
 export const FENCE_ROOT = EXEC_FENCE_ROOT;
 export const LEGACY_FENCE_ROOT = LEGACY_EXEC_FENCE_ROOT;
 export const FENCE_RELEASE = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../config/exec-fence-release.json', import.meta.url))));

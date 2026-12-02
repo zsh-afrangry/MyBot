@@ -112,20 +112,6 @@ const managedLists = {
   tools: config => values(config.agents?.entries?.main?.tools?.alsoAllow,
     x => typeof x === 'string' && /^[a-z][a-z0-9_.:-]{0,109}$/iu.test(x)),
   directories: config => values(config.plugins?.entries?.['kurumi-host-control']?.config?.exec?.writeBoundary?.additionalRoots, directoryName),
-  projects: config => {
-    const list = config.plugins?.entries?.['kurumi-coding']?.config?.projects ?? [];
-    if (!Array.isArray(list)) throw Error('Invalid project registry');
-    return list.map(row => {
-      const kind = row.kind ?? 'git';
-      if (typeof row.id !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/u.test(row.id) ||
-          !directoryName(row.root) || !['git', 'directory'].includes(kind) ||
-          (kind === 'git' && !bounded(row.branch, 255)) || !Array.isArray(row.checks)) throw Error('Invalid project');
-      return {id: row.id, root: row.root, kind, branch: kind === 'git' ? row.branch : null,
-        checks: row.checks.map(check => bounded(check.name, 130) ? check.name : '未命名检查'),
-        // Compare the complete check plan without returning its command or arguments.
-        checkRevision: sha(JSON.stringify(row.checks))};
-    }).sort((a, b) => a.id.localeCompare(b.id));
-  },
 };
 
 function projection({sourceRoot, runtimeRoot, personaFiles}) {

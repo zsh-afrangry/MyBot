@@ -12,7 +12,7 @@ const stamp=()=>new Date().toISOString();
 const id=()=>randomBytes(6).toString('hex');
 const validId=v=>typeof v==='string' && /^[a-f0-9]{12,64}$/.test(v);
 const time=v=>typeof v==='string' && Number.isFinite(Date.parse(v));
-const localTools = new Set(['personal_weather_get_brief','personal_profile_state_get','personal_planning_state_get','personal_reminder_state_get','personal_reminder_list_get','personal_reminder_list_manage','knowledge_bills_get','knowledge_bill_add','knowledge_bill_manage','kurumi_memory','kurumi_code']);
+const localTools = new Set(['personal_weather_get_brief','personal_profile_state_get','personal_planning_state_get','personal_reminder_state_get','personal_reminder_list_get','personal_reminder_list_manage','knowledge_bills_get','knowledge_bill_add','knowledge_bill_manage','kurumi_memory']);
 function hostOrigin(record) {
   // Host user envelopes can also contain forwarded/tool-projected data. Only the trusted ingress hook
   // (appendIngress below) may mint owner_said. Unknown tools and user-like envelopes fail external.

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
-import {runSandbox} from '../sandbox/index.js';
+import {runSandbox} from './sandbox.js';
 import {activeSubject, primaryOwner} from '../access-control/index.js';
 
 export const MAX_PDF_BYTES = 25 * 1024 * 1024;
