@@ -4,7 +4,7 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSyn
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Documents, documentRoot, MAX_PDF_BYTES, inspectPdf} from '../documents/index.js';
-import {ensureWorkspaceSubdir, isRedlineFilename, resolveSafePath} from '../scoped-lease/tiers.js';
+import {ensureWorkspaceSubdir, isRedlineFilename, resolveSafeUserPath} from '../host-paths/index.js';
 import {account} from './config.js';
 import {onebot} from './transport.js';
 import {Ledger} from './ledger.js';
@@ -171,11 +171,11 @@ export async function stageAttachment(segment, cfg, {
     throw receiveError('unsupported_file_type', 'Unsupported QQ attachment type');
   }
   const subject = activeSubject(cfg, subjectId);
-  if (subject.role !== 'owner' || subject.permissions['files.manage'] !== true) {
-    throw receiveError('unsupported_file_type', 'Workspace file staging requires owner files.manage');
+  if (subject.role !== 'owner' || subject.permissions['documents.read'] !== true) {
+    throw receiveError('unsupported_file_type', 'Workspace file staging requires owner documents.read');
   }
-  const filesEntry = cfg.plugins?.entries?.['kurumi-files'];
-  if (!filesEntry || filesEntry.enabled !== true || !filesEntry.config?.defaultWorkspace) {
+  const hostControlEntry = cfg.plugins?.entries?.['kurumi-host-control'];
+  if (!hostControlEntry || hostControlEntry.enabled !== true || !hostControlEntry.config?.hostPaths?.defaultWorkspace) {
     throw receiveError('unsupported_file_type', 'Workspace file staging is not enabled');
   }
   const {filename, bytes} = await downloadPrivateQqFile(a, segment, {
@@ -187,14 +187,14 @@ export async function stageAttachment(segment, cfg, {
     sizeErrorCode: 'file_size_limit_exceeded',
     downloadErrorCode: 'file_download_failed',
   });
-  activeSubject(cfg, subjectId, 'files.manage');
+  activeSubject(cfg, subjectId, 'documents.read');
 
   const dayDir = shanghaiDayString(now());
-  const {cfg: filesCfg, redlineList, directory} = ensureWorkspaceSubdir(filesEntry.config, ['qq-inbox', dayDir]);
+  const {cfg: filesCfg, redlineList, directory} = ensureWorkspaceSubdir(hostControlEntry.config.hostPaths, ['qq-inbox', dayDir]);
   const fileHash = bufferSha256(bytes);
   const safeName = sanitizeWorkspaceFilename(filename, fileType);
   const targetPath = path.join(directory, `${fileHash.slice(0, 12)}_${safeName}`);
-  const safeTarget = resolveSafePath(targetPath, filesCfg, redlineList, {forWrite: true, allowRootItself: false});
+  const safeTarget = resolveSafeUserPath(targetPath, filesCfg, redlineList, {forWrite: true, allowRootItself: false});
 
   if (safeTarget.exists) {
     const existing = readFileSync(safeTarget.canonicalPath);

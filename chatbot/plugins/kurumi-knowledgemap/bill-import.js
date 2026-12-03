@@ -5,11 +5,12 @@ import {businessFeedback} from '../../packages/feedback-core/index.js';
 import {BridgeError} from '../../packages/knowledgemap-client/client.js';
 import {MAX_OFFICE_FILE_BYTES, OfficeReaderError, parseBillExportXlsx} from '../../packages/office-reader/index.js';
 import {
-  FilesError,
+  HostPathError,
   buildRedlineSet,
-  resolveSafePath,
-  validateFilesConfig,
-} from '../../packages/scoped-lease/tiers.js';
+  resolveSafeUserPath,
+  validateHostPathsConfig,
+  resolveHostPathsConfig,
+} from '../../packages/host-paths/index.js';
 import {
   BILLS_IMPORT_DOMAIN,
   BillImportError,
@@ -57,13 +58,13 @@ function resolveImportFile(filePath, config, stateRoot, verifyRoots) {
   if (typeof filePath !== 'string' || !filePath.trim()) {
     failImport('invalid_files_path', '请提供有效的账单 .xlsx 文件绝对路径');
   }
-  const filesRaw = config?.plugins?.entries?.['kurumi-files']?.config;
+  const filesRaw = resolveHostPathsConfig(config);
   if (!filesRaw) failImport('files_not_configured', '未配置文件目录访问策略，无法读取账单文件');
-  const filesCfg = validateFilesConfig(filesRaw, {stateRoot, verifyRoots});
+  const filesCfg = validateHostPathsConfig(filesRaw, {stateRoot, verifyRoots});
   const redlines = buildRedlineSet(filesCfg, stateRoot);
-  const resolved = resolveSafePath(filePath, filesCfg, redlines, {forWrite: false});
-  if (!resolved.exists) throw new FilesError('files_not_found');
-  if (!resolved.lstat?.isFile()) throw new FilesError('files_not_regular_file');
+  const resolved = resolveSafeUserPath(filePath, filesCfg, redlines, {forWrite: false});
+  if (!resolved.exists) throw new HostPathError('files_not_found');
+  if (!resolved.lstat?.isFile()) throw new HostPathError('files_not_regular_file');
   return resolved;
 }
 
@@ -134,7 +135,7 @@ const importEvidence = result => ({
 export function isKnownImportError(error) {
   return error instanceof BridgeError
     || error instanceof BillImportError
-    || error instanceof FilesError
+    || error instanceof HostPathError
     || error instanceof OfficeReaderError;
 }
 

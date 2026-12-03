@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { businessFeedback } from "../../packages/feedback-core/index.js";
-import { ensureWorkspaceSubdir, FilesError } from "../../packages/scoped-lease/tiers.js";
+import { ensureWorkspaceSubdir, HostPathError, resolveHostPathsConfig, resolveSafeUserPath } from "../../packages/host-paths/index.js";
 import { readImapConfig } from "./application.js";
 import { assertOwnerContext, requireConfirmationScope } from "./inbound.js";
 import { ImapError, withImapClient } from "./imap.js";
@@ -77,9 +77,10 @@ function safeSummaryText(text, maxChars = 120) {
   return String(text ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, maxChars) || "（无主题）";
 }
 
-function stageAttachmentFile({ filesConfig, stateRoot, folder, uidValidity, uid, attachment, store, accountId }) {
+function stageAttachmentFile({ runtimeCfg, stateRoot, folder, uidValidity, uid, attachment, store, accountId }) {
+  const filesConfig = resolveHostPathsConfig(runtimeCfg);
   if (!filesConfig) {
-    throw new FilesError("files_not_configured");
+    throw new HostPathError("files_not_configured");
   }
   if (attachment.sizeBytes > MAX_ATTACHMENT_SAVE_BYTES) {
     const err = new Error(`附件大小 (${attachment.sizeBytes}) 超出 16 MiB 保存上限`);
@@ -94,8 +95,12 @@ function stageAttachmentFile({ filesConfig, stateRoot, folder, uidValidity, uid,
     partId: attachment.partId,
     sha256: attachment.sha256,
   });
-  if (existing && fs.existsSync(existing.savedPath)) {
-    try {
+  const dayStr = shanghaiDateString();
+  const { cfg, redlineList, directory } = ensureWorkspaceSubdir(filesConfig, ["mail-attachments", dayStr], { stateRoot });
+  if (existing) {
+    const checked = resolveSafeUserPath(existing.savedPath, cfg, redlineList, { forWrite: true, allowRootItself: false });
+    if (checked.exists) {
+      if (!checked.lstat.isFile()) throw new HostPathError("files_not_regular_file");
       const diskBytes = fs.readFileSync(existing.savedPath);
       if (sha256(diskBytes) === attachment.sha256) {
         return {
@@ -108,18 +113,15 @@ function stageAttachmentFile({ filesConfig, stateRoot, folder, uidValidity, uid,
           partId: attachment.partId,
         };
       }
-    } catch { /* fall through and re-save */ }
+    }
   }
 
-  const dayStr = shanghaiDateString();
-  const { directory } = ensureWorkspaceSubdir(filesConfig, ["mail-attachments", dayStr], { stateRoot });
   const destName = buildDestFilename(uid, attachment.sha256, attachment.filename);
   const destPath = path.join(directory, destName);
-
-  const lstat = fs.lstatSync(destPath, { throwIfNoEntry: false });
+  const { lstat } = resolveSafeUserPath(destPath, cfg, redlineList, { forWrite: true, allowRootItself: false });
   if (lstat) {
     if (lstat.isSymbolicLink() || !lstat.isFile()) {
-      throw new FilesError("files_symlink_not_allowed");
+      throw new HostPathError("files_symlink_not_allowed");
     }
     const existingBytes = fs.readFileSync(destPath);
     if (sha256(existingBytes) !== attachment.sha256) {
@@ -207,7 +209,6 @@ export async function executeInboxAction({
   const currentSenders = () => normalizeAllowlist(allowedSendersOf(
     assertOwnerContext(ctx, api.config, expectedPermission),
   ));
-  const filesConfig = runtimeCfg?.plugins?.entries?.["kurumi-files"]?.config;
 
   const store = openStore();
   try {
@@ -476,7 +477,7 @@ export async function executeInboxAction({
       }
 
       const saved = stageAttachmentFile({
-        filesConfig,
+        runtimeCfg,
         stateRoot,
         folder,
         uidValidity,
@@ -544,7 +545,7 @@ export async function executeInboxAction({
             throw new ImapError("attachment_not_found", `未找到 partId=${plan.partId} 的附件`, { stage: "attachment" });
           }
           savedAttachment = stageAttachmentFile({
-            filesConfig,
+            runtimeCfg,
             stateRoot,
             folder: plan.folder,
             uidValidity: plan.uidValidity,

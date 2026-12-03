@@ -37,7 +37,7 @@ test('Every current main tool is mapped; new tools and dangerous native/member o
  assert(hook(c,member,'session_status',{sessionKey:context(owner).sessionKey}));assert(hook(c,member,'session_status',{model:'costly/model'}));
  const source=JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../config/runtime.config.json',import.meta.url))));
  for(const name of source.agents.entries.main.tools.alsoAllow){
-    const args={action:({kurumi_promilia:'discover',kurumi_pdf:'status',kurumi_media:'read',kurumi_media_interaction:'propose',kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_task:'list',kurumi_access:'list',kurumi_host_admin:'list',kurumi_files:'roots',kurumi_lease:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes',kurumi_flights:'query'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
+    const args={action:({kurumi_promilia:'discover',kurumi_pdf:'status',kurumi_media:'read',kurumi_media_interaction:'propose',kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_task:'list',kurumi_access:'list',kurumi_host_admin:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes',kurumi_flights:'query'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
   assert(toolPermission(name,args),`Unmapped current tool: ${name}`);
   assert.equal(hook(c,owner,name,args),undefined,name);
  }
@@ -49,10 +49,13 @@ test('Every current main tool is mapped; new tools and dangerous native/member o
  for(const action of ['list','get','propose','commit','status']){assert.equal(hook(c,owner,'kurumi_access',{action}),undefined);assert(hook(c,member,'kurumi_access',{action}));}
  for(const action of ['list','status','propose','commit']){assert.equal(hook(c,owner,'kurumi_host_admin',{action}),undefined);assert(hook(c,member,'kurumi_host_admin',{action}));}
  for(const action of ['exec','run',undefined])assert(hook(c,owner,'kurumi_host_admin',{action}));
- for(const action of ['roots','list','stat','read','search','snapshots','status','mkdir','write','edit','copy','move','delete','restore','propose','commit','apply_leased']){assert.equal(hook(c,owner,'kurumi_files',{action}),undefined);assert(hook(c,member,'kurumi_files',{action}));}
- for(const action of ['exec','chmod',undefined])assert(hook(c,owner,'kurumi_files',{action}));
- for(const action of ['list','status','propose','commit','revoke','revoke_all']){assert.equal(hook(c,owner,'kurumi_lease',{action}),undefined);assert(hook(c,member,'kurumi_lease',{action}));}
- for(const action of ['exec','extend',undefined])assert(hook(c,owner,'kurumi_lease',{action}));
+});
+test('office_read uses owner documents.read and respects permission revocation',()=>{
+ const c=cfg(),[owner,member]=c.channels['kurumi-qq'].accessControl.subjects;
+ assert.equal(toolPermission('office_read'),'documents.read');
+ assert.equal(hook(c,owner,'office_read',{path:'/synthetic.csv'}),undefined);
+ assert(hook(c,member,'office_read',{path:'/synthetic.csv'}));
+ owner.permissions['documents.read']=false;assert(hook(c,owner,'office_read',{path:'/synthetic.csv'}));
 });
 test('Compile matrix into all identity fields plus independent member agent/tools/binding without mutating inputs',()=>{
  const source={channels:{'kurumi-qq':{}},commands:{},plugins:{entries:{'personal-weather':{config:{}},'kurumi-mail':{}}},agents:{entries:{main:{workspace:'/isolated/workspace',model:{primary:'fake/model'},tools:{deny:['exec']}}}},bindings:[{agentId:'main',match:{channel:'kurumi-qq'}}]};
@@ -115,7 +118,7 @@ test('Background lanes are limited to configured owner tasks and read-only weath
 
 test('Natural confirmation checks each domain and action against the current identity permissions',()=>{
  const c=cfg(),[owner,member]=c.channels['kurumi-qq'].accessControl.subjects;
- for(const [domain,read,write] of [['personal_reminder','reminders.read','reminders.manage'],['personal_profile','profile.read','profile.manage'],['planning','planning.read','planning.manage'],['mail','mail.history','mail.send'],['host_sudo','host.sudo.read','host.sudo.manage'],['host_files','files.read','files.manage'],['scoped_lease','lease.read','lease.manage'],['bills_import','bills.read','bills.manage'],['mail_inbox','mail.inbox.read','mail.inbox.manage']]){
+ for(const [domain,read,write] of [['personal_reminder','reminders.read','reminders.manage'],['personal_profile','profile.read','profile.manage'],['planning','planning.read','planning.manage'],['mail','mail.history','mail.send'],['host_sudo','host.sudo.read','host.sudo.manage'],['bills_import','bills.read','bills.manage'],['mail_inbox','mail.inbox.read','mail.inbox.manage']]){
   for(const action of ['list','preview','confirm']){assert.equal(hook(c,owner,'personal_confirmation',{domain,action}),undefined);assert(hook(c,member,'personal_confirmation',{domain,action}));}
   owner.permissions[write]=false;assert(hook(c,owner,'personal_confirmation',{domain,action:'confirm'}));assert.equal(hook(c,owner,'personal_confirmation',{domain,action:'list'}),undefined);owner.permissions[write]=true;
   owner.permissions[read]=false;assert(hook(c,owner,'personal_confirmation',{domain,action:'list'}));assert(hook(c,owner,'personal_confirmation',{domain,action:'preview'}));owner.permissions[read]=true;

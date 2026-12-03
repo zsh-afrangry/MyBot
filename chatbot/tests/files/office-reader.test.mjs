@@ -1,4 +1,4 @@
-// Offline unit and boundary tests for @kurumi/office-reader and kurumi_files(read_structured).
+// Offline unit and boundary tests for @kurumi/office-reader and office_read.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,11 +11,8 @@ import {
   parseBillExportXlsx,
   readStructuredFile,
 } from '../../packages/office-reader/index.js';
-import {createFilesService} from '../../plugins/kurumi-files/service.js';
-import {FilesStore} from '../../plugins/kurumi-files/store.js';
-import {ScopedLeaseStore} from '../../packages/scoped-lease/index.js';
-import {ownerPolicy, context} from '../access-control/fixtures.mjs';
-import * as core from '../../packages/confirmation-core/dist/index.js';
+import hostControl from '../../plugins/kurumi-host-control/index.js';
+import {memberRow, context, withAccess} from '../access-control/fixtures.mjs';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-office-test-'));
 after(() => fs.rmSync(tmpRoot, {recursive: true, force: true}));
@@ -299,53 +296,92 @@ test('ZIP/XML security guards block XXE, path traversal, encryption, CRC mismatc
   assert.throws(() => readStructuredFile(bombBuf, {filename: 'bomb.docx'}), {code: 'office_zip_uncompressed_too_large'});
 });
 
-test('kurumi_files(read_structured) enforces T0/T1/T2/T3 tiers and emits trace without content', async () => {
-  const root = fs.mkdtempSync(path.join(tmpRoot, 'svc-'));
-  const homeDir = path.join(root, 'home');
-  const space = path.join(homeDir, 'kurumi-space');
-  const ssh = path.join(homeDir, '.ssh');
-  const stateRoot = path.join(root, 'state');
-  for (const d of [homeDir, space, ssh, stateRoot]) fs.mkdirSync(d, {recursive: true});
-  const csvPath = path.join(space, 'sample.csv');
-  fs.writeFileSync(csvPath, 'col1,col2\nSECRET_CELL_NEEDLE,42\n');
-  const sshXlsx = path.join(ssh, 'secret.csv');
-  fs.writeFileSync(sshXlsx, 'a,b\n1,2\n');
-  const escapeLink = path.join(space, 'escape.csv');
-  fs.symlinkSync(sshXlsx, escapeLink);
-
-  const rawCfg = {
-    homeDir,
-    defaultWorkspace: space,
-    t0Roots: [{path: space, label: '工作区'}],
-    t1Roots: [{path: homeDir, label: '主目录'}],
-  };
-  const traces = [];
-  const filesStore = new FilesStore(stateRoot, () => rawCfg);
-  const leaseStore = new ScopedLeaseStore(stateRoot);
-  after(() => { filesStore.close(); leaseStore.close(); });
-  const execute = createFilesService(() => rawCfg, filesStore, leaseStore, {
-    stateRoot,
-    trace: evt => traces.push(evt),
+function officeFixture(t, registrationMode = 'full') {
+  const root = fs.mkdtempSync(path.join(tmpRoot, 'tool-'));
+  const homeDir = path.join(root, 'home'), space = path.join(homeDir, 'space'), stateRoot = path.join(root, 'state');
+  for (const dir of [space, stateRoot]) fs.mkdirSync(dir, {recursive: true});
+  const cfg = withAccess({plugins: {entries: {'kurumi-host-control': {enabled: true, config: {hostPaths: {homeDir, defaultWorkspace: space}}}}}});
+  cfg.channels['kurumi-qq'].accessControl.subjects.push(memberRow());
+  const factories = new Map(), hooks = {}, services = [];
+  hostControl.register({config: cfg, pluginConfig: cfg.plugins.entries['kurumi-host-control'].config, registrationMode,
+    runtime: {state: {resolveStateDir: () => stateRoot}},
+    on(name, handler) { (hooks[name] ??= []).push(handler); },
+    registerTool(factory, options) { factories.set(options.name, factory); },
+    registerService(service) { services.push(service); }, registerGatewayMethod() {},
   });
+  assert(factories.has('office_read'));
+  const tool = (row = cfg.channels['kurumi-qq'].accessControl.subjects[0], patch = {}) => factories.get('office_read').create({
+    ...context(row), getRuntimeConfig: () => cfg, ...patch,
+  });
+  return {root, homeDir, space, stateRoot, cfg, hooks, services, tool};
+}
 
-  const ownerRow = ownerPolicy('365999865').subjects[0];
-  const ctx = context(ownerRow);
-  const request = {
-    actor: {id: '365999865', owner: true},
-    scope: core.scopeFromToolContext(ctx),
-    check: () => {},
-    correlation: {sessionKey: ctx.sessionKey, runId: 'run-1'},
-  };
-
-  const out = await execute({action: 'read_structured', path: csvPath, offset: 0, limit: 10}, {}, request);
-  assert.equal(out.ok, true);
-  assert.equal(out.tier, 'T0');
-  assert.equal(out.format, 'csv');
+test('office_read reads structured files and traces only technical metadata with trusted runId', async t => {
+  const f = officeFixture(t), filename = path.join(f.space, 'PRIVATE_FILENAME_NEEDLE.csv');
+  fs.writeFileSync(filename, 'col1,col2\nSECRET_CELL_NEEDLE,42\nother,24\n');
+  const owner = f.cfg.channels['kurumi-qq'].accessControl.subjects[0];
+  for (const hook of f.hooks.before_tool_call) hook({toolName: 'office_read', toolCallId: 'call'}, {
+    ...context(owner), runId: 'trusted-office-run', toolCallId: 'call',
+  });
+  const out = (await f.tool().execute('call', {path: filename, offset: 0, limit: 1})).details;
+  assert.equal(out.ok, true); assert.equal(out.format, 'csv');
   assert.equal(out.rows[0].values.col1, 'SECRET_CELL_NEEDLE');
-  assert.equal(traces.length, 1);
-  assert.equal(traces[0].kind, 'files.read_structured');
-  assert(!JSON.stringify(traces[0]).includes('SECRET_CELL_NEEDLE'));
+  assert.equal(out.nextOffset, 1);
+  const raw = fs.readFileSync(path.join(f.stateRoot, 'channel/trace-events.jsonl'), 'utf8');
+  const event = JSON.parse(raw.trim());
+  assert.equal(event.kind, 'office.read'); assert.equal(event.correlation.runId, 'trusted-office-run');
+  assert.deepEqual(event.data, {format: 'csv', sizeBytes: fs.statSync(filename).size});
+  assert(!raw.includes('SECRET_CELL_NEEDLE')); assert(!raw.includes('PRIVATE_FILENAME_NEEDLE'));
+  const page = (await f.tool().execute('page', {path: filename, query: 'other', limit: 500})).details;
+  assert.equal(page.rows[0].values.col1, 'other');
+  const xlsx = path.join(f.homeDir, 'book.xlsx');
+  fs.writeFileSync(xlsx, buildXlsx({sheets: [{name: 'Main', rows: [['key'], ['first']]}, {name: 'Second', rows: [['key'], ['selected']]}]}));
+  assert.equal((await f.tool().execute('xlsx', {path: xlsx, sheet: 'Second'})).details.rows[0].values.key, 'selected');
+});
 
-  await assert.rejects(() => execute({action: 'read_structured', path: escapeLink}, {}, request), {code: 'files_redline_denied'});
-  await assert.rejects(() => execute({action: 'read_structured', path: sshXlsx}, {}, request), {code: 'files_redline_denied'});
+test('office_read blocks redlines, symlink escape, outside paths, directories and oversized files', async t => {
+  const f = officeFixture(t), ssh = path.join(f.homeDir, '.ssh'); fs.mkdirSync(ssh);
+  const secret = path.join(ssh, 'secret.csv'); fs.writeFileSync(secret, 'a\nsecret');
+  const link = path.join(f.space, 'escape.csv'); fs.symlinkSync(secret, link);
+  const outside = path.join(f.root, 'outside.csv'); fs.writeFileSync(outside, 'a\n1');
+  const large = path.join(f.space, 'large.csv'); fs.writeFileSync(large, ''); fs.truncateSync(large, 16 * 1024 * 1024 + 1);
+  const directory = path.join(f.space, 'directory.csv'); fs.mkdirSync(directory);
+  for (const [filename, code] of [[secret, 'files_redline_denied'], [link, 'files_redline_denied'],
+    [outside, 'files_path_outside_policy'], [path.join(f.space, 'missing.csv'), 'files_not_found'],
+    [directory, 'files_not_regular_file'], [large, 'files_read_file_too_large']]) {
+    const result = (await f.tool().execute('denied', {path: filename})).details;
+    assert.equal(result.ok, false); assert.equal(result.code, code); assert.equal(typeof result.message, 'string');
+  }
+});
+
+test('office_read requires current owner documents.read and a live invocation', async t => {
+  const f = officeFixture(t), filename = path.join(f.space, 'sample.csv'); fs.writeFileSync(filename, 'a\n1');
+  const [owner, member] = f.cfg.channels['kurumi-qq'].accessControl.subjects;
+  await assert.rejects(() => f.tool(member).execute('member', {path: filename}), {code: 'capability_not_allowed'});
+  const tool = f.tool(); owner.permissions['documents.read'] = false;
+  await assert.rejects(() => tool.execute('revoked', {path: filename}), {code: 'capability_not_allowed'});
+  owner.permissions['documents.read'] = true;
+  await assert.rejects(() => f.tool(owner, {assertInvocationCurrent() {throw Error('stale invocation');}}).execute('stale', {path: filename}), /stale invocation/);
+  const abort = new AbortController(); abort.abort();
+  await assert.rejects(() => tool.execute('cancelled', {path: filename}, abort.signal), {name: 'AbortError'});
+  delete f.cfg.plugins.entries['kurumi-host-control'].config.hostPaths;
+  assert.equal((await tool.execute('unconfigured', {path: filename})).details.code, 'files_not_configured');
+});
+
+test('office_read validates pagination, reports parser errors and preserves unsupported format errors', async t => {
+  const f = officeFixture(t), filename = path.join(f.space, 'bad.docx'); fs.writeFileSync(filename, 'not a ZIP');
+  assert.equal((await f.tool().execute('parse-error', {path: filename})).details.code, 'office_corrupt_archive');
+  for (const args of [{offset: -1}, {limit: 0}, {limit: 501}, {query: 42}, {sheet: []}, {format: 'unknown'}, {extra: true}]) {
+    assert.equal((await f.tool().execute('invalid', {path: filename, ...args})).details.code, 'invalid_files_arguments');
+  }
+  for (const format of ['xls', 'pptx']) assert.equal((await f.tool().execute('unsupported', {path: filename, format})).details.code, 'office_unsupported_format');
+});
+
+test('office_read registers in discovery mode without state, hooks or host services', t => {
+  const f = officeFixture(t, 'discovery');
+  assert.equal(f.services.length, 0); assert.deepEqual(f.hooks, {});
+  const tool = f.tool(); assert.equal(tool.name, 'office_read');
+  assert.deepEqual(tool.parameters.required, ['path']); assert.equal(tool.parameters.additionalProperties, false);
+  assert.equal(tool.parameters.properties.limit.default, 50); assert.equal(tool.parameters.properties.limit.maximum, 500);
+  assert(!fs.existsSync(path.join(f.stateRoot, 'channel')));
 });

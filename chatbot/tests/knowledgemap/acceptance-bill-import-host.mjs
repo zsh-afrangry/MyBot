@@ -239,7 +239,7 @@ try {
     ['2026-11-12 08:00:00', '餐饮', '午饭', '支出', '零元占位', '0'],
   ]));
 
-  const plugins = ['kurumi-qq', 'kurumi-files', 'kurumi-knowledgemap', 'personal-confirmation', 'kurumi-memory'];
+  const plugins = ['kurumi-qq', 'kurumi-host-control', 'kurumi-knowledgemap', 'personal-confirmation', 'kurumi-memory'];
   const cfg = compileAccessConfig(withHostControl({
     models: {
       catalogRefresh: {enabled: false},
@@ -261,7 +261,7 @@ try {
           model: {primary: 'fixture/fixture'},
           tools: {
             profile: 'messaging',
-            alsoAllow: ['personal_confirmation', 'kurumi_files', 'knowledge_bills_get', 'knowledge_bill_import', 'kurumi_memory'],
+            alsoAllow: ['personal_confirmation', 'office_read', 'knowledge_bills_get', 'knowledge_bill_import', 'kurumi_memory'],
             deny: ['read', 'write', 'edit', 'apply_patch', 'process', 'message', 'sessions_spawn'],
           },
         },
@@ -293,14 +293,12 @@ try {
           config: {continuity: {enabled: true, summaryTtlDays: 7, maxContextChars: 6000}},
         },
         'kurumi-knowledgemap': {enabled: true, config: km.config},
-        'kurumi-files': {
+        'kurumi-host-control': {
           enabled: true,
-          config: {
+          config: {hostPaths: {
             homeDir: fakeHome,
             defaultWorkspace: kurumiSpace,
-            t0Roots: [{path: kurumiSpace, label: '工作区'}],
-            t1Roots: [{path: fakeHome, label: '主目录'}],
-          },
+          }},
         },
       },
       slots: {memory: 'none'},

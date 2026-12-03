@@ -1,4 +1,4 @@
-// Isolated OpenClaw Gateway acceptance for Stage 1: kurumi_files(read_structured) & owner QQ workspace file staging.
+// Isolated OpenClaw Gateway acceptance for Stage 1: office_read & owner QQ workspace file staging.
 // Uses deterministic loopback model, loopback OneBot HTTP/WS, and disposable directories.
 import {FIXTURE_CONTEXT_WINDOW, readFixtureJson} from '../acceptance/fixture-model.mjs';
 import assert from 'node:assert/strict';
@@ -101,7 +101,7 @@ const server = http.createServer(async (req, res) => {
     assert(active, 'Unexpected model request');
     if (active.memberNotice) {
       const names = body.tools?.map(tool => tool.function?.name) ?? [];
-      assert(!names.includes('kurumi_files'), 'Member notice must not expose kurumi_files');
+      assert(!names.includes('office_read'), 'Member notice must not expose office_read');
     }
     if (active.observe) {
       const last = body.messages.findLast(m => m.role === 'tool');
@@ -158,7 +158,7 @@ try {
     mailRecipients: [],
   });
 
-  const plugins = ['kurumi-qq', 'kurumi-files'];
+  const plugins = ['kurumi-qq', 'kurumi-host-control'];
   const cfg = compileAccessConfig(withHostControl({
     models: {
       catalogRefresh: {enabled: false},
@@ -180,7 +180,7 @@ try {
           model: {primary: 'fixture/fixture'},
           tools: {
             profile: 'messaging',
-            alsoAllow: ['kurumi_files'],
+            alsoAllow: ['office_read'],
             deny: ['read', 'write', 'edit', 'apply_patch', 'process', 'message', 'sessions_spawn'],
           },
         },
@@ -205,14 +205,12 @@ try {
       load: {paths: plugins.map(id => path.join(repo, 'chatbot/plugins', id))},
       entries: {
         'kurumi-qq': {enabled: true},
-        'kurumi-files': {
+        'kurumi-host-control': {
           enabled: true,
-          config: {
+          config: {hostPaths: {
             homeDir: fakeHome,
             defaultWorkspace: kurumiSpace,
-            t0Roots: [{path: kurumiSpace, label: '工作区'}],
-            t1Roots: [{path: fakeHome, label: '主目录'}],
-          },
+          }},
         },
       },
       slots: {memory: 'none'},
@@ -235,14 +233,14 @@ try {
   await waitForAcceptance(peer.connected, 'office OneBot socket');
   scenarioProgress('gateway-ready');
 
-  // Case 1: Owner sends .xlsx over QQ -> staged to kurumi-space/qq-inbox -> read_structured reads OFFICE_HOST_NEEDLE.
+  // Case 1: Owner sends .xlsx over QQ -> staged to kurumi-space/qq-inbox -> office_read reads OFFICE_HOST_NEEDLE.
   let stagedXlsxPath;
   active = {
     next: 0,
     reply: '已读取 QQ 发来的表格。',
     steps: [
       {
-        name: 'kurumi_files',
+        name: 'office_read',
         args: body => {
           const userMsg = body.messages.findLast(m => m.role === 'user'
             && JSON.stringify(m.content).includes('qq_attachment_results'));
@@ -256,7 +254,7 @@ try {
           stagedXlsxPath = arr[0].path;
           assert.equal(arr[0].status, 'staged_to_workspace');
           assert(stagedXlsxPath.startsWith(path.join(kurumiSpace, 'qq-inbox') + '/'));
-          return {action: 'read_structured', path: stagedXlsxPath};
+          return {path: stagedXlsxPath};
         },
         verify: result => {
           assert.equal(result.ok, true);
@@ -266,9 +264,9 @@ try {
         },
       },
       {
-        name: 'kurumi_files',
+        name: 'office_read',
         direct: true,
-        args: {action: 'read_structured', path: path.join(downloads, 'local-bills.csv')},
+        args: {path: path.join(downloads, 'local-bills.csv')},
         verify: result => {
           assert.equal(result.ok, true);
           assert.equal(result.format, 'csv');
@@ -276,9 +274,9 @@ try {
         },
       },
       {
-        name: 'kurumi_files',
+        name: 'office_read',
         direct: true,
-        args: {action: 'read_structured', path: path.join(downloads, 'escape.csv')},
+        args: {path: path.join(downloads, 'escape.csv')},
         verify: result => {
           assert.equal(result.ok, false);
           assert.equal(result.code, 'files_redline_denied');
@@ -296,7 +294,7 @@ try {
   await waitForOneBotTurn(channelDir, [msg1]);
   assert(peer.sends.slice(before1).some(s => textOfSend(s).includes('已读取 QQ 发来的表格')));
   assert(!report.fixtureError, report.fixtureError);
-  report.cases.push('owner_qq_xlsx_staging_and_read_structured_and_redline_guard');
+  report.cases.push('owner_qq_xlsx_staging_and_office_read_and_redline_guard');
 
   // Case 2: Member sends .xlsx -> rejected via isolated notice without file lookup or business dispatch.
   active = {next: 0, steps: [], memberNotice: true, reply: '成员仅支持上传 PDF 文档，暂不支持 xlsx。'};
@@ -310,10 +308,10 @@ try {
   assert(textOfSend(memberReply).includes('PDF'));
   report.cases.push('member_xlsx_rejected_before_download');
 
-  // Verify trace-events.jsonl has both qq.workspace_file_receive and files.read_structured without cell/filename leaks
+  // Verify trace-events.jsonl has both qq.workspace_file_receive and office.read without cell/filename leaks
   const traceRaw = fs.readFileSync(path.join(channelDir, 'trace-events.jsonl'), 'utf8');
   assert(traceRaw.includes('qq.workspace_file_receive'));
-  assert(traceRaw.includes('files.read_structured'));
+  assert(traceRaw.includes('office.read'));
   assert(!traceRaw.includes('OFFICE_HOST_NEEDLE'));
   assert(!traceRaw.includes('本月测试'));
 

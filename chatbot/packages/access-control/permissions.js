@@ -11,7 +11,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
   'reminders.read', 'reminders.manage', 'reminder-list.read', 'reminder-list.manage', 'reminder-list.schedule',
   'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.research', 'tasks.read',
-  'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'files.read', 'files.manage', 'lease.read', 'lease.manage', 'logs.read',
+  'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
   'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
 ]);
@@ -19,6 +19,7 @@ export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMIS
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
 
 const DIRECT = {
+  office_read: 'documents.read',
   kurumi_logs:'logs.read', dispatch_action:'chat.use', tool_search: 'chat.use', tool_describe:'chat.use', tool_call:'chat.use', session_status: 'chat.use', web_search: 'search.use', web_fetch: 'search.use', exec: 'host.exec', e7_image: 'e7.image',
   personal_weather_get_brief: 'weather.read', personal_profile_state_get: 'profile.read',
   personal_profile_change_propose: 'profile.manage', personal_profile_change_commit: 'profile.manage',
@@ -37,7 +38,6 @@ const CONFIRMATION = {
   personal_reminder: ['reminders.read', 'reminders.manage'], personal_profile: ['profile.read', 'profile.manage'],
   planning: ['planning.read', 'planning.manage'], mail: ['mail.history', 'mail.send'],
   access: ['access.manage', 'access.manage'], host_sudo: ['host.sudo.read', 'host.sudo.manage'],
-  host_files: ['files.read', 'files.manage'], scoped_lease: ['lease.read', 'lease.manage'],
   bills_import: ['bills.read', 'bills.manage'], mail_inbox: ['mail.inbox.read', 'mail.inbox.manage'],
   media_interaction: ['media.interact', 'media.interact'],
 };
@@ -73,11 +73,6 @@ const POLICIES = {
   },
   kurumi_access: actions({'access.manage': ['list', 'get', 'propose', 'commit', 'status']}),
   kurumi_host_admin: actions({'host.sudo.read': ['list', 'status'], 'host.sudo.manage': ['propose', 'commit']}),
-  kurumi_files: actions({
-    'files.read': ['roots', 'list', 'stat', 'read', 'read_structured', 'search', 'snapshots', 'status'],
-    'files.manage': ['mkdir', 'write', 'edit', 'copy', 'move', 'delete', 'restore', 'propose', 'commit', 'apply_leased'],
-  }),
-  kurumi_lease: actions({'lease.read': ['list', 'status'], 'lease.manage': ['propose', 'commit', 'revoke', 'revoke_all']}),
   kurumi_proactive: actions({'proactive.read': ['status', 'records'], 'proactive.manage': ['pause', 'resume', 'record_put', 'record_remove'],
     'proactive.use': ['query', 'remember', 'forget', 'sources'], 'proactive.notify': ['notify']}),
   kurumi_flights: actions({'flights.read': ['query', 'reminder'],

@@ -1,5 +1,5 @@
 import {wrapExternalContent} from 'openclaw/plugin-sdk/security-runtime';
-import {assertToolAccess, activeSubject} from '../../packages/access-control/index.js';
+import {assertToolAccess} from '../../packages/access-control/index.js';
 import {Documents, documentRoot} from '../../packages/documents/index.js';
 import {PdfReader} from '../../packages/documents/reading.js';
 import {importPublicPdf, importLocalPdf} from '../../packages/documents/acquisition.js';
@@ -32,11 +32,9 @@ export function registerPdfReading(api, {trace} = {}) {
         if (args.action === 'open') {
           if ([id, args.url, args.path].filter(Boolean).length !== 1) throw Object.assign(Error('pdf_source_required'), {code: 'pdf_source_required'});
           if (args.url) id = (await importPublicPdf(documents, args.url, {signal, verify})).id;
-          if (args.path) {
-            activeSubject(config(), actor.id, 'files.read');
-            id = (await importLocalPdf(documents, args.path, {config: config(), stateRoot: api.runtime.state.resolveStateDir(), signal,
-              verify: () => {verify(); activeSubject(config(), actor.id, 'files.read');}})).id;
-          }
+          if (args.path) id = (await importLocalPdf(documents, args.path, {
+            config: config(), stateRoot: api.runtime.state.resolveStateDir(), signal, verify,
+          })).id;
         }
         if (args.action === 'open' || args.action === 'extract') result = {ok: true, coverage: await reader.extract(id, {...args, signal, verify})};
         else if (args.action === 'status') result = {ok: true, coverage: reader.status(id)};

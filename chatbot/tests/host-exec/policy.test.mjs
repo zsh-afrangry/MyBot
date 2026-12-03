@@ -94,7 +94,7 @@ test('QQ tool boundary requires a live host control, enforces owner permissions 
   cfg.channels['kurumi-qq'].accessControl.subjects.push(memberRow()); let policy, service;
   qq.register({config:cfg, registerChannel(){}, registerTool(){}, registerTrustedToolPolicy(p){policy=p;}});
   hostControl.register({config:cfg, pluginConfig:{exec:f.config}, runtime:{state:{resolveStateDir:()=>f.root}},
-    registerService(value){service=value;}, registerGatewayMethod(){}});
+    on(){}, registerTool(){}, registerService(value){service=value;}, registerGatewayMethod(){}});
   const [owner,member] = cfg.channels['kurumi-qq'].accessControl.subjects;
   const ctx = row => {const c = context(row); return {agentId:c.agentId,sessionKey:c.sessionKey,runId:'fixture-run',toolCallId:'fixture-call',requester:{channel:c.messageChannel,accountId:'default',senderId:c.requesterSenderId,senderIsOwner:c.senderIsOwner}};};
   const event = {toolName:'exec',params:{command:'printf PRIVATE_COMMAND_SENTINEL',title:'PRIVATE_TITLE_SENTINEL'}};

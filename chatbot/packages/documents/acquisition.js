@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {isIP} from 'node:net';
 import {fetchWithSsrFGuard} from 'openclaw/plugin-sdk/ssrf-runtime';
-import {validateFilesConfig, buildRedlineSet, resolveSafePath} from '../scoped-lease/tiers.js';
+import {validateHostPathsConfig, buildRedlineSet, resolveSafeUserPath} from '../host-paths/index.js';
 import {MAX_PDF_BYTES, sha256} from './index.js';
 
 const fail = code => {throw Object.assign(Error(code), {code});};
@@ -47,11 +47,11 @@ export async function importPublicPdf(documents, url, {signal, verify = () => {}
 }
 
 export async function importLocalPdf(documents, filename, {config, stateRoot, signal, verify = () => {}} = {}) {
-  const entry = config?.plugins?.entries?.['kurumi-files'];
-  if (entry?.enabled !== true) fail('local_pdf_policy_unavailable');
-  const cfg = validateFilesConfig(entry.config, {stateRoot});
+  const entry = config?.plugins?.entries?.['kurumi-host-control'];
+  if (entry?.enabled !== true || !entry.config?.hostPaths) fail('local_pdf_policy_unavailable');
+  const cfg = validateHostPathsConfig(entry.config.hostPaths, {stateRoot});
   const redlines = buildRedlineSet(cfg, stateRoot);
-  const checked = resolveSafePath(filename, cfg, redlines, {allowRootItself: false});
+  const checked = resolveSafeUserPath(filename, cfg, redlines, {allowRootItself: false});
   if (!checked.exists || !checked.lstat.isFile() || checked.lstat.isSymbolicLink() || !/\.pdf$/iu.test(checked.canonicalPath)) fail('invalid_local_pdf');
   verify(); signal?.throwIfAborted();
   const fd = fs.openSync(checked.canonicalPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -60,7 +60,7 @@ export async function importLocalPdf(documents, filename, {config, stateRoot, si
     const info = fs.fstatSync(fd);
     // Revalidate the opened descriptor's destination, not just its prior path.
     const opened = fs.realpathSync('/proc/self/fd/' + fd);
-    const current = resolveSafePath(opened, cfg, redlines, {allowRootItself: false});
+    const current = resolveSafeUserPath(opened, cfg, redlines, {allowRootItself: false});
     if (current.canonicalPath !== checked.canonicalPath || !info.isFile() || info.nlink !== 1) fail('invalid_local_pdf');
     if (info.size > MAX_PDF_BYTES) fail('pdf_size_limit_exceeded');
     bytes = Buffer.alloc(info.size + 1);

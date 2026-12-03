@@ -137,17 +137,46 @@
             "maximum": 300
           }
         }
+      },
+      "hostPaths": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "homeDir": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "defaultWorkspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "t3Roots": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        }
       }
     },
     "additionalProperties": false
   },
   "contracts": {
     "tools": [
-      "kurumi_proactive"
+      "kurumi_proactive",
+      "office_read"
     ]
   },
   "toolMetadata": {
     "kurumi_proactive": {
+      "optional": true
+    },
+    "office_read": {
       "optional": true
     }
   }

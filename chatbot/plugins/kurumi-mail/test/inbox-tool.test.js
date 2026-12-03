@@ -60,13 +60,12 @@ function setupHarness({
     channels: { "kurumi-qq": { ownerId: OWNER } },
     plugins: {
       entries: {
-        "kurumi-files": {
-          config: {
+        'kurumi-host-control': {
+          enabled: true,
+          config: {hostPaths: {
             homeDir: fakeHome,
             defaultWorkspace: kurumiSpace,
-            t0Roots: [{ path: kurumiSpace, label: "工作区" }],
-            t1Roots: [{ path: fakeHome, label: "主目录" }],
-          },
+          }},
         },
         "kurumi-mail": {
           config: { allowedRecipients: ["365999865@qq.com"], allowedSenders },

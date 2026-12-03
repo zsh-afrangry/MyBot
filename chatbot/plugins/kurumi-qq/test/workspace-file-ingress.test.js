@@ -45,13 +45,12 @@ function setupFixture(t, sender = OWNER) {
     plugins: {
       entries: {
         'kurumi-papers': {config: {root: docsRoot}},
-        'kurumi-files': {
+        'kurumi-host-control': {
           enabled: true,
-          config: {
+          config: {hostPaths: {
             homeDir,
             defaultWorkspace: kurumiSpace,
-            t0Roots: [{path: kurumiSpace, label: 'Kurumi 工作区'}],
-          },
+          }},
         },
       },
     },

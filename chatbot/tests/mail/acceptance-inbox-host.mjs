@@ -148,7 +148,7 @@ try {
   const policy = ownerPolicy(owner);
   policy.subjects[0].mailSenders = ['bills@trusted.example'];
 
-  const plugins = ['kurumi-qq', 'kurumi-files', 'kurumi-mail', 'personal-confirmation'];
+  const plugins = ['kurumi-qq', 'kurumi-host-control', 'kurumi-mail', 'personal-confirmation'];
   const cfg = compileAccessConfig(withHostControl({
     models: {
       catalogRefresh: {enabled: false},
@@ -170,7 +170,7 @@ try {
           model: {primary: 'fixture/fixture'},
           tools: {
             profile: 'messaging',
-            alsoAllow: ['personal_confirmation', 'kurumi_files', 'email_status', 'email_inbox'],
+            alsoAllow: ['personal_confirmation', 'office_read', 'email_status', 'email_inbox'],
             deny: ['read', 'write', 'edit', 'apply_patch', 'process', 'message', 'sessions_spawn'],
           },
         },
@@ -197,14 +197,12 @@ try {
         'kurumi-qq': {enabled: true},
         'personal-confirmation': {enabled: true, hooks: {allowConversationAccess: true}},
         'kurumi-mail': {enabled: true},
-        'kurumi-files': {
+        'kurumi-host-control': {
           enabled: true,
-          config: {
+          config: {hostPaths: {
             homeDir: fakeHome,
             defaultWorkspace: kurumiSpace,
-            t0Roots: [{path: kurumiSpace, label: '工作区'}],
-            t1Roots: [{path: fakeHome, label: '主目录'}],
-          },
+          }},
         },
       },
       slots: {memory: 'none'},

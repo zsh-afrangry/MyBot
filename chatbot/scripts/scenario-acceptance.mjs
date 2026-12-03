@@ -67,8 +67,6 @@ const scenarios = {
   'access-exec': admin('exec_root', '普通目录写入范围同步与撤权', ['Landlock']),
   'host-admin': {target: 'isolated', file: 'host-admin/acceptance-host.mjs',
     workload: '受控系统操作确认、拒绝、防重放、exec隔离与状态核验', requires: ['Landlock'], timeoutMs: 120000, modelTimeoutMs: 480000},
-  'host-files': {target: 'isolated', file: 'files/acceptance-host.mjs',
-    workload: '分级文件工具、自动快照恢复、exec边界迁移与有界任务租约', requires: ['Landlock'], timeoutMs: 120000},
   'office-files': {target: 'isolated', file: 'files/acceptance-office-host.mjs',
     workload: '多格式办公文档读取与主人 QQ 非 PDF 文件落地工作区', requires: ['Landlock'], timeoutMs: 120000},
   'qq-feedback': {target:'isolated', file:'acceptance/acceptance-qq-feedback-host.mjs', workload:'QQ 私聊分段受理、引用回认和主人查询', timeoutMs:90000},

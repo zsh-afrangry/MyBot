@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 26,
+  "revision": 27,
   "subjects": [
     {
       "qq": "365999865",
@@ -59,10 +59,6 @@
         "host.exec": true,
         "host.sudo.read": true,
         "host.sudo.manage": true,
-        "files.read": true,
-        "files.manage": true,
-        "lease.read": true,
-        "lease.manage": true,
         "logs.read": true,
         "mail.inbox.read": true,
         "mail.inbox.attachment": true,
