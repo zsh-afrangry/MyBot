@@ -175,8 +175,10 @@ test('owner subagents inherit only verified, active owner capabilities and never
   const [owner, member] = cfg.channels['kurumi-qq'].accessControl.subjects;
   const ctx = {...hostCtx(owner), sessionKey: 'agent:main:subagent:12345678-abcd-1234-abcd-123456789abc'};
   const event = {toolName: 'read', params: {path: '/tmp/file'}};
-  for (const requester of [ctx.requester, undefined, {...ctx.requester, senderId: undefined}]) assert.equal(toolPolicyDecision(event, {...ctx, requester}, cfg), undefined);
+  for (const requester of [ctx.requester, undefined, {...ctx.requester, senderId: undefined}, {senderIsOwner: true}]) assert.equal(toolPolicyDecision(event, {...ctx, requester}, cfg), undefined);
   for (const bad of [{...ctx, requester: hostCtx(member).requester}, {...ctx, senderIsOwner: false},
+    {...ctx, requester: {}}, {...ctx, requester: {senderIsOwner: false}},
+    {...ctx, requester: {channel: 'other', senderIsOwner: true}}, {...ctx, requester: {senderId: member.qq, senderIsOwner: true}},
     {...ctx, requester: {...ctx.requester, senderIsOwner: false}}, {...ctx, agentId: 'qq-user-' + member.qq},
     {...ctx, sessionKey: 'agent:main:subagent:INVALID'}]) assert(toolPolicyDecision(event, bad, cfg)?.block);
   owner.permissions['host.subagent'] = false; assert.equal(toolPolicyDecision(event, ctx, cfg).blockReason, 'capability_not_allowed');
@@ -239,10 +241,11 @@ test('canonical config unlocks main only and keeps researcher and members explic
   assert.equal(cfg.browser.headless, true); assert(cfg.plugins.allow.includes('browser'));
   assert.deepEqual(cfg.agents.entries.researcher, source.agents.entries.researcher);
   assert.equal(toolPermission('process'), 'host.exec');
+  assert.equal(toolPermission('agents_wait'), 'host.subagent'); assert.equal(toolPermission('agents_list'), 'host.subagent');
   assert.equal(toolPermission('gateway'), undefined); assert.equal(toolPermission('message'), undefined);
   for (const row of access.subjects.filter(row => row.role !== 'owner')) {
     for (const permission of ['host.fs', 'host.process', 'host.subagent', 'host.browser', 'host.plugin']) assert.notEqual(row.permissions[permission], true);
     const member = cfg.agents.entries[`qq-user-${row.qq}`];
-    if (member) for (const tool of ['browser', 'pdf', 'view_image', 'subagents', 'sessions_yield', 'gateway']) assert(member.tools.deny.includes(tool));
+    if (member) for (const tool of ['browser', 'pdf', 'view_image', 'subagents', 'sessions_yield', 'agents_wait', 'agents_list', 'gateway']) assert(member.tools.deny.includes(tool));
   }
 });

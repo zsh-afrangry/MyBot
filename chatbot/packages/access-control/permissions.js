@@ -22,7 +22,7 @@ const DIRECT = {
   read: 'host.fs', write: 'host.fs', edit: 'host.fs', apply_patch: 'host.fs',
   ls: 'host.fs', find: 'host.fs', grep: 'host.fs', pdf: 'host.fs', view_image: 'host.fs',
   process: 'host.exec', sessions_spawn: 'host.subagent', sessions_yield: 'host.subagent',
-  subagents: 'host.subagent', browser: 'host.browser',
+  subagents: 'host.subagent', agents_wait: 'host.subagent', agents_list: 'host.subagent', browser: 'host.browser',
   office_read: 'documents.read',
   kurumi_logs:'logs.read', dispatch_action:'chat.use', tool_search: 'chat.use', tool_describe:'chat.use', tool_call:'chat.use', session_status: 'chat.use', web_search: 'search.use', web_fetch: 'search.use', exec: 'host.exec', e7_image: 'e7.image',
   personal_weather_get_brief: 'weather.read', personal_profile_state_get: 'profile.read',

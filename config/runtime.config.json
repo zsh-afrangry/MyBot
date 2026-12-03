@@ -194,7 +194,11 @@
       },
       "cortex": {
         "baseUrl": "https://cortexlane.net/v1",
-        "apiKey": "${CORTEX_API_KEY}",
+        "apiKey": {
+          "source": "env",
+          "provider": "default",
+          "id": "CORTEX_API_KEY"
+        },
         "api": "openai-responses",
         "models": [
           {
@@ -212,7 +216,19 @@
               "cacheWrite": 0
             },
             "contextWindow": 272000,
-            "maxTokens": 32000
+            "maxTokens": 32000,
+            "compat": {
+              "supportsReasoningEffort": true,
+              "supportedReasoningEfforts": [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
           }
         ]
       }
@@ -614,6 +630,9 @@
     "enabled": true,
     "defaultProfile": "openclaw",
     "headless": true,
-    "executablePath": "/usr/bin/google-chrome-stable"
+    "executablePath": "/usr/bin/google-chrome-stable",
+    "ssrfPolicy": {
+      "allowRfc2544BenchmarkRange": true
+    }
   }
 }

@@ -109,8 +109,11 @@ export function toolPolicyDecision(event, ctx, cfg, options = {}) {
     const delegatedRequester = requester == null || (requester.channel === CHANNEL
       && (requester.senderId == null || requester.senderId === owner.qq) && requester.senderIsOwner === true
       && (!requester.accountId || requester.accountId === 'default'));
+    const subagentRequester = requester != null && requester.channel == null
+      && requester.senderId == null && requester.accountId == null
+      && requester.senderIsOwner === true;
     if (ctx.agentId === 'main' && /^agent:main:subagent:[a-f0-9-]+$/u.test(ctx.sessionKey ?? '')
-      && delegatedRequester && ctx.senderIsOwner !== false) {
+      && (delegatedRequester || subagentRequester) && ctx.senderIsOwner !== false) {
       activeSubject(cfg, owner.qq, 'chat.use');
       activeSubject(cfg, owner.qq, 'host.subagent');
       assertActorTool({id: owner.qq, key: subjectKey(owner.qq), kind: 'user', owner: true},

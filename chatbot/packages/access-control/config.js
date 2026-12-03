@@ -25,7 +25,7 @@ export function compileAccessConfig(input, value) {
     const agentId = agentFor(row);
     entries[agentId] = {workspace: path.join(path.dirname(entries.main.workspace), 'users', row.qq, 'workspace'),
       model: structuredClone(entries.main.model), tools: {profile: 'full', allow: [...MEMBER_TOOLS],
-        deny: ['read','write','edit','apply_patch','exec','process','message','sessions_spawn','sessions_list','sessions_history','automations','kurumi_memory','browser','pdf','view_image','subagents','sessions_yield','gateway']}};
+        deny: ['read','write','edit','apply_patch','exec','process','message','sessions_spawn','sessions_list','sessions_history','automations','kurumi_memory','browser','pdf','view_image','subagents','sessions_yield','agents_wait','agents_list','gateway']}};
     cfg.bindings.unshift({agentId, match: {channel: 'kurumi-qq', accountId: 'default', peer: {kind: 'direct', id: row.qq}}});
   }
   return cfg;
