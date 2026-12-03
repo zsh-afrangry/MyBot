@@ -10,8 +10,7 @@ import {fileURLToPath} from 'node:url';
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 
 test('a failed isolated scenario exposes a runnable, isolated log query and cleanup status', {timeout: 100000}, t => {
-  if (!existsSync(join(repo, 'node_modules/openclaw/openclaw.mjs'))
-    || !existsSync('/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run')) {
+  if (!existsSync(join(repo, 'node_modules/openclaw/openclaw.mjs'))) {
     t.skip('Isolated gateway dependencies are unavailable');
     return;
   }

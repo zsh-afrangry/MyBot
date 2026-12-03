@@ -100,8 +100,6 @@ export async function loadChanges(sourceRoot, runtimeRoot) {
   };
 }
 
-const bounded = (value, max) => typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/u.test(value);
-const directoryName = value => bounded(value, 4096) && path.isAbsolute(value);
 const values = (value, test) => {
   if (value === undefined) return [];
   if (!Array.isArray(value) || !value.every(test)) throw Error('Invalid registered list');
@@ -111,7 +109,6 @@ const values = (value, test) => {
 const managedLists = {
   tools: config => values(config.agents?.entries?.main?.tools?.alsoAllow,
     x => typeof x === 'string' && /^[a-z][a-z0-9_.:-]{0,109}$/iu.test(x)),
-  directories: config => values(config.plugins?.entries?.['kurumi-host-control']?.config?.exec?.writeBoundary?.additionalRoots, directoryName),
 };
 
 function projection({sourceRoot, runtimeRoot, personaFiles}) {

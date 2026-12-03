@@ -1,5 +1,5 @@
 import {AccessError, validatePolicy} from '../../packages/access-control/index.js';
-import {execRootCategory, ownerToolCategory} from './runtime-lists.js';
+import {ownerToolCategory} from './runtime-lists.js';
 import {assertQq, buildMemberChange, memberPreview, memberView, recipientKey,
   stringListChange, stringListPreview, stringListView} from './policy.js';
 
@@ -63,7 +63,6 @@ const categories = {
       '确认并写入成功后，本条发件人变更即时生效。'),
   },
   owner_tool: ownerToolCategory,
-  exec_root: execRootCategory,
 };
 
 export const CATEGORY_NAMES = Object.freeze(Object.keys(categories));

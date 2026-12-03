@@ -16,7 +16,7 @@ test('only configured dedicated connector dependencies enter the backward-compat
   const cfg=fixture(),plan=externalRuntimeAssets(cfg);
   assert.deepEqual(plan.assets.map(a=>a.kind),['media-python','media-speech-model','flyclaw']);
   assert.deepEqual(plan.credentials,[{source:MEDIA_ROOT+'/credentials/dedicated.json',backup:'config/bilibili-dedicated-session.json'}]);
-  assert.deepEqual(artifactKindsForRestore({formatVersion:3,scope:'fusion-only',externalRuntime:plan}),['openclaw','paper-python','exec-fence','media-python','media-speech-model','flyclaw']);
+  assert.deepEqual(artifactKindsForRestore({formatVersion:3,scope:'fusion-only',externalRuntime:plan}),['openclaw','paper-python','media-python','media-speech-model','flyclaw']);
   for(const source of [MEDIA_ROOT+'/credentials/owner-test.json','/outside/session.json']){
     cfg.plugins.entries['kurumi-media'].config.bilibili.sessionPath=source;assert.throws(()=>externalRuntimeAssets(cfg),/dedicated/u);
   }

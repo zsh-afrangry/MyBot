@@ -12,7 +12,8 @@
     "secrets",
     "session",
     "skills",
-    "tools"
+    "tools",
+    "browser"
   ],
   "meta": {
     "migrations": {
@@ -40,13 +41,20 @@
         "memoryFlush": {
           "enabled": false
         }
+      },
+      "subagents": {
+        "maxSpawnDepth": 1,
+        "maxChildrenPerAgent": 5,
+        "maxConcurrent": 4,
+        "model": "cortex/gpt-6.1-sol",
+        "thinking": "max"
       }
     },
     "entries": {
       "main": {
         "workspace": "/home/afrangry/.openclaw-fusion/workspace",
         "tools": {
-          "profile": "messaging",
+          "profile": "full",
           "alsoAllow": [
             "automations",
             "kurumi_task",
@@ -94,21 +102,27 @@
             "kurumi_logs",
             "kurumi_access",
             "email_inbox",
-            "knowledge_bill_import"
-          ],
-          "deny": [
+            "knowledge_bill_import",
+            "browser",
+            "process",
             "read",
             "write",
             "edit",
             "apply_patch",
-            "process",
+            "sessions_spawn",
+            "sessions_yield",
+            "subagents",
+            "pdf",
+            "view_image"
+          ],
+          "deny": [
             "message",
-            "sessions_spawn"
+            "gateway"
           ],
           "exec": {
             "host": "gateway",
             "mode": "full",
-            "timeoutSeconds": 60,
+            "timeoutSeconds": 120,
             "notifyOnExit": false
           },
           "elevated": {
@@ -117,6 +131,13 @@
         },
         "model": {
           "primary": "deepseek/deepseek-flash"
+        },
+        "subagents": {
+          "model": "cortex/gpt-6.1-sol",
+          "thinking": "max",
+          "allowAgents": [
+            "main"
+          ]
         }
       },
       "researcher": {
@@ -168,6 +189,30 @@
             ],
             "contextWindow": 1048576,
             "maxTokens": 32768
+          }
+        ]
+      },
+      "cortex": {
+        "baseUrl": "https://cortexlane.net/v1",
+        "apiKey": "${CORTEX_API_KEY}",
+        "api": "openai-responses",
+        "models": [
+          {
+            "id": "gpt-6.1-sol",
+            "name": "GPT 6.1 Sol (Cortex)",
+            "reasoning": true,
+            "input": [
+              "text",
+              "image"
+            ],
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "contextWindow": 272000,
+            "maxTokens": 32000
           }
         ]
       }
@@ -224,7 +269,8 @@
       "kurumi-media",
       "kurumi-host-admin",
       "deepseek",
-      "kurumi-logs"
+      "kurumi-logs",
+      "browser"
     ],
     "load": {
       "paths": [
@@ -265,16 +311,16 @@
         "enabled": true,
         "config": {
           "exec": {
-            "writeBoundary": {
-              "root": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029",
-              "launcher": "/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run"
-            },
-            "workdir": "/home/afrangry/.local/share/kurumi-coding-pilot-20261029/source",
-            "timeoutSeconds": 60
+            "mode": "host-guard",
+            "workdir": "/home/afrangry/kurumi-space",
+            "timeoutSeconds": 120
           },
           "hostPaths": {
             "homeDir": "/home/afrangry",
             "defaultWorkspace": "/home/afrangry/kurumi-space"
+          },
+          "proactive": {
+            "enabled": false
           }
         }
       },
@@ -297,11 +343,7 @@
           "enabledCategories": [
             "mail_recipient",
             "owner_tool",
-            "exec_root",
             "mail_sender"
-          ],
-          "execDirectoryBases": [
-            "/home/afrangry/kurumi-whitelist-acceptance/exec"
           ]
         }
       },
@@ -500,8 +542,13 @@
               "impact": "重启期间远程桌面连接会短暂断开并需重新连接。",
               "leaseEligible": false
             }
-          ]
+          ],
+          "helperCommand": "/usr/local/libexec/kurumi-admin-helper",
+          "rollbackTimeoutMs": 30000
         }
+      },
+      "browser": {
+        "enabled": true
       }
     },
     "slots": {
@@ -530,14 +577,11 @@
   "tools": {
     "codeMode": false,
     "fs": {
-      "workspaceOnly": true
+      "workspaceOnly": false
     },
     "deny": [
       "message",
-      "process",
-      "gateway",
-      "browser",
-      "sessions_spawn"
+      "gateway"
     ],
     "web": {
       "search": {
@@ -565,5 +609,11 @@
         "accountId": "default"
       }
     }
-  ]
+  ],
+  "browser": {
+    "enabled": true,
+    "defaultProfile": "openclaw",
+    "headless": true,
+    "executablePath": "/usr/bin/google-chrome-stable"
+  }
 }

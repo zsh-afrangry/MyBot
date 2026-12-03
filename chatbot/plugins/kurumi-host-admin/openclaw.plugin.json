@@ -3,16 +3,36 @@
   "name": "Kurumi host administration",
   "description": "Owner-confirmed declarative privileged host operations.",
   "version": "0.1.0",
-  "activation": {"onStartup": true},
+  "activation": {
+    "onStartup": true
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["actions"],
+    "required": [
+      "actions"
+    ],
     "properties": {
-      "sudoCommand": {"type": "string", "minLength": 2, "maxLength": 4096},
-      "systemctlCommand": {"type": "string", "minLength": 2, "maxLength": 4096},
-      "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000},
-      "proposalTtlSeconds": {"type": "integer", "minimum": 60, "maximum": 86400},
+      "sudoCommand": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 4096
+      },
+      "systemctlCommand": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 4096
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 60000
+      },
+      "proposalTtlSeconds": {
+        "type": "integer",
+        "minimum": 60,
+        "maximum": 86400
+      },
       "actions": {
         "type": "array",
         "minItems": 1,
@@ -20,23 +40,64 @@
         "items": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "template", "target", "label", "impact"],
+          "required": [
+            "id",
+            "template",
+            "target",
+            "label",
+            "impact"
+          ],
           "properties": {
-            "id": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"},
-            "template": {"type": "string", "enum": ["service.restart"]},
-            "target": {"type": "string", "pattern": "^[a-zA-Z0-9@_.-]{1,128}\\.service$"},
-            "label": {"type": "string", "minLength": 1, "maxLength": 80},
-            "impact": {"type": "string", "minLength": 1, "maxLength": 200},
-            "leaseEligible": {"type": "boolean"}
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+            },
+            "template": {
+              "type": "string",
+              "enum": [
+                "service.restart"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9@_.-]{1,128}\\.service$"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "impact": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "leaseEligible": {
+              "type": "boolean"
+            }
           }
         }
+      },
+      "helperCommand": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 4096
+      },
+      "rollbackTimeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 120000
       }
     }
   },
   "contracts": {
-    "tools": ["kurumi_host_admin"]
+    "tools": [
+      "kurumi_host_admin"
+    ]
   },
   "toolMetadata": {
-    "kurumi_host_admin": {"optional": true}
+    "kurumi_host_admin": {
+      "optional": true
+    }
   }
 }

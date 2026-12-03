@@ -11,7 +11,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
   'reminders.read', 'reminders.manage', 'reminder-list.read', 'reminder-list.manage', 'reminder-list.schedule',
   'memory.read', 'memory.manage', 'memory.raw.read', 'memory.organize', 'bills.read', 'bills.manage', 'tasks.research', 'tasks.read',
-  'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.sudo.read', 'host.sudo.manage', 'logs.read',
+  'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.fs', 'host.process', 'host.subagent', 'host.browser', 'host.plugin', 'host.sudo.read', 'host.sudo.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
   'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
 ]);
@@ -19,6 +19,10 @@ export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMIS
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
 
 const DIRECT = {
+  read: 'host.fs', write: 'host.fs', edit: 'host.fs', apply_patch: 'host.fs',
+  ls: 'host.fs', find: 'host.fs', grep: 'host.fs', pdf: 'host.fs', view_image: 'host.fs',
+  process: 'host.exec', sessions_spawn: 'host.subagent', sessions_yield: 'host.subagent',
+  subagents: 'host.subagent', browser: 'host.browser',
   office_read: 'documents.read',
   kurumi_logs:'logs.read', dispatch_action:'chat.use', tool_search: 'chat.use', tool_describe:'chat.use', tool_call:'chat.use', session_status: 'chat.use', web_search: 'search.use', web_fetch: 'search.use', exec: 'host.exec', e7_image: 'e7.image',
   personal_weather_get_brief: 'weather.read', personal_profile_state_get: 'profile.read',

@@ -6,7 +6,6 @@ import {join} from 'node:path';
 import {isDeepStrictEqual, promisify} from 'node:util';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {accessPolicy, agentFor, allowedMembers, MEMBER_TOOLS, sessionFor} from '../../packages/access-control/index.js';
-import {validateWriteFence, writeFenceRoots} from '../../packages/host-exec/write-fence.js';
 import {REPO_ROOT} from '../../../scripts/fusion/lib/runtime-paths.mjs';
 import {classifyHealth} from './scenario-reporting.mjs';
 
@@ -158,10 +157,9 @@ export async function verifyProductionDeployment({repo}) {
         || (admin.enabledCategories.includes('mail_sender') && !isDeepStrictEqual(senders, owner.mailSenders ?? []))) {
         throw Error('owner_admin_registration_mismatch');
       }
-      validateWriteFence(ownerExec.writeBoundary);
-      const extraRoots = writeFenceRoots(ownerExec.writeBoundary).length - 1;
+      if (ownerExec.mode !== 'host-guard' || ownerExec.timeoutSeconds !== 120) throw Error('owner_host_guard_mismatch');
       return {categories: categories.length + 1, recipients: recipients.length,
-        ...(Array.isArray(senders) ? {senders: senders.length} : {}), extraRoots};
+        ...(Array.isArray(senders) ? {senders: senders.length} : {}), mode: ownerExec.mode};
     });
     for (const [name, script] of [['managed-config-aligned', 'sync-config.mjs'], ['persona-projection-aligned', 'sync-persona.mjs'],
       ['installed-dependencies-approved', 'verify-dependencies.mjs']]) {

@@ -34,7 +34,7 @@ import {withHostControl} from './host-config.mjs';
 const [flag, out, mode, category = 'member', ...extra] = process.argv.slice(2);
 const realModel = category === 'member' && extra.length === 1 && extra[0] === '--model';
 assert(flag === '--out' && path.isAbsolute(out ?? '') && !fs.existsSync(out), 'Require a new absolute --out');
-assert((mode === undefined || mode === '--category') && ['member', 'mail_recipient', 'mail_sender', 'owner_tool', 'exec_root'].includes(category) && (!extra.length || realModel));
+assert((mode === undefined || mode === '--category') && ['member', 'mail_recipient', 'mail_sender', 'owner_tool'].includes(category) && (!extra.length || realModel));
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 assert(path.resolve(out).startsWith(path.resolve(repo, 'test-output') + path.sep), 'Use test-output for evidence');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-access-admin-host-'));
@@ -147,13 +147,6 @@ await new Promise(resolve => probe.close(resolve));
 const endpoint = `127.0.0.1:${server.address().port}`;
 const admin = 'kurumi-access-admin', confirmation = 'personal-confirmation';
 const mail = 'kurumi-mail', mailRun = category === 'mail_recipient', senderRun = category === 'mail_sender', bills = 'kurumi-knowledgemap';
-const execRun = category === 'exec_root', fixed = path.join(root, 'exec-fixed');
-const base = path.join(root, 'ordinary'), extraRoot = path.join(base, '目录 A');
-const launcher = '/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run';
-if (execRun) {
-  fs.mkdirSync(fixed);
-  fs.mkdirSync(extraRoot, {recursive: true});
-}
 const plugins = ['kurumi-qq', admin, confirmation, ...(mailRun || senderRun ? [mail] : []), ...(toolRun ? [bills] : [])];
 const workspace = path.join(state, 'workspace');
 const model = {primary: 'fixture/fixture'};
@@ -166,23 +159,19 @@ const config = withHostControl({
       cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}]}}},
   agents: {ownership: 'explicit', defaults: {workspace, systemAgent: {agentId: 'main'}, model},
     entries: {main: {workspace, model, tools: {profile: 'messaging',
-      alsoAllow: ['personal_confirmation', 'kurumi_access', ...(mailRun ? ['email_draft', 'email_send'] : []), ...(senderRun ? ['email_inbox'] : []), ...(execRun ? ['exec'] : [])],
-      deny: ['read', 'write', 'edit', 'apply_patch', ...(!execRun ? ['exec'] : []), 'process', 'message', 'sessions_spawn'],
-      ...(execRun ? {exec: {host: 'gateway', mode: 'full', timeoutSeconds: 10, notifyOnExit: false}} : {}),
+      alsoAllow: ['personal_confirmation', 'kurumi_access', ...(mailRun ? ['email_draft', 'email_send'] : []), ...(senderRun ? ['email_inbox'] : [])],
+      deny: ['read', 'write', 'edit', 'apply_patch', 'exec', 'process', 'message', 'sessions_spawn'],
     }}}},
   channels: {'kurumi-qq': {enabled: true, httpUrl: onebot.httpUrl, wsUrl: onebot.wsUrl,
     httpTokenFile: path.join(state, 'http-token'), wsTokenFile: path.join(state, 'ws-token'),
     stateDir: channelDir, mediaRoot: path.join(state, 'media'), testIngress: false, dailySendLimit: 100, segmentDelayMs: 0}},
   plugins: {allow: [...plugins], load: {paths: plugins.map(id => path.join(repo, 'chatbot/plugins', id))}, entries: {
-    'kurumi-qq': {enabled: true, ...(execRun ? {config: {
-      exec: {workdir: fixed, timeoutSeconds: 10, writeBoundary: {root: fixed, launcher}},
-    }} : {})}, [admin]: {enabled: true, config: {sourceRoot: source,
-      ...(category !== 'member' ? {enabledCategories: [category]} : {}),
-      ...(execRun ? {execDirectoryBases: [base]} : {})}},
+    'kurumi-qq': {enabled: true}, [admin]: {enabled: true, config: {sourceRoot: source,
+      ...(category !== 'member' ? {enabledCategories: [category]} : {})}},
     [confirmation]: {enabled: true, hooks: {allowConversationAccess: true}},
     ...(mailRun || senderRun ? {[mail]: {enabled: true}} : {}),
   }, slots: {memory: 'none'}},
-  tools: {codeMode: false, deny: [...(!execRun ? ['exec'] : []), 'process', 'message', 'sessions_spawn'],
+  tools: {codeMode: false, deny: ['exec', 'process', 'message', 'sessions_spawn'],
     web: {search: {enabled: false}, fetch: {enabled: false}}},
   session: {dmScope: 'per-channel-peer'}, cron: {enabled: false}, logging: {file: path.join(state, 'runtime.log')},
 }, repo);
@@ -704,47 +693,6 @@ async function toolScenario() {
   report.cases.push('After the removal is synchronized, the tool is hidden and denied while the bill and administration are intact');
 }
 
-async function execScenario() {
-  const select = (action, fields = {}) => ({action, category, ...fields});
-  const ok = result => assert.equal(result.ok, true, JSON.stringify(result));
-  const show = op => turn(owner, '预览合成可写目录变更', [adminTool(select('propose', {change: {op, key: extraRoot}}), result => {
-    ok(result); assert(result.previewText.includes(extraRoot)); proposal = result;
-  })]);
-  const file = path.join(extraRoot, 'canary.txt');
-  const probe = workdir => ({name: 'exec', args: {workdir, command: 'printf fixture > canary.txt'}, verify() {}});
-  const forbidden = verify => ({name: 'exec',
-    args: {workdir: extraRoot, command: `printf fixture > "${path.join(source, 'should-not-exist')}"`}, verify});
-
-  await turn(owner, '查询可登记范围并拒绝受管配置目录', [
-    adminTool(select('list'), result => { ok(result); assert.deepEqual(result.approvedBases, [base]); }),
-    adminTool(select('propose', {change: {op: 'add', key: source}}), isError('exec_directory_protected')),
-  ]);
-  await show('add');
-  await turn(owner, '确认', [confirm(ok), commit(ok), probe(extraRoot)]);
-  const added = proposal;
-  assert(!fs.existsSync(file));
-  report.cases.push('Outside approved bases is refused and a newly written source entry does not yet allow writing');
-  await restart();
-  assert(fs.readFileSync(path.join(workspace, 'AGENTS.md'), 'utf8').includes(extraRoot));
-  await turn(owner, '验证运行中的目录限制', [changeStatus(added, 'active'), probe(extraRoot),
-    forbidden(result => assert(/denied|permitted/i.test(JSON.stringify(result))))]);
-  assert.equal(fs.readFileSync(file, 'utf8'), 'fixture');
-  assert(!fs.existsSync(path.join(source, 'should-not-exist')));
-  report.cases.push('Persona projects the new scope; real isolated exec writes in the added root and refuses the source tree');
-  await show('remove');
-  await turn(owner, '确认', [confirm(ok), commit(ok), changeStatus(added, 'active', 'superseded')]);
-  await restart();
-  assert(!fs.readFileSync(path.join(workspace, 'AGENTS.md'), 'utf8').includes(extraRoot));
-  fs.renameSync(file, path.join(extraRoot, 'preserved.txt'));
-  await turn(owner, '核对撤销不删除资料并验固定根', [
-    changeStatus(added, 'not_active', 'superseded'), changeStatus(proposal, 'active'), probe(extraRoot), probe(fixed),
-  ]);
-  assert(!fs.existsSync(file));
-  assert.equal(fs.readFileSync(path.join(extraRoot, 'preserved.txt'), 'utf8'), 'fixture');
-  assert.equal(fs.readFileSync(path.join(fixed, 'canary.txt'), 'utf8'), 'fixture');
-  report.cases.push('Removal revokes new writes after sync; prior files and the fixed root are preserved');
-}
-
 try {
   if (realModel) {
     scenarioProgress('configure model for synthetic member conversation', 'started', 'environment');
@@ -789,7 +737,6 @@ try {
   if (mailRun) await mailScenario();
   else if (senderRun) await mailSenderScenario();
   else if (toolRun) await toolScenario();
-  else if (execRun) await execScenario();
   else if (realModel) await memberModelScenario();
   else await memberScenario();
   report.passed = true;

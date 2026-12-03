@@ -168,9 +168,9 @@ test('architecture audit rejects forbidden imports and deployment paths', () => 
   const cases = [
     ['packages/access-control/index.js', "export * from '../../plugins/kurumi-qq/index.js'", 'imports another plugin'],
     ['plugins/kurumi-logs/index.js', "require('@kurumi/qq-channel/src/inbound.js')", 'imports another plugin'],
-    ['plugins/kurumi-logs/index.js', "await import('../../packages/access-control/config.js')", 'imports a private shared-package file'],
+    ['plugins/kurumi-logs/index.js', "await import('../../packages/access-control/permissions.js')", 'imports a private shared-package file'],
     ['plugins/kurumi-logs/index.js', "import type {View} from '@kurumi/log-query/log-query-views.mjs'", 'imports a private shared-package file'],
-    ['plugins/kurumi-logs/index.js', `import '${pathToFileURL(path.join(packages, 'access-control/config.js')).href}'`, 'imports a private shared-package file'],
+    ['plugins/kurumi-logs/index.js', `import '${pathToFileURL(path.join(packages, 'access-control/permissions.js')).href}'`, 'imports a private shared-package file'],
     ['plugins/personal-profile/index.js', "import '../../packages/personal-domains/dist/weather-plugin.js'", 'imports a private shared-package file'],
     ['plugins/kurumi-logs/index.js', "import '../../../scripts/fusion/health.mjs'", 'imports a deployment script'],
     ['plugins/kurumi-logs/query.js', "spawn(node, [path.join(root, 'scripts', 'fusion', script)])", 'references a deployment path'],

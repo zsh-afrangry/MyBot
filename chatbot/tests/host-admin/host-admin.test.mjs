@@ -29,6 +29,7 @@ for (const file of [fakeSudo, fakeSystemctl]) {
 const baseConfig = () => ({
   sudoCommand: fakeSudo,
   systemctlCommand: fakeSystemctl,
+  helperCommand: '/usr/bin/true',
   timeoutMs: 5000,
   proposalTtlSeconds: 1800,
   actions: [{
@@ -222,7 +223,7 @@ test('service enforces preview delivery, natural confirmation, no-replay, drift 
   assert.equal(committed.afterState.MainPID, '1002');
   assert.equal(committed.feedback.action, 'host_admin.service.restart');
   assert.equal(committed.feedback.status, 'succeeded');
-  assert.deepEqual(execCalls, [{command: fakeSudo, args: ['-n', '--', fakeSystemctl, 'restart', 'todeskd.service']}]);
+  assert.deepEqual(execCalls, [{command: fakeSudo, args: ['-n', '--', '/usr/bin/true', 'service', 'restart', 'todeskd.service']}]);
   assert.equal(traces.at(-1).kind, 'host_admin.executed');
 
   // 6. Replay is refused and never invokes sudo again.
@@ -359,4 +360,227 @@ test('OpenClaw service manager starts/stops kurumi-host-admin and cleans up conf
   });
   const stoppedRes = await tool.execute('call-stopped', {action: 'list'});
   assert.deepEqual(stoppedRes.details, {ok: false, code: 'host_admin_unavailable'});
+});
+
+// Dynamic L2 scenarios use the same SQLite/confirmation backend as registered actions.
+async function dynamicFixture(t, {applyPlugin, effect} = {}) {
+  const root = fs.mkdtempSync(path.join(tmpRoot, 'dynamic-'));
+  const stateRoot = path.join(root, 'state'), repoRoot = path.join(root, 'repo'), pluginPath = path.join(root, 'plugin');
+  for (const dir of [stateRoot, path.join(repoRoot, 'config'), pluginPath]) fs.mkdirSync(dir, {recursive: true});
+  const source = fileURLToPath(new URL('../../../', import.meta.url));
+  for (const file of ['runtime.config.json', 'access-control.json']) fs.copyFileSync(path.join(source, 'config', file), path.join(repoRoot, 'config', file));
+  fs.writeFileSync(path.join(stateRoot, 'openclaw.json'), '{ "plugins": {"allow": [], "load": {"paths": []}, "entries": {}} }\n');
+  fs.writeFileSync(path.join(pluginPath, 'openclaw.plugin.json'), '{"id":"synthetic-plugin","configSchema":{"type":"object"}}');
+  const debPath = path.join(root, 'fixture.deb'); fs.writeFileSync(debPath, 'synthetic DEB contents');
+  let nowMs = 1_800_000_000_000;
+  const store = new HostAdminStore(stateRoot, () => nowMs);
+  const off = core.registerConfirmationBackend({id: 'dynamic-' + path.basename(root), open: () => ({natural: store.natural,
+    listInboundConfirmationCandidates: () => [], recordInboundConfirmation: () => false, close() {}})});
+  t.after(() => { off(); store.close(); });
+  const actor = makeActor(); actor.nowMs = nowMs;
+  const req = {actor: actor.actor, scope: actor.scope, check() {}};
+  const runtimeConfig = {channels: {'kurumi-qq': {ownerId: actor.row.qq, accessControl: ownerPolicy(actor.row.qq)}}};
+  const calls = [], installed = new Map([['existing-package', '1.0']]);
+  let active = 'active', pid = 100;
+  const success = stdout => ({ok: true, exitCode: 0, signal: null, timedOut: false, stdout, stderr: ''});
+  const runner = {async run(spec) {
+    calls.push(spec);
+    if (spec.command === fakeSystemctl) return success(`LoadState=loaded\nActiveState=${active}\nMainPID=${pid}\n`);
+    if (spec.command === '/usr/bin/apt-cache') return success('synthetic index');
+    if (spec.command === '/usr/bin/dpkg') return success(' Package: fixture-package\n Version: 2.0\n');
+    if (spec.command === '/usr/bin/dpkg-query') {
+      const name = spec.args.at(-1), version = installed.get(name);
+      return version ? success(`${name}\t${version}\tinstalled\n`) : {ok: false, exitCode: 1, stdout: '', stderr: ''};
+    }
+    assert.equal(spec.command, fakeSudo);
+    assert.deepEqual(spec.args.slice(0, 3), ['-n', '--', '/usr/bin/true']);
+    if (effect) return effect(spec);
+    const [op, ...args] = spec.args.slice(3);
+    if (op === 'service') { active = args[0] === 'stop' ? 'inactive' : 'active'; pid++; }
+    else if (op === 'apt-install') for (const pkg of args) installed.set(pkg, '1.0');
+    else if (op === 'apt-remove') for (const pkg of args) installed.delete(pkg);
+    else if (op === 'dpkg-install') installed.set('fixture-package', '2.0');
+    else assert.equal(op, 'apt-update');
+    return success('');
+  }};
+  let config = baseConfig();
+  const execute = createHostAdminService(() => config, store, {runner, repoRoot, applyPlugin});
+  const run = args => execute(args, runtimeConfig, req);
+  const approve = proposal => {
+    const event = {...actor.inbound('预览'), timestamp: nowMs};
+    assert(core.prepareConfirmationPreview(event, {domain: 'host_sudo', proposalId: proposal.proposalId, payloadHash: proposal.payloadHash}, proposal.previewText, proposal.presentationFacts));
+    core.recordConfirmationDelivery({accountId: 'default', conversationId: event.conversationId, sourceMessageId: event.messageId,
+      messageId: 'delivered-' + proposal.proposalId, text: proposal.previewText});
+    nowMs += 2000;
+    const confirm = {...actor.inbound('确认'), timestamp: nowMs};
+    core.captureNaturalConfirmationRequest(confirm);
+    assert.equal(core.confirmNaturalProposal(confirm, {domain: 'host_sudo', proposalId: proposal.proposalId, payloadHash: proposal.payloadHash}, nowMs).ok, true);
+  };
+  return {root, stateRoot, repoRoot, pluginPath, debPath, calls, store, installed, run, approve,
+    sudoCalls: () => calls.filter(row => row.command === fakeSudo),
+    driftService() { pid++; }, setConfig(value) { config = value; }};
+}
+
+for (const operation of ['start', 'stop', 'restart']) test(`service.manage ${operation} needs delivered confirmation, freezes exact argv, verifies state and refuses replay`, async t => {
+  const f = await dynamicFixture(t);
+  const p = await f.run({action: 'propose', template: 'service.manage', operation, target: 'fixture.service'});
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'approval_required'});
+  assert.equal(f.sudoCalls().length, 0); f.approve(p);
+  const r = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(r.status, 'succeeded');
+  assert.equal(r.afterState.ActiveState, operation === 'stop' ? 'inactive' : 'active');
+  assert.deepEqual(f.sudoCalls()[0].args, ['-n', '--', '/usr/bin/true', 'service', operation, 'fixture.service']);
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'host_admin_already_submitted'});
+  assert.equal(f.sudoCalls().length, 1);
+});
+
+for (const operation of ['update', 'install', 'remove']) test(`pkg.apt ${operation} checks bounded packages and post-install/remove presence`, async t => {
+  const f = await dynamicFixture(t);
+  const packages = operation === 'update' ? undefined : [operation === 'remove' ? 'existing-package' : 'new-package'];
+  const p = await f.run({action: 'propose', template: 'pkg.apt', operation, ...(packages ? {packages} : {})});
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'approval_required'});
+  f.approve(p); const r = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(r.status, 'succeeded');
+  assert.deepEqual(f.sudoCalls()[0].args.slice(3), [`apt-${operation}`, ...(packages ?? [])]);
+  if (packages) assert.equal(r.afterState.packages[0].installed, operation === 'install');
+});
+
+test('pkg.dpkg_install resolves a normal local DEB, inspects metadata and verifies the exact installed version', async t => {
+  const f = await dynamicFixture(t);
+  const p = await f.run({action: 'propose', template: 'pkg.dpkg_install', debPath: f.debPath});
+  f.approve(p); const r = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(r.status, 'succeeded'); assert.equal(r.afterState.packages[0].version, '2.0');
+  assert.deepEqual(f.sudoCalls()[0].args.slice(3), ['dpkg-install', f.debPath]);
+});
+
+test('package commits reject a successful helper exit when the requested installed state is not observed', async t => {
+  for (const args of [
+    {template: 'pkg.apt', operation: 'install', packages: ['missing-package']},
+    {template: 'pkg.apt', operation: 'remove', packages: ['existing-package']},
+    {template: 'pkg.dpkg_install'},
+  ]) {
+    const f = await dynamicFixture(t, {effect: () => ({ok: true, exitCode: 0, stdout: '', stderr: ''})});
+    const proposal = await f.run({action: 'propose', ...args, ...(args.template === 'pkg.dpkg_install' ? {debPath: f.debPath} : {})});
+    f.approve(proposal);
+    const result = await f.run({action: 'commit', proposalId: proposal.proposalId});
+    assert.equal(result.status, 'failed'); assert.equal(result.code, 'host_admin_post_check_failed');
+    await assert.rejects(() => f.run({action: 'commit', proposalId: proposal.proposalId}), {code: 'host_admin_already_submitted'});
+    assert.equal(f.sudoCalls().length, 1);
+  }
+});
+
+test('dynamic proposals reject argument injection, critical units, protected removals and redline DEBs before execution', async t => {
+  const f = await dynamicFixture(t);
+  const proposals = [
+    {template: 'service.manage', operation: 'restart', target: 'a.service;id'},
+    {template: 'service.manage', operation: 'reload', target: 'normal.service'},
+    {template: 'service.manage', operation: 'stop', target: '-flag.service'},
+    {template: 'service.manage', operation: 'stop', target: '../escape.service'},
+    ...['ssh', 'sshd', 'dbus', 'NetworkManager', 'systemd-networkd', 'systemd-resolved', 'polkit', 'sudo'].map(name => ({template: 'service.manage', operation: 'stop', target: name + '.service'})),
+    {template: 'pkg.apt', operation: 'install', packages: ['curl;id']},
+    {template: 'pkg.apt', operation: 'install', packages: ['--allow-unauthenticated']},
+    {template: 'pkg.apt', operation: 'install', packages: ['sudo-']},
+    {template: 'pkg.apt', operation: 'remove', packages: ['fixture+']},
+    {template: 'pkg.apt', operation: 'install', packages: []},
+    {template: 'pkg.apt', operation: 'install', packages: Array.from({length: 17}, (_, i) => 'pkg' + i)},
+    {template: 'pkg.apt', operation: 'update', packages: ['curl']},
+    ...['systemd', 'sudo', 'openssh-server', 'openssh-client', 'libc6', 'apt', 'dpkg', 'bash', 'coreutils', 'network-manager', 'tailscale', 'nodejs'].map(pkg => ({template: 'pkg.apt', operation: 'remove', packages: [pkg]})),
+    {template: 'pkg.dpkg_install', debPath: '/etc/shadow.deb'},
+    {template: 'pkg.dpkg_install', debPath: f.debPath, command: 'arbitrary'},
+    {template: 'service.manage', operation: 'restart', target: 'normal.service', actionId: 'restart_todeskd'},
+  ];
+  for (const args of proposals) await assert.rejects(() => f.run({action: 'propose', ...args}), undefined, JSON.stringify(args));
+  assert.equal(f.calls.length, 0);
+  const secret = path.join(f.stateRoot, 'private.deb'); fs.writeFileSync(secret, 'synthetic');
+  const link = path.join(f.root, 'linked.deb'); fs.symlinkSync(secret, link);
+  await assert.rejects(() => f.run({action: 'propose', template: 'pkg.dpkg_install', debPath: link}), {code: 'files_redline_denied'});
+});
+
+test('service baseline, helper configuration and DEB content drift are detected before claiming approval', async t => {
+  for (const drift of ['service', 'helper', 'deb']) {
+    const f = await dynamicFixture(t);
+    const p = await f.run(drift === 'deb' ? {action: 'propose', template: 'pkg.dpkg_install', debPath: f.debPath}
+      : {action: 'propose', template: 'service.manage', operation: 'restart', target: 'normal.service'});
+    f.approve(p);
+    if (drift === 'service') f.driftService();
+    if (drift === 'helper') f.setConfig({...baseConfig(), helperCommand: '/usr/bin/false'});
+    if (drift === 'deb') fs.appendFileSync(f.debPath, 'changed');
+    await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: drift === 'helper' ? 'host_admin_action_changed' : 'host_admin_state_changed'});
+    assert.equal(f.sudoCalls().length, 0); assert.equal(f.store.get(p.proposalId, '365999865').state, 'pending');
+  }
+});
+
+test('plugin.manage enable, disable and remove require confirmation and preserve repository plugins', async t => {
+  let applies = 0;
+  const f = await dynamicFixture(t, {applyPlugin: async () => { applies++; return {ok: true, status: 'committed'}; }});
+  for (const operation of ['enable', 'disable', 'remove']) {
+    const args = {action: 'propose', template: 'plugin.manage', operation, pluginId: 'synthetic-plugin',
+      ...(operation === 'enable' ? {pluginPath: f.pluginPath, pluginConfig: {enabledFeature: true}, tools: ['synthetic_tool'], allowUnlistedTools: false} : {})};
+    const p = await f.run(args);
+    await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'approval_required'});
+    f.approve(p); const result = await f.run({action: 'commit', proposalId: p.proposalId});
+    assert.equal(result.status, 'succeeded');
+    const registry = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'experimental-plugins.json')));
+    const live = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'openclaw.json')));
+    if (operation === 'remove') { assert.equal(registry.plugins['synthetic-plugin'], undefined); assert.equal(live.plugins.entries['synthetic-plugin'], undefined); }
+    else { assert.equal(registry.plugins['synthetic-plugin'].enabled, operation === 'enable'); assert.equal(live.plugins.entries['synthetic-plugin'].enabled, operation === 'enable'); }
+    assert.equal(live.plugins.entries['kurumi-host-control'].enabled, true);
+    await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'host_admin_already_submitted'});
+  }
+  assert.equal(applies, 3); assert.equal(f.sudoCalls().length, 0);
+});
+
+test('plugin.manage rejects built-in/canonical collisions, malformed manifests, untyped authority and state redlines', async t => {
+  const f = await dynamicFixture(t);
+  for (const args of [
+    {pluginId: 'browser'}, {pluginId: 'kurumi-qq'}, {pluginId: 'cron'}, {pluginId: '../escape'},
+    {tools: ['*']}, {allowUnlistedTools: 'yes'}, {pluginConfig: []}, {pluginPath: f.stateRoot},
+  ]) await assert.rejects(() => f.run({action: 'propose', template: 'plugin.manage', operation: 'enable', pluginId: 'synthetic-plugin', pluginPath: f.pluginPath, ...args}));
+  assert.equal(f.sudoCalls().length, 0);
+});
+
+test('plugin state drift prevents both registry writes and supervisor launch', async t => {
+  let applies = 0;
+  const f = await dynamicFixture(t, {applyPlugin: async () => { applies++; return {ok: true, status: 'committed'}; }});
+  const p = await f.run({action: 'propose', template: 'plugin.manage', operation: 'enable', pluginId: 'synthetic-plugin', pluginPath: f.pluginPath});
+  f.approve(p); fs.appendFileSync(path.join(f.stateRoot, 'openclaw.json'), '\n');
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'host_admin_state_changed'});
+  assert.equal(applies, 0); assert.equal(fs.existsSync(path.join(f.stateRoot, 'experimental-plugins.json')), false);
+});
+
+test('plugin failure restores exact configuration and registry through the independent rollback runner', async t => {
+  const {runPluginApply} = await import('../../../scripts/fusion/plugin-apply-runner.mjs');
+  let restarts = 0;
+  const f = await dynamicFixture(t, {applyPlugin: options => runPluginApply({...options, timeoutMs: 10,
+    restartService: async () => { restarts++; }, waitForReady: async () => restarts > 1})});
+  const before = fs.readFileSync(path.join(f.stateRoot, 'openclaw.json'));
+  const registry = '{ "version": 1, "plugins": {} }\n'; fs.writeFileSync(path.join(f.stateRoot, 'experimental-plugins.json'), registry);
+  const p = await f.run({action: 'propose', template: 'plugin.manage', operation: 'enable', pluginId: 'synthetic-plugin', pluginPath: f.pluginPath});
+  f.approve(p); const result = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(result.status, 'rolled_back'); assert.equal(result.ok, false); assert.equal(result.verification.recovered, true);
+  assert.equal(restarts, 2); assert.deepEqual(fs.readFileSync(path.join(f.stateRoot, 'openclaw.json')), before);
+  assert.equal(fs.readFileSync(path.join(f.stateRoot, 'experimental-plugins.json'), 'utf8'), registry);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'state/host-admin/last-plugin-apply.json'))).status, 'rolled_back');
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'host_admin_already_submitted'});
+});
+
+test('supervisor launch failure restores preimages and consumes the approval exactly once', async t => {
+  const f = await dynamicFixture(t, {applyPlugin: async () => { throw Error('synthetic launch failure'); }});
+  const before = fs.readFileSync(path.join(f.stateRoot, 'openclaw.json'));
+  const p = await f.run({action: 'propose', template: 'plugin.manage', operation: 'enable', pluginId: 'synthetic-plugin', pluginPath: f.pluginPath});
+  f.approve(p); const result = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(result.status, 'unknown'); assert.equal(result.code, 'host_admin_exec_unknown');
+  assert.deepEqual(fs.readFileSync(path.join(f.stateRoot, 'openclaw.json')), before);
+  assert.equal(fs.existsSync(path.join(f.stateRoot, 'experimental-plugins.json')), false);
+  assert.equal(fs.existsSync(path.join(f.stateRoot, 'state/host-admin/plugin-apply.lock')), false);
+});
+
+test('scheduled plugin apply reconciles the external receipt without re-executing', async t => {
+  const f = await dynamicFixture(t, {applyPlugin: async () => ({ok: true, status: 'scheduled'})});
+  const p = await f.run({action: 'propose', template: 'plugin.manage', operation: 'enable', pluginId: 'synthetic-plugin', pluginPath: f.pluginPath});
+  f.approve(p); const result = await f.run({action: 'commit', proposalId: p.proposalId});
+  assert.equal(result.status, 'scheduled');
+  fs.writeFileSync(path.join(f.stateRoot, 'state/host-admin/last-plugin-apply.json'), JSON.stringify({proposalId: p.proposalId, status: 'committed', ok: true}));
+  assert.equal((await f.run({action: 'status', proposalId: p.proposalId})).status, 'succeeded');
+  await assert.rejects(() => f.run({action: 'commit', proposalId: p.proposalId}), {code: 'host_admin_already_submitted'});
 });

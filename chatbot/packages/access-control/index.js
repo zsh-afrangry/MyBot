@@ -4,6 +4,8 @@ import {PERMISSIONS, OWNER_PERMISSIONS, toolPermission} from './permissions.js';
 export {PERMISSIONS, SHARED_PERMISSIONS, OWNER_PERMISSIONS, MEMBER_TOOLS, toolPermission, toolPermissions} from './permissions.js';
 export const CHANNEL = 'kurumi-qq';
 export const QQ_ID = /^[0-9]{5,12}$/;
+export const HARD_DENIED_TOOLS = Object.freeze(['message', 'gateway']);
+export const BLOCKED_BUILTINS_IN_EXPERIMENTAL = Object.freeze(['message', 'gateway', 'cron', 'nodes', 'canvas', 'sessions_send', 'tts']);
 export class AccessError extends Error {
   constructor(code = 'access_denied') { super(code); this.code = code; }
 }
@@ -61,10 +63,21 @@ export function assertCapability(actor, cfg, permission) {
   if (!actor || actor.key !== subjectKey(actor.id) || actor.kind !== 'user') deny('untrusted_identity_context');
   return activeSubject(cfg, actor.id, permission);
 }
-export function assertToolAccess(ctx, cfg, name, args = {}) {
-  const actor = actorFromContext(ctx, cfg), permission = toolPermission(name, args);
-  if (!permission) deny('unmapped_tool');
-  assertCapability(actor, cfg, permission);
+function assertActorTool(actor, cfg, name, args, options) {
+  if (HARD_DENIED_TOOLS.includes(name)) deny('hard_denied_tool');
+  const permission = toolPermission(name, args);
+  if (permission) return assertCapability(actor, cfg, permission);
+  if (!actor.owner || BLOCKED_BUILTINS_IN_EXPERIMENTAL.includes(name)) deny('unmapped_tool');
+  const owner = assertCapability(actor, cfg, 'chat.use');
+  const plugins = options.experimentalToolRegistry?.plugins;
+  if (owner.permissions['host.plugin'] !== true || !obj(plugins)
+    || !Object.values(plugins).some(plugin => plugin.enabled === true
+      && (plugin.allowUnlistedTools === true || plugin.tools?.includes(name)))) deny('unmapped_tool');
+  if (options.detail) options.detail.experimental_plugin = true;
+}
+export function assertToolAccess(ctx, cfg, name, args = {}, options = {}) {
+  const actor = actorFromContext(ctx, cfg);
+  assertActorTool(actor, cfg, name, args, options);
   if(name==='session_status' && !actor.owner && ((args.sessionKey && args.sessionKey!==actor.sessionKey)||args.model))deny('session_scope_not_allowed');
   return actor;
 }
@@ -85,16 +98,25 @@ export function mailRecipients(cfg) { return [...primaryOwner(cfg).mailRecipient
 export function mailSenders(cfg) { return [...(primaryOwner(cfg).mailSenders ?? [])]; }
 
 // A mandatory trusted host tool policy also covers built-in tools. Domain adapters recheck effects.
-export function toolPolicyDecision(event, ctx, cfg) {
+export function toolPolicyDecision(event, ctx, cfg, options = {}) {
   try {
+    if (HARD_DENIED_TOOLS.includes(event.toolName)) deny('hard_denied_tool');
     const requester = ctx.requester;
     const owner = primaryOwner(cfg);
     // Gateway task handoff preserves trusted channel/account/owner authority but
-    // omits senderId. Accept that explicit owner delegation only in minted task/
-    // Cron lanes; a missing sender or partial requester alone grants nothing.
+    // omits senderId. Accept that delegation only in minted subagent/task/Cron
+    // lanes; a missing sender or partial requester alone grants nothing.
     const delegatedRequester = requester == null || (requester.channel === CHANNEL
       && (requester.senderId == null || requester.senderId === owner.qq) && requester.senderIsOwner === true
       && (!requester.accountId || requester.accountId === 'default'));
+    if (ctx.agentId === 'main' && /^agent:main:subagent:[a-f0-9-]+$/u.test(ctx.sessionKey ?? '')
+      && delegatedRequester && ctx.senderIsOwner !== false) {
+      activeSubject(cfg, owner.qq, 'chat.use');
+      activeSubject(cfg, owner.qq, 'host.subagent');
+      assertActorTool({id: owner.qq, key: subjectKey(owner.qq), kind: 'user', owner: true},
+        cfg, event.toolName, event.params, options);
+      return;
+    }
     const task = /^agent:researcher:kurumi-task-[a-f0-9]{24}$/.test(ctx.sessionKey ?? '');
     // Background lanes are minted by the owner-only task tool/Gateway, and carry no member authority.
     if (task && ctx.agentId==='researcher' && delegatedRequester) {
@@ -115,7 +137,7 @@ export function toolPolicyDecision(event, ctx, cfg) {
     if (requester?.channel===CHANNEL) {
       assertToolAccess({messageChannel:requester.channel,agentAccountId:requester.accountId,
         requesterSenderId:requester.senderId,senderIsOwner:requester.senderIsOwner,
-        agentId:ctx.agentId,sessionKey:ctx.sessionKey},cfg,event.toolName,event.params);
+        agentId:ctx.agentId,sessionKey:ctx.sessionKey},cfg,event.toolName,event.params,options);
       return;
     }
     deny('untrusted_identity_context');

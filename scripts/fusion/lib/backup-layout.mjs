@@ -4,8 +4,6 @@ import {CONNECTOR_ARTIFACTS} from './external-runtime-assets.mjs';
 export const BACKUP_ROOT='/home/afrangry/kurumi-backups';
 export const PILOT_ROOT='/home/afrangry/.local/share/kurumi-coding-pilot-20261029';
 export const DSH_HOME='/var/lib/dsh/.dsh';
-export const EXEC_FENCE_ROOT='/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64';
-export const LEGACY_EXEC_FENCE_ROOT='/opt/deepseek-harness/node_modules/@deepseek-ai/node-addon-system-linux-x64';
 export const SDK_ROOT='/home/afrangry/.npm-global/lib/node_modules/openclaw';
 // Unscoped v3 points retain their original DSH recovery contract; new points own only Fusion.
 export function artifactKindsForRestore(expected){
@@ -14,7 +12,7 @@ export function artifactKindsForRestore(expected){
  if(expected.scope!=='fusion-only')throw Error('Unknown backup scope');
  const connectors=expected.externalRuntime?.assets?.map(a=>a.kind)??[];
  if(connectors.some(kind=>!CONNECTOR_ARTIFACTS.includes(kind))||new Set(connectors).size!==connectors.length)throw Error('Unknown or duplicate connector artifact');
- return ['openclaw','paper-python','exec-fence',...connectors];
+ return ['openclaw','paper-python',...connectors];
 }
 export const SKIP_RUNTIME=new Set(['tmp','plugins','venvs','gateway.log','runtime.log','runtime.1.log','runtime.2.log','logs','gateway-pid.json','paper-acceptance','research-cache','cache']);
 export function skippedRuntime(name){return SKIP_RUNTIME.has(name)||/^runtime\.\d+\.log$/.test(name)||/^openclaw\.json\.bak(?:\.|$)/.test(name)||/\.tmp\.\d+$/.test(name);}

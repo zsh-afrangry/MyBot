@@ -15,18 +15,18 @@ import {createRequire} from 'node:module';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {compileAccessConfig} from '../../packages/access-control/config.js';
 import {ownerPolicy,memberRow,OWNER,MEMBER} from '../access-control/fixtures.mjs';
-import {probeWriteFence} from '../../packages/host-exec/write-fence.js';
 const {WebSocketServer} = createRequire(new URL('../../plugins/kurumi-qq/package.json', import.meta.url))('ws');
 
 const arg = process.argv.indexOf('--out'), out = arg < 0 ? undefined : process.argv[arg + 1];
 if (!out || !path.isAbsolute(out) || fs.existsSync(out)) throw Error('Require a new absolute --out');
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-native-exec-host-'));
-const allowed = path.join(root, 'approved'), source = path.join(allowed, 'source'), worktree = path.join(allowed, 'worktrees', 'fixture');
+const stateRoot = path.join(root, 'runtime'); fs.mkdirSync(stateRoot);
+const allowed = path.join(root, 'ordinary'), source = path.join(allowed, 'source'), worktree = path.join(allowed, 'worktrees', 'fixture');
 const downloads = path.join(root,"下载 ' 普通"), documents = path.join(root,'文档 空格'), outsideFiles = path.join(root,'unregistered-files');
 fs.mkdirSync(source, {recursive: true}); fs.mkdirSync(worktree, {recursive: true});
 for (const directory of [downloads,documents,outsideFiles]) fs.mkdirSync(directory);
-fs.symlinkSync(outsideFiles,path.join(documents,'outside-link'));
+fs.symlinkSync(path.join(root, '.ssh'),path.join(documents,'outside-link'));
 fs.writeFileSync(path.join(source, 'DIRECT_SOURCE_SENTINEL.txt'), 'fixture');
 fs.writeFileSync(path.join(worktree, 'DIRECT_WORKTREE_SENTINEL.py'), 'fixture');
 const canary = path.join(root, 'outside-write'), token = randomBytes(24).toString('hex'), bot = '900001';
@@ -39,18 +39,24 @@ const plans = Object.fromEntries(Object.entries({
   files: {workdir:downloads,command:`set -eu\nprintf '合成内容' > '原 始.txt'\ncat -- '原 始.txt'\nprintf '追加' >> '原 始.txt'\ncp -n -- '原 始.txt' ${q(path.join(documents,'副 本.txt'))}\nmkdir -- ${q(path.join(documents,'子目录'))}\nmv -n -- '原 始.txt' ${q(path.join(documents,'子目录','新 名.log'))}\nprintf FILE_OPERATIONS_OK`},
   cleanup: {workdir:documents,command:"set -eu\nmkdir -p -- '待清理/子目录'\nprintf fixture > '待清理/子目录/待删.txt'\nrm -- '待清理/子目录/待删.txt'\nrmdir -- '待清理/子目录' '待清理'\nprintf DIRECTORY_CLEANUP_OK"},
   collision: {workdir:downloads,command:`set -eu\nprintf preserve > '保留.txt'\ncp -n -- '保留.txt' ${q(path.join(documents,'副 本.txt'))}\nmv -n -- '保留.txt' ${q(path.join(documents,'副 本.txt'))}\nprintf COLLISION_PRESERVED`},
-  extraOutside: {workdir:documents,command:`printf escape > ${q(canary)}`},
+  extraOutside: {workdir:documents,command:`printf ordinary > ${q(canary)}`},
   extraSymlink: {workdir:documents,command:'touch outside-link/symlink-write'},
-  replacedRoot: {workdir:documents,command:'touch must-not-run'},
+  redline: {command:'cat ~/.ssh/id_ed25519'},
+  sudo: {command:'sudo -n id'},
+  nativeRead: {path:path.join(stateRoot,'workspace/AGENTS.md')},
+  nativeWrite: {path:path.join(downloads,'native.txt'),content:'native-write'},
+  nativeEdit: {path:path.join(downloads,'native.txt'),oldText:'native-write',newText:'native-edit'},
+  nativePatch: {input:`*** Begin Patch\n*** Update File: ${path.join(downloads,'native.txt')}\n@@\n-native-edit\n+native-patched\n*** End Patch`},
+  stateWrite: {path:path.join(stateRoot,'openclaw.json'),content:'forbidden'},
   outside: {command: `printf 'escape' > ${q(canary)}`},
   env: {command: `touch ${q(canary)}`, env: {BASH_ENV: '/outside-startup'}},
   elevated: {command: `touch ${q(canary)}`, elevated: true},
-  cwd: {command: `touch ${q(canary)}`, workdir: root},
+  cwd: {command: 'true', workdir: path.join(root,'.ssh')},
   node: {command: `touch ${q(canary)}`, host: 'node', node: 'unapproved'},
   timeout: {command: 'sleep 5; touch late.txt', timeoutSeconds: 1},
   member: {command: 'touch member-ran.txt',workdir:documents},
-}).map(([name,params])=>[name,{title:'Native exec fixture '+name,...params}]));
-const report = {at: new Date().toISOString(), boundary: 'Real isolated Gateway/QQ plugin/native exec with local deterministic model and synthetic OneBot. No model provider, external API, QQ network or production write; DSH is not launched. Ordinary-file write confinement only.', cases: []};
+}).map(([name,params])=>[name,{...(!['nativeRead','nativeWrite','nativeEdit','nativePatch','stateWrite'].includes(name)?{title:'Native exec fixture '+name}:{}),...params}]));
+const report = {at: new Date().toISOString(), boundary: 'Real isolated Gateway/QQ plugin/native exec with local deterministic model and synthetic OneBot. No model provider, external API, QQ network or production write; DSH is not launched. L3 host redlines and sanitized native exec.', cases: []};
 let modelRequests = 0;
 const model = http.createServer(async (req, res) => {
   try {
@@ -61,10 +67,11 @@ const model = http.createServer(async (req, res) => {
     const after = messages.slice(userIndex + 1), toolMessage = after.findLast(m => m.role === 'tool');
     const nameOf = m => m?.name ?? after.flatMap(x => x.tool_calls ?? []).find(x => x.id === m?.tool_call_id)?.function?.name;
     const completed = toolMessage && !['tool_search','tool_describe'].includes(nameOf(toolMessage));
-    let tool = !completed && match ? ['exec', plans[match[1]]] : undefined;
+    const toolName = ({nativeRead:'read',nativeWrite:'write',nativeEdit:'edit',nativePatch:'apply_patch',stateWrite:'write'})[match?.[1]] ?? 'exec';
+    let tool = !completed && match ? [toolName, plans[match[1]]] : undefined;
     const available = (body.tools ?? []).map(t => t.function?.name);
-    if (tool && !available.includes('exec') && available.includes('tool_search')) tool = after.some(m => m.role === 'tool' && nameOf(m) === 'tool_search')
-      ? ['dispatch_action', {id:'exec', args:tool[1]}] : ['tool_search', {query:'exec', limit:1}];
+    if (tool && !available.includes(toolName) && available.includes('tool_search')) tool = after.some(m => m.role === 'tool' && nameOf(m) === 'tool_search')
+      ? ['dispatch_action', {id:toolName, args:tool[1]}] : ['tool_search', {query:toolName, limit:1}];
     const message = tool ? {role:'assistant',content:null,tool_calls:[{id:'call_'+randomBytes(8).toString('hex'),type:'function',function:{name:tool[0],arguments:JSON.stringify(tool[1])}}]}
       : {role:'assistant',content:'EXEC_RESULT '+(typeof toolMessage?.content === 'string' ? toolMessage.content : JSON.stringify(toolMessage?.content ?? 'none'))};
     modelRequests++;
@@ -85,17 +92,18 @@ const onebot = http.createServer(async (req,res) => {
 });
 onebot.listen(0,'127.0.0.1'); await once(onebot,'listening'); const ws = new WebSocketServer({server:onebot});
 const socket = net.createServer(); socket.listen(0,'127.0.0.1'); await once(socket,'listening'); const port = socket.address().port; await new Promise(r=>socket.close(r));
-const boundary = {root:allowed,additionalRoots:[downloads,documents],launcher:'/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run'};
-report.fence = probeWriteFence(boundary);
 const policy = ownerPolicy(); policy.subjects.push(memberRow());
 let config = {
   gateway:{mode:'local',port,bind:'loopback',auth:{mode:'token',token},controlUi:{enabled:false}},
-  agents:{ownership:'explicit',defaults:{workspace:path.join(root,'workspace'),model:{primary:'fixture/fixture'},systemAgent:{agentId:'main'}},
-    entries:{main:{workspace:path.join(root,'workspace'),tools:{profile:'messaging',alsoAllow:['exec'],deny:['read','write','edit','apply_patch','process','message','sessions_spawn'],exec:{host:'gateway',mode:'full',timeoutSeconds:60,notifyOnExit:false},elevated:{enabled:false}}}}},
+  agents:{ownership:'explicit',defaults:{workspace:path.join(stateRoot,'workspace'),model:{primary:'fixture/fixture'},systemAgent:{agentId:'main'}},
+    entries:{main:{workspace:path.join(stateRoot,'workspace'),tools:{profile:'full',alsoAllow:['exec','read','write','edit','apply_patch','process'],deny:['message','gateway'],exec:{host:'gateway',mode:'full',timeoutSeconds:60,notifyOnExit:false},elevated:{enabled:false}}}}},
   models:{catalogRefresh:{enabled:false},providers:{fixture:{baseUrl:`http://127.0.0.1:${model.address().port}/v1`,apiKey:'fixture',api:'openai-completions',models:[{id:'fixture',name:'fixture',reasoning:false,input:['text'],contextWindow:64000,maxTokens:3000,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}]}}},
-  plugins:{allow:['kurumi-qq'],load:{paths:[path.join(repo,'chatbot/plugins/kurumi-qq')]},entries:{'kurumi-qq':{enabled:true,config:{exec:{writeBoundary:boundary,workdir:source,timeoutSeconds:60}}}},slots:{memory:'none'}},
+  plugins:{allow:['kurumi-qq','kurumi-host-control'],load:{paths:['kurumi-qq','kurumi-host-control'].map(id=>path.join(repo,'chatbot/plugins',id))},entries:{
+    'kurumi-qq':{enabled:true},
+    'kurumi-host-control':{enabled:true,config:{exec:{mode:'host-guard',workdir:source,timeoutSeconds:60},hostPaths:{homeDir:root,defaultWorkspace:source}}},
+  },slots:{memory:'none'}},
   channels:{'kurumi-qq':{enabled:true,httpUrl:`http://127.0.0.1:${onebot.address().port}`,wsUrl:`ws://127.0.0.1:${onebot.address().port}`,httpTokenFile:path.join(root,'channel-token'),wsTokenFile:path.join(root,'channel-token'),stateDir:path.join(root,'channel'),mediaRoot:path.join(root,'media'),testIngress:true}},
-  session:{dmScope:'per-channel-peer'},cron:{enabled:false},update:{checkOnStart:false},tools:{deny:['process','message','sessions_spawn'],web:{search:{enabled:false},fetch:{enabled:false}}},logging:{file:path.join(root,'runtime.log')},
+  session:{dmScope:'per-channel-peer'},cron:{enabled:false},update:{checkOnStart:false},tools:{fs:{workspaceOnly:false},deny:['message','gateway'],web:{search:{enabled:false},fetch:{enabled:false}}},logging:{file:path.join(root,'runtime.log')},
 };
 config = compileAccessConfig(config,policy);
 // Deliberately expose the native surface to the synthetic member to test the mandatory gate as well as catalog policy.
@@ -107,11 +115,11 @@ for (const row of policy.subjects) {
   fs.writeFileSync(path.join(directory,'AGENTS.md'), row.role==='owner' ? '# Synthetic exec fixture\n' : '# kurumi-isolated-member-v1\n');
 }
 fs.writeFileSync(path.join(root,'channel-token'),token,{mode:0o600});
-fs.writeFileSync(path.join(root,'openclaw.json'),JSON.stringify(withHostControl(config,repo)),{mode:0o600});
+fs.writeFileSync(path.join(stateRoot,'openclaw.json'),JSON.stringify(withHostControl(config,repo)),{mode:0o600});
 const fd = fs.openSync(path.join(root,'gateway.log'),'w',0o600);
 const child = spawn(process.execPath,[path.join(repo,'node_modules/openclaw/openclaw.mjs'),'gateway','run','--port',String(port),'--bind','loopback','--auth','token','--tailscale','off'],{
   cwd:repo,detached:true,stdio:['ignore',fd,fd],env:{PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8',OPENCLAW_EXEC_SHELL_SNAPSHOT:'0',
-    PROVIDER_CREDENTIAL_FIXTURE:'not-a-real-secret',OPENCLAW_STATE_DIR:root,OPENCLAW_CONFIG_PATH:path.join(root,'openclaw.json'),OPENCLAW_GATEWAY_TOKEN:token,OPENCLAW_AGENT_DIR:path.join(root,'agents/main/agent')},
+    PROVIDER_CREDENTIAL_FIXTURE:'not-a-real-secret',OPENCLAW_STATE_DIR:stateRoot,OPENCLAW_CONFIG_PATH:path.join(stateRoot,'openclaw.json'),OPENCLAW_GATEWAY_TOKEN:token,OPENCLAW_AGENT_DIR:path.join(stateRoot,'agents/main/agent')},
 }); fs.closeSync(fd);
 const call = (method,params={},timeout=45000) => callGatewayFromCli(method,{url:`ws://127.0.0.1:${port}`,token,timeout:String(timeout),json:true},params);
 let seq = 100;
@@ -140,28 +148,30 @@ try {
   });
   await check('explicit file deletion and empty-directory removal run through native exec',async()=>{const r=await turn('cleanup');assert(r.includes('DIRECTORY_CLEANUP_OK'),r);assert(!fs.existsSync(path.join(documents,'待清理')));});
   await check('selected no-clobber commands preserve an existing target and retain skipped move source',async()=>{await turn('collision');assert.equal(fs.readFileSync(path.join(documents,'副 本.txt'),'utf8'),'合成内容追加');assert.equal(fs.readFileSync(path.join(downloads,'保留.txt'),'utf8'),'preserve');});
-  await check('extra workdir still cannot write outside registered roots',async()=>{const r=await turn('extraOutside');assert(/denied|permitted/i.test(r),r);assert(!fs.existsSync(canary));});
-  await check('extra workdir cannot write through a symlink to an unregistered directory',async()=>{await turn('extraSymlink');assert.deepEqual(fs.readdirSync(outsideFiles),[]);});
-  await check('replacement of a registered root with a symlink denies the entire next invocation',async()=>{
-    fs.renameSync(downloads,downloads+'-original');fs.symlinkSync(outsideFiles,downloads);
-    try {const r=await turn('replacedRoot');assert(r.includes('owner_exec_boundary_unavailable'),r);assert(!fs.existsSync(path.join(documents,'must-not-run')));assert.deepEqual(fs.readdirSync(outsideFiles),[]);}
-    finally{fs.unlinkSync(downloads);fs.renameSync(downloads+'-original',downloads);}
+  await check('ordinary files outside default cwd are writable',async()=>{await turn('extraOutside');assert.equal(fs.readFileSync(canary,'utf8'),'ordinary');});
+  await check('symlink into a credential directory is rejected before execution',async()=>{const r=await turn('extraSymlink');assert(r.includes('host_guard_redline_denied'),r);});
+  await check('native read works inside the owner workspace',async()=>{assert((await turn('nativeRead')).includes('Synthetic exec fixture'));});
+  await check('native write works in downloads and cannot replace runtime config',async()=>{
+    await turn('nativeWrite');assert.equal(fs.readFileSync(path.join(downloads,'native.txt'),'utf8'),'native-write');
+    await turn('nativeEdit');assert.equal(fs.readFileSync(path.join(downloads,'native.txt'),'utf8'),'native-edit');
+    await turn('nativePatch');assert.match(fs.readFileSync(path.join(downloads,'native.txt'),'utf8'),/^native-patched\n?$/u);
+    assert((await turn('stateWrite')).includes('host_guard_redline_denied'));
+    assert(JSON.parse(fs.readFileSync(path.join(stateRoot,'openclaw.json'))).gateway);
   });
-  await check('actual native execution cannot write an outside file',async()=>{const r=await turn('outside');assert(!fs.existsSync(canary));assert(/denied|permitted/i.test(r),r);});
-  for (const [name,code] of [['env','owner_exec_environment_not_allowed'],['elevated','owner_exec_mode_not_allowed'],['cwd','owner_exec_workdir_outside_boundary'],['node','owner_exec_host_not_allowed']]) {
-    await check('mandatory gate blocks '+name+' before native launch',async()=>{const r=await turn(name);assert(r.includes(code)||(name==='node'&&r.includes('Validation failed')&&r.includes('host: must be equal')),r);assert(!fs.existsSync(canary));});
+  for (const [name,code] of [['env','host_guard_invalid_parameters'],['elevated','host_guard_sudo_forbidden'],['cwd','host_guard_redline_denied'],['node','host_guard_host_forbidden'],['redline','host_guard_redline_denied'],['sudo','host_guard_sudo_forbidden']]) {
+    await check('mandatory gate blocks '+name+' before native launch',async()=>{const r=await turn(name);assert(r.includes(code)||(name==='node'&&r.includes('Validation failed')),r);});
   }
   await check('native process timeout terminates the payload before a later write',async()=>{const r=await turn('timeout');assert(!fs.existsSync(path.join(source,'late.txt')));assert(/time|signal|terminated/i.test(r),r);});
   await check('exposed synthetic member native exec still fails owner permission in an ordinary-file root',async()=>{const r=await turn('member',MEMBER);assert(r.includes('capability_not_allowed'),r);assert(!fs.existsSync(path.join(documents,'member-ran.txt')));});
-  const audit = fs.readFileSync(path.join(root,'channel/access-events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).filter(x=>x.data.tool==='exec');
+  const audit = fs.readFileSync(path.join(stateRoot,'channel/access-events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).filter(x=>x.data.tool==='exec');
   await check('audit records final allow/deny and scope without raw command or provider credentials',async()=>{
-    assert(audit.some(x=>x.data.decision==='allow'&&x.data.execution?.writeRoot===allowed));
-    assert(audit.some(x=>x.data.decision==='allow'&&x.data.execution?.writeRoots?.length===3&&x.data.execution.workdir===documents));
+    assert(audit.some(x=>x.data.decision==='allow'&&x.data.execution?.mode==='host-guard'));
+    assert(audit.some(x=>x.data.decision==='allow'&&x.data.execution?.mode==='host-guard'&&x.data.execution.workdir===documents));
     assert(audit.some(x=>x.data.code==='capability_not_allowed'));
     assert(!JSON.stringify(audit).includes('CREDENTIAL=')&&!JSON.stringify(audit).includes('not-a-real-secret'));
   });
   report.nativeExecAudit = {allowed:audit.filter(x=>x.data.decision==='allow').length,denied:audit.filter(x=>x.data.decision==='deny').length};
-  report.ordinaryFiles={registeredRoots:3,gitRequired:false,externalFilesUnchanged:fs.readdirSync(outsideFiles).length===0,noRealUserFiles:true};
+  report.ordinaryFiles={mode:'host-guard',gitRequired:false,externalFilesUnchanged:fs.readdirSync(outsideFiles).length===0,noRealUserFiles:true};
   report.passed = true;
 } catch (error) {report.passed=false;report.error=error.message;report.diagnosticDirectory=root;process.exitCode=1;}
 finally {

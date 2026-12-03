@@ -6,12 +6,26 @@ export const DOMAIN = 'host_sudo';
 export const TOOL = 'kurumi_host_admin';
 export const DEFAULT_SUDO_COMMAND = '/usr/bin/sudo';
 export const DEFAULT_SYSTEMCTL_COMMAND = '/usr/bin/systemctl';
+export const DEFAULT_HELPER_COMMAND = '/usr/local/libexec/kurumi-admin-helper';
 export const DEFAULT_TIMEOUT_MS = 15000;
 export const DEFAULT_PROPOSAL_TTL_SECONDS = 1800;
 
 export const proposalIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 export const actionIdPattern = /^[a-z][a-z0-9_.-]{0,63}$/u;
 export const serviceTargetPattern = /^[a-zA-Z0-9@_.-]{1,128}\.service$/u;
+export const PROTECTED_PACKAGES = Object.freeze(['systemd', 'sudo', 'openssh-server', 'openssh-client', 'libc6',
+  'apt', 'dpkg', 'bash', 'coreutils', 'network-manager', 'tailscale', 'nodejs']);
+export function validServiceTarget(target) {
+  return typeof target === 'string' && serviceTargetPattern.test(target) && !/^[.-]|\.\./u.test(target)
+    && !/^(?:sshd|ssh|systemd-.*|dbus|NetworkManager|polkit|sudo)(?:@[^.]*)?\.service$/u.test(target);
+}
+export function validatePackages(packages, operation) {
+  if (!Array.isArray(packages) || packages.length < 1 || packages.length > 16
+    || new Set(packages).size !== packages.length || packages.some(pkg => typeof pkg !== 'string'
+      || !/^[a-z0-9][a-z0-9+.-]{0,127}$/u.test(pkg) || /[+-]$/u.test(pkg))) fail('invalid_host_admin_packages');
+  if (operation === 'remove' && packages.some(pkg => PROTECTED_PACKAGES.includes(pkg))) fail('host_admin_protected_package');
+  return [...packages];
+}
 
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 
@@ -59,13 +73,17 @@ export function validateExecutablePath(file, code, verifyOnDisk = true) {
 
 export function validateHostAdminConfig(config, validateTemplateTarget, {verifyExecutables = true} = {}) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) fail('invalid_host_admin_config');
-  const allowedTop = ['sudoCommand', 'systemctlCommand', 'timeoutMs', 'proposalTtlSeconds', 'actions'];
+  const allowedTop = ['sudoCommand', 'systemctlCommand', 'helperCommand', 'rollbackTimeoutMs', 'timeoutMs', 'proposalTtlSeconds', 'actions'];
   if (Object.keys(config).some(key => !allowedTop.includes(key))) fail('invalid_host_admin_config');
 
   const sudoCommand = validateExecutablePath(
     config.sudoCommand ?? DEFAULT_SUDO_COMMAND, 'invalid_host_admin_command', verifyExecutables);
   const systemctlCommand = validateExecutablePath(
     config.systemctlCommand ?? DEFAULT_SYSTEMCTL_COMMAND, 'invalid_host_admin_command', verifyExecutables);
+  const helperCommand = validateExecutablePath(config.helperCommand ?? DEFAULT_HELPER_COMMAND,
+    'invalid_host_admin_command', verifyExecutables);
+  const rollbackTimeoutMs = config.rollbackTimeoutMs ?? 30000;
+  if (!Number.isSafeInteger(rollbackTimeoutMs) || rollbackTimeoutMs < 1000 || rollbackTimeoutMs > 120000) fail('invalid_host_admin_config');
 
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60000) fail('invalid_host_admin_config');
@@ -109,7 +127,7 @@ export function validateHostAdminConfig(config, validateTemplateTarget, {verifyE
     byId.set(action.id, action);
   }
 
-  return Object.freeze({sudoCommand, systemctlCommand, timeoutMs, proposalTtlSeconds, actions: Object.freeze(actions), byId});
+  return Object.freeze({sudoCommand, systemctlCommand, helperCommand, rollbackTimeoutMs, timeoutMs, proposalTtlSeconds, actions: Object.freeze(actions), byId});
 }
 
 export function parseSystemctlShow(stdout) {
@@ -139,9 +157,9 @@ export function buildActionPreview(action, beforeState) {
   const lines = [
     '受控系统操作待确认',
     `操作：${action.label}（${action.target}）`,
-    `当前状态：${formatServiceState(beforeState)}`,
+    `当前状态：${action.template.startsWith('service.') ? formatServiceState(beforeState) : beforeState.summary}`,
     `影响提示：${action.impact}`,
-    '执行范围：仅执行本次已登记动作，不开放其他提权命令。',
+    '执行范围：仅执行本次确认的操作。',
   ];
   return {previewText: lines.join('\n'), presentationFacts: lines};
 }

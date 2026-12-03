@@ -146,9 +146,8 @@ test('protected lists compare the registered configuration without exposing comm
   const f = await setup(t), api = await f.session();
   assert.equal((await f.call('/api/whitelist/managed')).status, 401);
   const lists = (await api('/whitelist/managed')).body;
-  assert.deepEqual(Object.keys(lists).sort(), ['directories', 'tools']);
+  assert.deepEqual(Object.keys(lists).sort(), ['tools']);
   assert.deepEqual(lists.tools, {source: ['fixture_tool'], runtime: ['fixture_tool'], aligned: true});
-  assert.deepEqual(lists.directories.source, ['/synthetic/extra']);
   const configFile = path.join(f.source, 'config/runtime.config.json');
   const config = JSON.parse(fs.readFileSync(configFile));
   config.agents.entries.main.tools.alsoAllow.push('new_tool');

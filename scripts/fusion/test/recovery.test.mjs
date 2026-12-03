@@ -50,26 +50,13 @@ test('host exec and DSH roots remap and cannot survive as production references'
  assert.equal(got.root,'/tmp/r/pilot/source');assert.equal(got.dsh.home,'/tmp/r/dsh-home');assert.equal(got.dsh.command,'/tmp/r/dsh/node_modules/.bin/dsh');assertNoProduction(got);
  for(const value of Object.values(input.dsh))assert.throws(()=>assertNoProduction({value}));
 });
-test('Fusion recovery owns its execution fence without remapping the independent DSH interface to that package',()=>{
- const input={writeBoundary:{launcher:'/opt/deepseek-harness/node_modules/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run'},dsh:{command:'/opt/deepseek-harness/node_modules/.bin/dsh'}};
- const got=remap(input,'/tmp/r/runtime','/tmp/r/repos/kurumi-fusion',{execFenceRoot:'/tmp/r/runtime/tools/fence'});
- assert.equal(got.writeBoundary.launcher,'/tmp/r/runtime/tools/fence/bin/landlock-run');
- assert.equal(got.dsh.command,'/tmp/r/dsh/node_modules/.bin/dsh');assertNoProduction(got);
- const legacy=remap(input,'/tmp/r/runtime','/tmp/r/repos/kurumi-fusion');
- assert.equal(legacy.writeBoundary.launcher,'/tmp/r/dsh/node_modules/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run');
- const owned=remap({launcher:'/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run'},'/tmp/r/runtime','/tmp/r/repo',{execFenceRoot:'/tmp/r/runtime/tools/fence'});
- assert.equal(owned.launcher,'/tmp/r/runtime/tools/fence/bin/landlock-run');
+test('recovery removes native host execution and disables L2 administration',()=>{
+ const cfg={plugins:{entries:{'kurumi-host-control':{config:{exec:{mode:'host-guard',workdir:'/home/afrangry/kurumi-space',timeoutSeconds:120}}},'kurumi-host-admin':{enabled:true}}}};
+ disableOwnerFileRecovery(cfg);
+ assert.equal(cfg.plugins.entries['kurumi-host-control'].config.exec,undefined);
+ assert.equal(cfg.plugins.entries['kurumi-host-admin'].enabled,false);
 });
 for(const id of ['kurumi-qq','kurumi-host-control']){
- test(`recovery revokes external ordinary-file roots and cwd for ${id}`,()=>{
-  const cfg={plugins:{entries:{[id]:{config:{exec:{writeBoundary:{root:'/tmp/r/pilot',additionalRoots:['/home/afrangry/下载','/home/afrangry/文档']},workdir:'/home/afrangry/文档',timeoutSeconds:60}}}}},channels:{'kurumi-qq':{ownerId:'fixture'}}};
-  const channel=structuredClone(cfg.channels);
-  disableOwnerFileRecovery(cfg);assert.equal(cfg.plugins.entries[id].config.exec.workdir,'/tmp/r/pilot/source');
-  assert.equal(cfg.plugins.entries[id].config.exec.writeBoundary.additionalRoots,undefined);
-  assert.deepEqual(cfg.channels,channel);
-  const legacy=structuredClone(cfg);disableOwnerFileRecovery(cfg);assert.deepEqual(cfg,legacy);
- });
-
  test(`recovery disables autonomous opportunities for ${id}`,()=>{
   const original={plugins:{entries:{[id]:{config:{proactive:{enabled:true,notifyEnabled:true,intervalMs:1800000},exec:{workdir:'/fixture'}}}}}};
   const copy=structuredClone(original);disableProactiveRecovery(copy);

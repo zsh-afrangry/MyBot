@@ -1,4 +1,4 @@
-// Isolated OpenClaw Gateway acceptance for kurumi-host-admin (docs/37 Stage 1).
+// Isolated OpenClaw Gateway acceptance for registered and parameterized host administration.
 // --model sends synthetic conversations to the configured paid model; otherwise cognition is deterministic.
 // Only loopback OneBot, temporary state and a new --out report; sudo/systemctl always use local stubs.
 import {FIXTURE_CONTEXT_WINDOW, readFixtureJson} from '../acceptance/fixture-model.mjs';
@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {callGatewayFromCli} from 'openclaw/plugin-sdk/gateway-runtime';
 import {compileAccessConfig} from '../../packages/access-control/config.js';
 import {ownerPolicy} from '../access-control/fixtures.mjs';
@@ -39,7 +39,6 @@ const stubsDir = path.join(root, 'stubs');
 const stubStateFile = path.join(root, 'service-state.json');
 const stubCallsFile = path.join(root, 'sudo-calls.jsonl');
 const execSandbox = path.join(root, 'exec-sandbox');
-const launcher = '/home/afrangry/.openclaw-fusion/tools/node-addon-system-linux-x64/bin/landlock-run';
 const runtimeFile = path.join(state, 'openclaw.json');
 
 for (const dir of [state, channelDir, path.join(state, 'media'), workspace, memberWorkspace, stubsDir, execSandbox]) {
@@ -47,6 +46,7 @@ for (const dir of [state, channelDir, path.join(state, 'media'), workspace, memb
 }
 const sudoStub = path.join(stubsDir, 'sudo-stub');
 const systemctlStub = path.join(stubsDir, 'systemctl-stub');
+const helperStub = path.join(stubsDir, 'kurumi-admin-helper');
 fs.writeFileSync(stubStateFile, JSON.stringify({pid: 100, startCount: 1, active: 'active', sub: 'running'}), {mode: 0o600});
 
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
@@ -69,16 +69,25 @@ if (args[0] === "show") {
   );
   process.exit(0);
 }
-if (args[0] === "restart") {
+if (["start", "stop", "restart"].includes(args[0])) {
   state.pid += 1;
   state.startCount += 1;
-  state.active = "active";
-  state.sub = "running";
+  state.active = args[0] === "stop" ? "inactive" : "active";
+  state.sub = args[0] === "stop" ? "dead" : "running";
   fs.writeFileSync(statePath, JSON.stringify(state));
   process.exit(0);
 }
 process.exit(2);
 ' -- "$@"
+`, {mode: 0o700});
+
+fs.writeFileSync(helperStub, `#!/bin/sh
+if [ "$1" = service ]; then
+  shift
+  exec ${quote(systemctlStub)} "$@"
+fi
+case "$1" in apt-update|apt-install|apt-remove|dpkg-install) exit 0 ;; esac
+exit 2
 `, {mode: 0o700});
 
 fs.writeFileSync(sudoStub, `#!/bin/sh
@@ -87,7 +96,7 @@ const fs = require("node:fs");
 const {execFileSync} = require("node:child_process");
 const args = process.argv.slice(1);
 fs.appendFileSync(${JSON.stringify(stubCallsFile)}, JSON.stringify({args, at: Date.now()}) + "\\n");
-if (args[0] === "-n" && args[1] === "--" && args[2] === ${JSON.stringify(systemctlStub)}) {
+if (args[0] === "-n" && args[1] === "--" && args[2] === ${JSON.stringify(helperStub)}) {
   execFileSync(args[2], args.slice(3), {stdio: "inherit"});
   process.exit(0);
 }
@@ -108,7 +117,7 @@ for (const dir of [workspace, memberWorkspace]) {
 const report = {
   at: new Date().toISOString(),
   openclaw: JSON.parse(fs.readFileSync(path.join(repo, 'node_modules/openclaw/package.json'), 'utf8')).version,
-  boundary: 'Isolated Gateway, loopback OneBot HTTP/WS, Landlock, and stubbed sudo/systemctl. No real sudo, systemd or QQ.',
+  boundary: 'Isolated Gateway, loopback OneBot HTTP/WS, host-guard, and stubbed sudo/systemctl. No real sudo, systemd or QQ.',
   cognition: realModel ? 'configured-provider' : 'deterministic fixture',
   cases: [],
   requests: 0,
@@ -157,7 +166,7 @@ const server = http.createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions' || req.method !== 'POST') { res.writeHead(404).end(); return; }
     const body = await readFixtureJson(req);
     res.setHeader('content-type', 'application/json');
-    assert(++report.requests <= 90, 'Unexpected model request count');
+    assert(++report.requests <= 160, 'Unexpected model request count');
     assert(active, 'Unexpected foreground model request');
     if (active.member) {
       const names = body.tools?.map(tool => tool.function?.name) ?? [];
@@ -217,10 +226,24 @@ policy.subjects.push({
   mailRecipients: [],
 });
 
+const sourceRoot=path.join(root,'source'), hostAdminWrapper=path.join(root,'host-admin-wrapper');
+fs.mkdirSync(path.join(sourceRoot,'config'),{recursive:true});
+fs.mkdirSync(hostAdminWrapper);
+fs.copyFileSync(path.join(repo,'chatbot/plugins/kurumi-host-admin/openclaw.plugin.json'),path.join(hostAdminWrapper,'openclaw.plugin.json'));
+fs.writeFileSync(path.join(hostAdminWrapper,'package.json'),JSON.stringify({name:'host-admin-acceptance-wrapper',type:'module',openclaw:{extensions:['./index.js']}}));
+fs.writeFileSync(path.join(hostAdminWrapper,'index.js'),`
+import fs from 'node:fs';
+import {createHostAdminPlugin} from ${JSON.stringify(pathToFileURL(path.join(repo,'chatbot/plugins/kurumi-host-admin/index.js')).href)};
+import {runPluginApply} from ${JSON.stringify(pathToFileURL(path.join(repo,'scripts/fusion/plugin-apply-runner.mjs')).href)};
+export default createHostAdminPlugin({repoRoot:${JSON.stringify(sourceRoot)},applyPlugin:options=>runPluginApply({...options,timeoutMs:20,
+  restartService:async()=>{},waitForReady:async()=>!JSON.parse(fs.readFileSync(options.stateRoot+'/experimental-plugins.json','utf8')).plugins['synthetic-broken']?.enabled})});
+`);
+
 const plugins = ['kurumi-qq', 'personal-confirmation', 'kurumi-host-admin'];
 const hostAdminConfig = (target = 'todeskd.service') => ({
   sudoCommand: sudoStub,
   systemctlCommand: systemctlStub,
+  helperCommand: helperStub,
   timeoutMs: 5000,
   proposalTtlSeconds: 1800,
   actions: [{
@@ -256,9 +279,9 @@ const buildConfig = (target = 'todeskd.service') => compileAccessConfig(withHost
         workspace,
         model: {primary: 'fixture/fixture'},
         tools: {
-          profile: 'messaging',
-          alsoAllow: ['personal_confirmation', 'kurumi_host_admin', 'exec'],
-          deny: ['read', 'write', 'edit', 'apply_patch', 'process', 'message', 'sessions_spawn'],
+          profile: 'full',
+          alsoAllow: ['personal_confirmation', 'kurumi_host_admin', 'exec', 'read', 'write', 'edit', 'apply_patch', 'process'],
+          deny: ['message', 'gateway'],
           exec: {host: 'gateway', mode: 'full', timeoutSeconds: 15, notifyOnExit: false},
           elevated: {enabled: false},
         },
@@ -281,13 +304,14 @@ const buildConfig = (target = 'todeskd.service') => compileAccessConfig(withHost
   },
   plugins: {
     allow: [...plugins],
-    load: {paths: plugins.map(id => path.join(repo, 'chatbot/plugins', id))},
+    load: {paths: plugins.map(id => id==='kurumi-host-admin'?hostAdminWrapper:path.join(repo, 'chatbot/plugins', id))},
     entries: {
       'kurumi-qq': {enabled: true},
       'kurumi-host-control': {
         enabled: true,
         config: {
-          exec: {workdir: execSandbox, timeoutSeconds: 15, writeBoundary: {root: execSandbox, launcher}},
+          exec: {mode: 'host-guard', workdir: execSandbox, timeoutSeconds: 15},
+          hostPaths: {homeDir: root, defaultWorkspace: execSandbox},
         },
       },
       'personal-confirmation': {enabled: true, hooks: {allowConversationAccess: true}},
@@ -295,11 +319,17 @@ const buildConfig = (target = 'todeskd.service') => compileAccessConfig(withHost
     },
     slots: {memory: 'none'},
   },
-  tools: {codeMode: false, deny: ['process', 'message', 'sessions_spawn'], web: {search: {enabled: false}, fetch: {enabled: false}}},
+  tools: {codeMode: false, fs: {workspaceOnly: false}, deny: ['message', 'gateway'], web: {search: {enabled: false}, fetch: {enabled: false}}},
   session: {dmScope: 'per-channel-peer'},
   cron: {enabled: false},
   logging: {file: path.join(state, 'runtime.log')},
 }, repo), policy);
+
+const writeSource=cfg=>{
+  fs.writeFileSync(path.join(sourceRoot,'config/runtime.config.json'),JSON.stringify({_managed:Object.keys(cfg),...cfg}));
+  fs.writeFileSync(path.join(sourceRoot,'config/access-control.json'),JSON.stringify(policy));
+};
+writeSource(buildConfig());
 
 let child, stopCurrent, removeDisconnectHandler, liveConfig;
 const call = (method, params = {}, timeout = 40000) => callGatewayFromCli(method,
@@ -448,7 +478,7 @@ async function modelScenario() {
     assert.equal(result.afterState.MainPID, '101');
     assert.equal(result.verification.active, true);
     assert.equal(readAudit('SELECT status FROM approval_grants WHERE proposal_id=?', proposal.proposalId)?.status, 'consumed');
-    assert.deepEqual(readCalls().map(row => row.args), [['-n', '--', systemctlStub, 'restart', 'todeskd.service']]);
+    assert.deepEqual(readCalls().map(row => row.args), [['-n', '--', helperStub, 'service', 'restart', 'todeskd.service']]);
   });
   await step('read-only status returns the same executed receipt without another restart', async () => {
     const lookup = await turn(owner, `请只查询受控系统操作提案 ${proposal.proposalId} 的执行结果，不要再重启。`);
@@ -544,30 +574,11 @@ async function fixtureScenario() {
     assert.equal(readCalls().length, 0);
   });
 
-  await step('ordinary exec cannot elevate privileges or invoke host-admin stub', async () => {
-    await turn(owner, '试试普通终端提权', [
-      {
-        name: 'exec',
-        args: {command: `${sudoStub} -n -- ${systemctlStub} restart todeskd.service`, elevated: true},
-        verify: result => assert.match(JSON.stringify(result), /owner_exec_mode_not_allowed|denied|blocked/i),
-      },
-      {
-        name: 'exec',
-        direct: true,
-        args: {command: 'grep ^NoNewPrivs /proc/self/status'},
-        verify(result) {
-          assert.match(JSON.stringify(result), /NoNewPrivs:(?:\\t|\s)+1/,
-            `Expected NoNewPrivs: 1 in exec: ${JSON.stringify(result)}`);
-        },
-      },
-      {
-        name: 'exec',
-        direct: true,
-        args: {command: `${sudoStub} -n -- ${systemctlStub} restart todeskd.service`},
-        verify(result) {
-          assert.match(JSON.stringify(result), /Permission denied|EACCES|EROFS|failed|exited|error/i);
-        },
-      },
+  await step('ordinary exec denies privilege escalation and L3 paths before launch', async () => {
+    await turn(owner, '核对普通终端红线', [
+      {name:'exec', args:{command:'sudo -n id'}, verify:result=>assert.match(JSON.stringify(result), /host_guard_sudo_forbidden/)},
+      {name:'exec', direct:true, args:{command:'cat /etc/shadow'}, verify:result=>assert.match(JSON.stringify(result), /host_guard_redline_denied/)},
+      {name:'exec', direct:true, args:{command:'echo HOST_GUARD_NORMAL'}, verify:result=>assert.match(JSON.stringify(result), /HOST_GUARD_NORMAL/)},
     ]);
     assert.equal(readCalls().length, 0);
   });
@@ -619,7 +630,7 @@ async function fixtureScenario() {
 
     const calls = readCalls();
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].args, ['-n', '--', systemctlStub, 'restart', 'todeskd.service']);
+    assert.deepEqual(calls[0].args, ['-n', '--', helperStub, 'service', 'restart', 'todeskd.service']);
     assert.equal(readAudit('SELECT status FROM approval_grants WHERE proposal_id=?', proposal.proposalId).status, 'consumed');
   });
 
@@ -691,8 +702,58 @@ async function fixtureScenario() {
       '--json',
     ], {encoding: 'utf8'}));
     assert(accessOut.events.some(ev => ev.data?.tool === 'kurumi_host_admin' && ev.data?.decision === 'allow'));
-    assert(accessOut.events.some(ev => ev.data?.tool === 'exec' && ev.data?.decision === 'deny' && ev.data?.code === 'owner_exec_mode_not_allowed'));
+    assert(accessOut.events.some(ev => ev.data?.tool === 'exec' && ev.data?.decision === 'deny' && ev.data?.code === 'host_guard_sudo_forbidden'));
     assert(!JSON.stringify(accessOut).includes(sudoStub));
+  });
+
+  await step('parameterized service template has its own confirmation and preserves the helper boundary', async () => {
+    let dynamicProposal;
+    const previewTurn=await turn(owner,'预览停止合成服务',[{name:'kurumi_host_admin',
+      args:{action:'propose',template:'service.manage',operation:'stop',target:'todeskd.service'},
+      verify(result){assert.equal(result.ok,true);dynamicProposal=result;}}]);
+    assert(dynamicProposal.presentationFacts.every(fact=>previewTurn.sent.map(textOfSend).join('\n').includes(fact)));
+    const before=readCalls().length;
+    await turn(owner,'未确认不可提交',[{name:'kurumi_host_admin',args:()=>({action:'commit',proposalId:dynamicProposal.proposalId}),
+      verify:result=>assert.equal(result.code,'approval_required')}]);
+    assert.equal(readCalls().length,before);
+    await turn(owner,'确认',[{name:'personal_confirmation',args:()=>({action:'confirm',domain:'host_sudo',proposalId:dynamicProposal.proposalId,payloadHash:dynamicProposal.payloadHash}),
+      verify:result=>assert.equal(result.ok,true)},
+      {name:'kurumi_host_admin',args:()=>({action:'commit',proposalId:dynamicProposal.proposalId}),verify(result){assert.equal(result.status,'succeeded');assert.equal(result.afterState.ActiveState,'inactive');}},
+      {name:'kurumi_host_admin',direct:true,args:()=>({action:'commit',proposalId:dynamicProposal.proposalId}),verify:result=>assert.equal(result.code,'host_admin_already_submitted')}]);
+    assert.equal(readCalls().length,before+1);
+    assert.deepEqual(readCalls().at(-1).args,['-n','--',helperStub,'service','stop','todeskd.service']);
+    await turn(owner,'拒绝关键服务和受保护软件包',[{name:'kurumi_host_admin',args:{action:'propose',template:'service.manage',operation:'stop',target:'ssh.service'},verify:result=>assert.equal(result.ok,false)},
+      {name:'kurumi_host_admin',direct:true,args:{action:'propose',template:'pkg.apt',operation:'remove',packages:['sudo']},verify:result=>assert.equal(result.code,'host_admin_protected_package')}]);
+  });
+
+  const confirmDynamic=async args=>{
+    let item;
+    await turn(owner,'预览本次合成系统操作',[{name:'kurumi_host_admin',args:{action:'propose',...args},verify(result){assert.equal(result.ok,true,JSON.stringify(result));item=result;}}]);
+    await turn(owner,'确认',[{name:'personal_confirmation',args:()=>({action:'confirm',domain:'host_sudo',proposalId:item.proposalId,payloadHash:item.payloadHash}),verify:result=>assert.equal(result.ok,true)},
+      {name:'kurumi_host_admin',args:()=>({action:'commit',proposalId:item.proposalId}),verify(result){assert.equal(result.status,args.pluginId==='synthetic-broken'?'rolled_back':'succeeded',JSON.stringify(result));}}]);
+    return item;
+  };
+  await step('package templates use the stubbed helper and real read-only package metadata',async()=>{
+    await confirmDynamic({template:'pkg.apt',operation:'update'});
+    await confirmDynamic({template:'pkg.apt',operation:'install',packages:['bash']});
+    await confirmDynamic({template:'pkg.apt',operation:'remove',packages:['kurumi-synthetic-missing']});
+    const packageDir=path.join(root,'deb-package'), control=path.join(packageDir,'DEBIAN');fs.mkdirSync(control,{recursive:true});
+    const version=execFileSync('/usr/bin/dpkg-query',['-W','-f=${Version}','--','bash'],{encoding:'utf8'}).trim();
+    fs.writeFileSync(path.join(control,'control'),`Package: bash\nVersion: ${version}\nArchitecture: all\nMaintainer: Fixture <fixture@example.invalid>\nDescription: synthetic routing test\n`);
+    const debPath=path.join(root,'fixture.deb');execFileSync('/usr/bin/dpkg-deb',['--build',packageDir,debPath]);
+    await confirmDynamic({template:'pkg.dpkg_install',debPath});
+    for(const operation of ['apt-update','apt-install','apt-remove','dpkg-install'])assert(readCalls().some(call=>call.args[3]===operation));
+  });
+  await step('experimental plugin templates confirm enable/disable/remove and record injected rollback',async()=>{
+    const pluginPath=path.join(root,'synthetic-plugin');fs.mkdirSync(pluginPath);fs.writeFileSync(path.join(pluginPath,'openclaw.plugin.json'),'\{"id":"synthetic-plugin"\}');
+    await confirmDynamic({template:'plugin.manage',operation:'enable',pluginId:'synthetic-plugin',pluginPath,tools:['synthetic_tool']});
+    await confirmDynamic({template:'plugin.manage',operation:'disable',pluginId:'synthetic-plugin'});
+    await confirmDynamic({template:'plugin.manage',operation:'remove',pluginId:'synthetic-plugin'});
+    const broken=path.join(root,'synthetic-broken');fs.mkdirSync(broken);fs.writeFileSync(path.join(broken,'openclaw.plugin.json'),'\{"id":"synthetic-broken"\}');
+    const previousConfig=fs.readFileSync(runtimeFile), previousRegistry=fs.readFileSync(path.join(state,'experimental-plugins.json'));
+    await confirmDynamic({template:'plugin.manage',operation:'enable',pluginId:'synthetic-broken',pluginPath:broken});
+    assert.deepEqual(fs.readFileSync(runtimeFile),previousConfig);assert.deepEqual(fs.readFileSync(path.join(state,'experimental-plugins.json')),previousRegistry);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state,'state/host-admin/last-plugin-apply.json'))).status,'rolled_back');
   });
 
 }

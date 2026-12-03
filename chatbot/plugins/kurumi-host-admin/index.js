@@ -15,6 +15,11 @@ const parameters = {
   required: ['action'],
   properties: {
     action: {type: 'string', enum: ['list', 'propose', 'commit', 'status']},
+    template: {type: 'string', enum: ['service.manage', 'pkg.apt', 'pkg.dpkg_install', 'plugin.manage']},
+    operation: {type: 'string', enum: ['start', 'stop', 'restart', 'update', 'install', 'remove', 'enable', 'disable']},
+    target: {type: 'string'}, packages: {type: 'array', minItems: 1, maxItems: 16, items: {type: 'string'}},
+    debPath: {type: 'string'}, pluginId: {type: 'string'}, pluginPath: {type: 'string'},
+    pluginConfig: {type: 'object'}, tools: {type: 'array', items: {type: 'string'}}, allowUnlistedTools: {type: 'boolean'},
     actionId: {type: 'string', pattern: '^[a-z][a-z0-9_.-]{0,63}$'},
     proposalId: {type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'},
   },
@@ -60,6 +65,7 @@ export function createHostAdminPlugin(dependencies = {}) {
                 runner,
                 trace,
                 verifyExecutables: dependencies.verifyExecutables !== false,
+                stateRoot, repoRoot: dependencies.repoRoot, applyPlugin: dependencies.applyPlugin,
               });
             } catch (error) {
               unregister?.();
@@ -87,9 +93,9 @@ export function createHostAdminPlugin(dependencies = {}) {
           name: TOOL,
           label: 'Execute owner-confirmed declarative host operations',
           description: [
-            'Owner private chat only. Declarative allowlisted host operations; arbitrary commands or arguments are never accepted.',
+            'Owner private chat only. Bounded host administration through registered actions or parameterized templates.',
             'list returns configured action IDs, targets, leaseEligible flags and recent operation history.',
-            'propose requires one registered actionId, inspects current state, freezes the proposal and returns short human-readable presentationFacts.',
+            'propose accepts one actionId or template (service.manage, pkg.apt, pkg.dpkg_install, plugin.manage) with its typed parameters. It inspects state and freezes a single confirmation target.',
             'Show the preview and wait for a later owner confirmation through personal_confirmation with domain=host_sudo.',
             'commit requires the authorized proposalId, consumes the one-time approval BEFORE execution, runs the fixed template and verifies post-state.',
             'status checks a proposalId read-only, including beforeState, afterState and current live inspect state.',

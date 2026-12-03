@@ -87,7 +87,6 @@ export default {
         'For enabled category mail_recipient, use key for one exact address, with replacement for replace. This does not send mail.',
         'For enabled category mail_sender, use change.key for one exact trusted inbox sender address and change.replacement for replace. Only op, key and (for replace) replacement belong in change. On confirmed write the inbox uses this change immediately. Unlisted senders require per-email access approval.',
         'For enabled category owner_tool, use key for one registered tool name. Business permissions and denials still apply.',
-        'For enabled category exec_root, use key for one absolute directory path inside an operator-approved base. This only changes additional executable write directories.',
         'Show the preview and wait for a later owner confirmation through personal_confirmation with domain=access.',
         'Then call commit using the approved proposalId. This saves the repository intent.',
         'Use status with the proposalId for read-only verification. Report feedback.status (write outcome), evidence.source.status (current or superseded), and evidence.runtime.status (active, pending_sync or not_active) separately.',

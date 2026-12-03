@@ -40,8 +40,7 @@ export async function fixture() {
     workspace, model: {primary: 'demo/local'}, tools: {alsoAllow: ['fixture_tool']},
   }}}, plugins: {entries: {
     'kurumi-memory': {enabled: true, config: {continuity: {enabled: true, summaryTtlDays: 7}}},
-    'kurumi-host-control': {config: {exec: {workdir: '/synthetic/default',
-      writeBoundary: {root: '/synthetic/default', additionalRoots: ['/synthetic/extra']}}}},
+    'kurumi-host-control': {config: {exec: {mode: 'host-guard', workdir: '/synthetic/default', timeoutSeconds: 120}}},
   }}};
   put('config/access-control.json', policy);
   put('config/runtime.config.json', runtimeIntent);

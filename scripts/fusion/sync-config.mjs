@@ -24,7 +24,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import { STATE_DIR, REPO_ROOT } from './lib/runtime-paths.mjs';
+import {loadExperimentalPlugins, mergeExperimentalPlugins} from './lib/experimental-plugins.mjs';
 import {compileAccessConfig} from '../../chatbot/packages/access-control/config.js';
+import {mergeRuntimeIntent} from '../../chatbot/packages/host-control/runtime-intent.js';
+export {mergeRuntimeIntent};
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const show = (v) => JSON.stringify(v);
@@ -56,29 +59,6 @@ function compare(canonical, live, base, managed, twoWay) {
     else onlyRuntime.push(p);
   }
   return { changed, onlyRuntime };
-}
-
-/** Replace managed keys wholesale; keep unmanaged (host-maintained) keys as they are. */
-function merge(canonical, live, managed) {
-  const out = structuredClone(live);
-  // A managed key that the repository no longer declares must be REMOVED, not preserved.
-  // Without this, dropping a whole block (e.g. all of `tools`) from the repo left the runtime
-  // copy in place forever and --check still reported "in sync".
-  for (const k of Object.keys(out)) {
-    if (managed.has(k) && !(k in canonical)) delete out[k];
-  }
-  for (const [k, cv] of Object.entries(canonical)) {
-    if (managed.has(k)) out[k] = structuredClone(cv);
-    else out[k] = isObj(cv) && isObj(live[k]) ? merge(cv, live[k], managed) : structuredClone(cv);
-  }
-  return out;
-}
-
-// Recovery upgrades use the same intent/host-metadata merge as live sync.
-export function mergeRuntimeIntent(canonical, live) {
-  const intent = structuredClone(canonical), managed = new Set(intent._managed);
-  delete intent._managed;
-  return merge(intent, live, managed);
 }
 
 /** Explicit deployment deferral for a plugin being developed in parallel.
@@ -161,7 +141,7 @@ function selftest() {
     const deletions = detectDeletions(canonical, c.live, managed, changed);
     const gotDeleted = deletions.map((d) => d.path).sort();
     const wantDeleted = [...c.expectDeleted].sort();
-    const merged = merge(canonical, c.live, managed);
+    const merged = mergeRuntimeIntent({...canonical, _managed: [...managed]}, c.live);
     const removedInMerge = JSON.stringify(merged) !== JSON.stringify(c.live);
     const ok =
       changed.length === c.expectChanged &&
@@ -174,7 +154,7 @@ function selftest() {
   }
   // A host-maintained key must survive a merge untouched.
   const managed = new Set(['tools']);
-  const merged = merge({ tools: { web: {} } }, { tools: { web: {} }, hostCache: { seen: 1 } }, managed);
+  const merged = mergeRuntimeIntent({_managed: [...managed], tools: {web: {}}}, {tools: {web: {}}, hostCache: {seen: 1}});
   const hostKept = JSON.stringify(merged.hostCache) === JSON.stringify({ seen: 1 });
   if (!hostKept) bad++;
   console.log(`  ${hostKept ? 'PASS' : 'FAIL'}  host-maintained key preserved`);
@@ -213,8 +193,14 @@ export function syncConfig({repoRoot, stateRoot, rollbackRoot, args = [], log = 
   if (!fs.existsSync(CANONICAL)) throw new Error(`Missing canonical config: ${CANONICAL}`);
   if (!fs.existsSync(LIVE)) throw new Error(`Missing runtime config: ${LIVE} (is the fusion runtime initialised?)`);
 
-  const rawCanonical = compileAccessConfig(JSON.parse(fs.readFileSync(CANONICAL, 'utf8')),
+  const compiled = compileAccessConfig(JSON.parse(fs.readFileSync(CANONICAL, 'utf8')),
     JSON.parse(fs.readFileSync(path.join(repoRoot, 'config/access-control.json'), 'utf8')));
+  const hostPaths = compiled.plugins?.entries?.['kurumi-host-control']?.config?.hostPaths;
+  const experimental = loadExperimentalPlugins(stateRoot, hostPaths);
+  const rawCanonical = mergeExperimentalPlugins(compiled, experimental);
+  if (DIFF) for (const [id, plugin] of Object.entries(experimental.plugins)) {
+    log.log(`  EXPERIMENTAL-PLUGIN  ${id} (${plugin.enabled ? 'enabled' : 'disabled'}) path=${plugin.path}`);
+  }
   const managedList = rawCanonical._managed;
   if (!Array.isArray(managedList) || !managedList.length) {
     throw new Error(`${CANONICAL} must declare "_managed": [<top-level keys the repository owns>]`);
@@ -270,7 +256,7 @@ export function syncConfig({repoRoot, stateRoot, rollbackRoot, args = [], log = 
   fs.chmodSync(backup, 0o600);
   const temporary = `${LIVE}.tmp.${process.pid}`;
   try {
-    fs.writeFileSync(temporary, JSON.stringify(merge(canonical, live, managed), null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(temporary, JSON.stringify(mergeRuntimeIntent({...canonical, _managed: [...managed]}, live), null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     fs.renameSync(temporary, LIVE);
   } finally { fs.rmSync(temporary, {force:true}); }
   log.log(`applied: ${changed.length} changed, ${deletions.length} removed`);

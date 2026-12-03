@@ -10,6 +10,7 @@
       "default": "./index.js"
     },
     "./config-source": "./config-source.js",
+    "./config": "./config.js",
     "./mail-senders": "./mail-senders.js"
   }
 }

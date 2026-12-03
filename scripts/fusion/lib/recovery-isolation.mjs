@@ -1,7 +1,7 @@
 // Recovery verification is not production deployment. Only an empty private /tmp directory is allowed.
 import fs from 'node:fs';
 import path from 'node:path';
-import {PILOT_ROOT,DSH_HOME,EXEC_FENCE_ROOT,LEGACY_EXEC_FENCE_ROOT} from './backup-layout.mjs';
+import {PILOT_ROOT,DSH_HOME} from './backup-layout.mjs';
 import {MEDIA_ROOT,FLYCLAW_ROOT} from './external-runtime-assets.mjs';
 export const PRODUCTION_STATE='/home/afrangry/.openclaw-fusion';
 export const PRODUCTION_REPO='/home/afrangry/kurumi-fusion';
@@ -13,12 +13,11 @@ export function newRecoveryTarget(requested){
  if(!p.startsWith('/tmp/')||fs.realpathSync(parent)!==parent||fs.existsSync(p)||fs.lstatSync(parent).isSymbolicLink())throw Error('Recovery target must be a new directory directly under a canonical /tmp path');
  fs.mkdirSync(p,{mode:0o700});return p;
 }
-export function remap(value,runtime,repo,options={}){
- if(Array.isArray(value))return value.map(x=>remap(x,runtime,repo,options));
- if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,remap(v,runtime,repo,options)]));
+export function remap(value,runtime,repo){
+ if(Array.isArray(value))return value.map(x=>remap(x,runtime,repo));
+ if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,remap(v,runtime,repo)]));
  const target=path.dirname(runtime);
- const overrides=options.execFenceRoot?[[EXEC_FENCE_ROOT,options.execFenceRoot],[LEGACY_EXEC_FENCE_ROOT,options.execFenceRoot]]:[];
-  if(typeof value==='string')for(const [from,to] of [...overrides,[PRODUCTION_STATE,runtime],[PRODUCTION_REPO,repo],[PILOT_ROOT,target+'/pilot'],[DSH_HOME,target+'/dsh-home'],[DSH_ROOT,target+'/dsh'],[MEDIA_ROOT,target+'/external/media'],[FLYCLAW_ROOT,target+'/external/FlyClaw']])if(value===from||value.startsWith(from+'/'))return to+value.slice(from.length);
+  if(typeof value==='string')for(const [from,to] of [[PRODUCTION_STATE,runtime],[PRODUCTION_REPO,repo],[PILOT_ROOT,target+'/pilot'],[DSH_HOME,target+'/dsh-home'],[DSH_ROOT,target+'/dsh'],[MEDIA_ROOT,target+'/external/media'],[FLYCLAW_ROOT,target+'/external/FlyClaw']])if(value===from||value.startsWith(from+'/'))return to+value.slice(from.length);
  return value;
 }
 export function assertNoProduction(value){
@@ -53,14 +52,13 @@ export function disableConnectorRecovery(cfg,target){
 // User documents are not Fusion recovery assets. Even an accidentally started
 // verification copy must not inherit ordinary-file grants or their default cwd.
 export function disableOwnerFileRecovery(cfg){
- for(const id of ['kurumi-host-control','kurumi-qq']){
-  const exec=cfg.plugins?.entries?.[id]?.config?.exec;
-  if(!exec?.writeBoundary||exec.writeBoundary.additionalRoots===undefined)continue;
-  delete exec.writeBoundary.additionalRoots;
-  exec.workdir=path.join(exec.writeBoundary.root,'source');
- }
  const config=cfg.plugins?.entries?.['kurumi-host-control']?.config;
- if(config)delete config.hostPaths;
+ if(config){delete config.exec;delete config.hostPaths;}
+ const admin=cfg.plugins?.entries?.['kurumi-host-admin'];
+ if(admin)admin.enabled=false;
+ if(cfg.browser)cfg.browser.enabled=false;
+ const tools=cfg.agents?.entries?.main?.tools;
+ if(tools)tools.deny=[...new Set([...(tools.deny??[]),'exec','process','write','edit','apply_patch','browser','sessions_spawn'])];
 }
 // A recovery copy never starts paid paper jobs, even outside its test sandbox.
 export function disablePaperRecovery(cfg,runtime){

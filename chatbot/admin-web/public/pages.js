@@ -284,8 +284,7 @@ function protectedLists(data) {
     entry.source && entry.runtime ? '没有附加条目' : '未读取到名单'), aligned(entry.aligned));
 
   return stack(
-    list('主人附加工具', '显式登记的工具名。实际执行仍受宿主和业务权限限制。', data.tools),
-    list('额外可写目录', '原生 exec 围栏的附加根。', data.directories));
+    list('主人附加工具', '显式登记的工具名。实际执行仍受宿主和业务权限限制。', data.tools));
 }
 
 export async function access(ctx) {
@@ -297,7 +296,7 @@ export async function access(ctx) {
   }
   if (view === 'managed') {
     const data = await ctx.api('/whitelist/managed');
-    return stack(heading('配置 / 访问控制', '身份与白名单', '核对工具权限、可写目录与编码项目的仓库声明和运行副本。'),
+    return stack(heading('配置 / 访问控制', '身份与白名单', '核对工具权限与身份名单的仓库声明和运行副本。'),
       accessTabs(view), protectedLists(data), link('查看受管名单的维护规则', 'modules/doc/24', {arrow: true}));
   }
   const data = await ctx.api('/whitelist');

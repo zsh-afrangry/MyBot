@@ -16,7 +16,6 @@ import { STATE_DIR, REPO_ROOT } from './lib/runtime-paths.mjs';
 import { PLUGINS } from './lib/plugins.mjs';
 import {lockedPackages} from './lib/package-manifests.mjs';
 import {assertOpenClawRelease,OPENCLAW_RELEASE,SDK_ROOT} from './lib/openclaw-release.mjs';
-import {FENCE_ROOT, FENCE_RELEASE, verifyExecFence} from './lib/exec-fence.mjs';
 
 const PACKAGES = lockedPackages(REPO_ROOT).map(p => p.relative);
 // Anything under these roots is archived/foreign and must never satisfy a runtime import.
@@ -32,20 +31,6 @@ const FORBIDDEN = [
 
 const problems = [];
 const notes = [];
-try {
-  const fence = verifyExecFence();
-  const config = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'config/runtime.config.json')));
-  const entries = config.plugins.entries;
-  const boundaries = [
-    ['kurumi-host-control', entries['kurumi-host-control']?.config?.exec?.writeBoundary],
-  ];
-  const launcher = path.join(FENCE_ROOT, 'bin/landlock-run');
-  for (const [id, boundary] of boundaries) {
-    if (boundary?.launcher !== launcher) throw Error(`${id} launcher must point to the Fusion-owned executable`);
-  }
-  notes.push(`execution fence ${FENCE_RELEASE.name}@${FENCE_RELEASE.version}: approved tree, ${fence.enforcement}, Fusion-owned`);
-} catch (error) {problems.push(`execution fence: ${error.message} (run install-exec-fence.mjs --apply)`);}
-
 // --- 1. no dependency may resolve out of the legacy tree -------------------------------
 function walkLinks(dir, depth = 0) {
   if (depth > 6) return;

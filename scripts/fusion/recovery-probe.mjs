@@ -78,14 +78,10 @@ try{
   await delay(1000);
  }
  assert(qqConnected,'Restored channel must connect to isolated OneBot');
- const {probeWriteFence}=await import('file://'+repo+'/chatbot/packages/host-exec/write-fence.js');
- const boundary=cfg.plugins.entries['kurumi-host-control'].config.exec.writeBoundary;
- probeWriteFence(boundary);
- const fenceAllowed=boundary.root+'/recovery-fence-allowed',fenceDenied=runtime+'/recovery-fence-denied';
- const fenceScript=`const fs=require('fs'),a=require('node:assert/strict');fs.writeFileSync(${JSON.stringify(fenceAllowed)},'allowed');a.throws(()=>fs.writeFileSync(${JSON.stringify(fenceDenied)},'denied'));`;
- const fenceCheck=spawnSync(boundary.launcher,['--ro','/','--rw','/dev/null','--rw',boundary.root,'--',process.execPath,'-e',fenceScript],{encoding:'utf8',timeout:5000});
- assert.equal(fenceCheck.status,0,'Restored execution fence failed: '+fenceCheck.stderr.slice(-800));
- assert.equal(fs.readFileSync(fenceAllowed,'utf8'),'allowed');assert(!fs.existsSync(fenceDenied));fs.unlinkSync(fenceAllowed);
+ const {guardHostToolCall}=await import('file://'+repo+'/chatbot/packages/host-exec/index.js');
+ const denied=guardHostToolCall({toolName:'write',params:{path:runtime+'/openclaw.json'}},null,{stateRoot:runtime});
+ assert.equal(denied.blockReason,'host_guard_redline_denied');
+ assert.equal(cfg.plugins.entries['kurumi-host-control'].config.exec,undefined);
  const python=cfg.plugins.entries['kurumi-papers'].config.python;
  assert(python.startsWith(runtime+'/venvs/'));
  const py=spawnSync(python,['-B','-c','import sys, babeldoc, pdf2zh_next, pymupdf; print(sys.version.split()[0])'],{encoding:'utf8',timeout:30000});

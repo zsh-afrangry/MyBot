@@ -14,6 +14,7 @@ export class HostAdminStore {
       || fs.realpathSync(stateRoot) !== stateRoot) {
       throw new HostAdminError('host_admin_state_root_invalid');
     }
+    this.stateRoot = stateRoot;
     const directory = path.join(stateRoot, 'state', 'host-admin');
     fs.mkdirSync(directory, {recursive: true, mode: 0o700});
     if (fs.realpathSync(directory) !== directory) {
@@ -134,7 +135,7 @@ export class HostAdminStore {
   finish(proposalId, owner, outcome) {
     return this.transaction(() => {
       const row = this.get(proposalId, owner);
-      if (row.state !== 'executing') throw new HostAdminError('host_admin_already_submitted');
+      if (!['executing', 'scheduled'].includes(row.state)) throw new HostAdminError('host_admin_already_submitted');
       const at = this.now();
       this.db.prepare(
         'UPDATE host_admin_actions SET state=?, updated_at=?, after_state=?, exec_result=?, error=? WHERE id=?'

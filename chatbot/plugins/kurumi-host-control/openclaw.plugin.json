@@ -13,14 +13,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "enabled",
-          "revision",
-          "intervalMs",
-          "timeoutMs",
-          "notifyEnabled",
-          "reads",
-          "publicSearch",
-          "night"
+          "enabled"
         ],
         "properties": {
           "enabled": {
@@ -89,43 +82,41 @@
               }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "revision",
+                "intervalMs",
+                "timeoutMs",
+                "notifyEnabled",
+                "reads",
+                "publicSearch",
+                "night"
+              ]
+            }
+          }
+        ]
       },
       "exec": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "writeBoundary",
+          "mode",
           "workdir",
           "timeoutSeconds"
         ],
         "properties": {
-          "writeBoundary": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "root",
-              "launcher"
-            ],
-            "properties": {
-              "root": {
-                "type": "string",
-                "minLength": 2
-              },
-              "additionalRoots": {
-                "type": "array",
-                "maxItems": 16,
-                "uniqueItems": true,
-                "items": {
-                  "type": "string",
-                  "minLength": 2
-                }
-              },
-              "launcher": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
+          "mode": {
+            "const": "host-guard"
           },
           "workdir": {
             "type": "string",
@@ -135,6 +126,14 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 300
+          },
+          "t3Roots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 64
           }
         }
       },

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 27,
+  "revision": 28,
   "subjects": [
     {
       "qq": "365999865",
@@ -62,7 +62,12 @@
         "logs.read": true,
         "mail.inbox.read": true,
         "mail.inbox.attachment": true,
-        "mail.inbox.manage": true
+        "mail.inbox.manage": true,
+        "host.fs": true,
+        "host.process": true,
+        "host.subagent": true,
+        "host.browser": true,
+        "host.plugin": true
       },
       "mailRecipients": [
         "365999865@qq.com"

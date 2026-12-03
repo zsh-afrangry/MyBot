@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./experimental-plugins": "./experimental-plugins.js",
+    "./runtime-intent": "./runtime-intent.js",
+    "./plugin-apply": "./plugin-apply.js"
   }
 }
