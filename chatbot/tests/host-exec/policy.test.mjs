@@ -242,10 +242,84 @@ test('canonical config unlocks main only and keeps researcher and members explic
   assert.deepEqual(cfg.agents.entries.researcher, source.agents.entries.researcher);
   assert.equal(toolPermission('process'), 'host.exec');
   assert.equal(toolPermission('agents_wait'), 'host.subagent'); assert.equal(toolPermission('agents_list'), 'host.subagent');
+  assert.equal(toolPermission('skills_read'), 'host.fs'); assert.equal(toolPermission('skills_search'), 'host.fs');
+  assert.equal(toolPermission('plugins'), undefined);
   assert.equal(toolPermission('gateway'), undefined); assert.equal(toolPermission('message'), undefined);
   for (const row of access.subjects.filter(row => row.role !== 'owner')) {
     for (const permission of ['host.fs', 'host.process', 'host.subagent', 'host.browser', 'host.plugin']) assert.notEqual(row.permissions[permission], true);
     const member = cfg.agents.entries[`qq-user-${row.qq}`];
-    if (member) for (const tool of ['browser', 'pdf', 'view_image', 'subagents', 'sessions_yield', 'agents_wait', 'agents_list', 'gateway']) assert(member.tools.deny.includes(tool));
+    if (member) for (const tool of ['browser', 'pdf', 'view_image', 'skills_read', 'skills_search', 'subagents', 'sessions_yield', 'agents_wait', 'agents_list', 'gateway']) assert(member.tools.deny.includes(tool));
   }
+});
+
+test('exec allows /dev/null redirections while /dev devices, traversals and native fs on /dev/null remain blocked', t => {
+  const f = fixture(t);
+  for (const command of ['ls /tmp 2>/dev/null', 'echo ok >/dev/null', 'cat </dev/null', "python3 -c 'print(1)' 2>/dev/null"]) {
+    const res = f.guard('exec', {command});
+    assert(!res.block, `${command}: ${res.blockReason}`);
+  }
+  for (const command of ['cat /dev/sda', 'head /dev/mem', 'cat /dev/null/../sda', 'echo ok >/dev/null/file']) {
+    assert.equal(f.guard('exec', {command}).blockReason, 'host_guard_redline_denied', command);
+  }
+  for (const tool of ['read', 'write', 'edit']) {
+    assert.equal(f.guard(tool, {path: '/dev/null'}).blockReason, 'host_guard_redline_denied', `${tool} /dev/null`);
+  }
+});
+
+test('exec handles heredocs and quote-aware substitutions safely without weakening L3', t => {
+  const f = fixture(t);
+  const allowed = [
+    "node <<'NODE'\n// don't break template literals\nconst s = `${1}: \"hi\"`;\nconsole.log(s);\nNODE",
+    "python3 - <<'PY' | head -n 5\nprint(\"don't fail\")\nPY",
+    "cat <<-'EOF'\n\thello 'world'\n\tEOF",
+    "cat <<< 'hello heredoc'",
+    'echo "$(printf \'a)b\')"',
+  ];
+  for (const command of allowed) {
+    const res = f.guard('exec', {command});
+    assert(!res.block, `${command}: ${res.blockReason}`);
+  }
+  for (const command of [
+    "node <<'NODE'\nrequire('fs').readFileSync('/etc/shadow', 'utf8')\nNODE",
+    "python3 <<'PY'\nopen('$HOME/.ssh/id_ed25519').read()\nPY",
+    `node <<'NODE'\nrequire('fs').readFileSync('${path.join(f.stateRoot, 'runtime-env.json')}')\nNODE`,
+  ]) {
+    assert.equal(f.guard('exec', {command}).blockReason, 'host_guard_redline_denied', command);
+  }
+  for (const command of [
+    'cat <<EOF\n$(sudo id)\nEOF',
+    'cat <<EOF\n`sudo id`\nEOF',
+    "cat <<EOF\n'$(sudo id)'\nEOF",
+    "bash <<'EOF'\nsudo id\nEOF",
+    "<<'EOF' bash\nsudo id\nEOF",
+    "bash <<< 'sudo id'",
+    'echo "$(sudo id)"',
+  ]) {
+    assert.equal(f.guard('exec', {command}).blockReason, 'host_guard_sudo_forbidden', command);
+  }
+  assert.equal(f.guard('exec', {command: "sh <<'EOF'\nrm -rf /\nEOF"}).blockReason, 'host_guard_destructive_command');
+  assert.equal(f.guard('exec', {command: "node <<'EOF'\nconsole.log(1)"}).blockReason, 'host_guard_invalid_command');
+});
+
+test('skills_read and skills_search are owner-only (including owner subagents) while plugins remains denied', () => {
+  const cfg = withAccess({}); cfg.channels['kurumi-qq'].accessControl.subjects.push(memberRow());
+  const [owner, member] = cfg.channels['kurumi-qq'].accessControl.subjects;
+  const subCtx = {...hostCtx(owner), sessionKey: 'agent:main:subagent:12345678-abcd-1234-abcd-123456789abc'};
+  for (const toolName of ['skills_read', 'skills_search']) {
+    assert.equal(toolPolicyDecision({toolName}, hostCtx(owner), cfg), undefined);
+    assert.equal(toolPolicyDecision({toolName}, subCtx, cfg), undefined);
+    assert(toolPolicyDecision({toolName}, hostCtx(member), cfg)?.block);
+  }
+  assert.equal(toolPolicyDecision({toolName: 'plugins', params: {action: 'list'}}, hostCtx(owner), cfg).blockReason, 'unmapped_tool');
+  assert.equal(toolPolicyDecision({toolName: 'plugins', params: {action: 'list'}}, hostCtx(member), cfg).blockReason, 'unmapped_tool');
+});
+
+test('guardHostToolCall reuses precomputed redlineList for multi-token exec commands', t => {
+  const f = fixture(t);
+  const parts = Array.from({length: 100}, (_, i) => `echo /tmp/item-${i}`).join('; ');
+  const t0 = performance.now();
+  const res = f.guard('exec', {command: parts});
+  const elapsedMs = performance.now() - t0;
+  assert(!res.block, res.blockReason);
+  assert(elapsedMs < 1000, `unexpectedly slow guard time: ${elapsedMs}ms`);
 });

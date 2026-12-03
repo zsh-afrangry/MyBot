@@ -132,17 +132,19 @@ export function buildRedlineSet(cfg, stateRoot, {allowSubpaths = []} = {}) {
   return [...result].sort();
 }
 
-function checkRedlines(target, redlineList, allowSubpaths = []) {
+function checkRedlines(target, redlineList, allowSubpaths = [], allowExactPaths = []) {
+  if (allowExactPaths.includes(target)) return;
   if (target.split(path.sep).some(isRedlineFilename)
     || redlineList.some(root => underRedline(target, root) && !allowSubpaths.some(allowed =>
       allowed !== root && underRedline(allowed, root) && inside(target, allowed)))) failPath('files_redline_denied');
 }
 
-export function assertHostRedline(rawPath, {homeDir, stateRoot, t3Roots = [], allowSubpaths = []} = {}) {
+export function assertHostRedline(rawPath, {homeDir, stateRoot, t3Roots = [], allowSubpaths = [], allowExactPaths = [], redlineList} = {}) {
   absolutePath(rawPath);
-  const redlines = buildRedlineSet({homeDir, t3Roots}, stateRoot);
+  const redlines = redlineList ?? buildRedlineSet({homeDir, t3Roots}, stateRoot);
   const allowed = allowSubpaths.map(value => absolutePath(value));
-  inspectPath(rawPath, target => checkRedlines(target, redlines, allowed));
+  const exact = allowExactPaths.map(value => absolutePath(value));
+  inspectPath(rawPath, target => checkRedlines(target, redlines, allowed, exact));
 }
 
 export function resolveSafeUserPath(rawPath, cfg, redlineList, {forWrite = false, allowRootItself = true} = {}) {

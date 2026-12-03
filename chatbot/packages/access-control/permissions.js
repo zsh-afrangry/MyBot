@@ -21,6 +21,7 @@ export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_
 const DIRECT = {
   read: 'host.fs', write: 'host.fs', edit: 'host.fs', apply_patch: 'host.fs',
   ls: 'host.fs', find: 'host.fs', grep: 'host.fs', pdf: 'host.fs', view_image: 'host.fs',
+  skills_read: 'host.fs', skills_search: 'host.fs',
   process: 'host.exec', sessions_spawn: 'host.subagent', sessions_yield: 'host.subagent',
   subagents: 'host.subagent', agents_wait: 'host.subagent', agents_list: 'host.subagent', browser: 'host.browser',
   office_read: 'documents.read',

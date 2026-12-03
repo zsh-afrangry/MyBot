@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {assertHostRedline, HostPathError} from '../host-paths/index.js';
+import {assertHostRedline, buildRedlineSet, HostPathError} from '../host-paths/index.js';
 
 const fail = code => { throw Object.assign(Error(code), {code}); };
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
@@ -20,10 +20,97 @@ const shells = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh']);
 const envKeys = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TMP', 'TEMP',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
 
+function findCommandSubstitutionEnd(source, openParenIndex) {
+  let depth = 1, pos = openParenIndex + 1, innerQuote = null;
+  for (; pos < source.length && depth > 0; pos++) {
+    const ch = source[pos];
+    if (innerQuote === "'") {
+      if (ch === "'") innerQuote = null;
+      continue;
+    }
+    if (ch === '\\') { pos++; continue; }
+    if (innerQuote === '"') {
+      if (ch === '"') { innerQuote = null; continue; }
+      if (ch === '$' && source[pos + 1] === '(') pos = findCommandSubstitutionEnd(source, pos + 1);
+      continue;
+    }
+    if (ch === '"' || ch === "'") { innerQuote = ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+  }
+  if (depth !== 0) fail('host_guard_invalid_command');
+  return pos - 1;
+}
+
+function findBacktickEnd(source, openTickIndex) {
+  for (let pos = openTickIndex + 1; pos < source.length; pos++) {
+    if (source[pos] === '\\') { pos++; continue; }
+    if (source[pos] === '`') return pos;
+  }
+  fail('host_guard_invalid_command');
+}
+
+function parseHeredocHeader(source, index) {
+  let pos = index + 2, stripTabs = false;
+  if (source[pos] === '-') { stripTabs = true; pos++; }
+  while (pos < source.length && (source[pos] === ' ' || source[pos] === '\t')) pos++;
+  let delimiter = '', delimQuoted = false, quoteChar = null, hasToken = false;
+  while (pos < source.length) {
+    const ch = source[pos];
+    if (quoteChar) {
+      if (quoteChar !== "'" && ch === '\\' && pos + 1 < source.length) {
+        if (source[pos + 1] === '\n') pos += 2;
+        else { delimiter += source[pos + 1]; pos += 2; }
+        continue;
+      }
+      if (ch === quoteChar) { quoteChar = null; pos++; continue; }
+      delimiter += ch; pos++; continue;
+    }
+    if (/[\s;|&()<>]/u.test(ch)) break;
+    hasToken = true;
+    if (ch === "'" || ch === '"') { delimQuoted = true; quoteChar = ch; pos++; continue; }
+    if (ch === '\\') {
+      delimQuoted = true;
+      if (pos + 1 < source.length && source[pos + 1] !== '\n') delimiter += source[++pos];
+      pos++;
+      continue;
+    }
+    delimiter += ch; pos++;
+  }
+  if (quoteChar || !hasToken) fail('host_guard_invalid_command');
+  return {spec: {delimiter, quoted: delimQuoted, stripTabs}, nextIndex: pos - 1};
+}
+
+function consumeHeredocBodies(source, newlineIndex, pendingHeredocs, tokens) {
+  let cursor = newlineIndex + 1;
+  for (const spec of pendingHeredocs) {
+    const lines = [];
+    let closed = false;
+    while (cursor <= source.length) {
+      const nextNl = source.indexOf('\n', cursor);
+      const rawLine = nextNl < 0 ? source.slice(cursor) : source.slice(cursor, nextNl);
+      const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      const comparable = spec.stripTabs ? cleanLine.replace(/^\t+/u, '') : cleanLine;
+      if (comparable === spec.delimiter) {
+        closed = true;
+        cursor = nextNl < 0 ? source.length + 1 : nextNl + 1;
+        break;
+      }
+      if (nextNl < 0) break;
+      lines.push(cleanLine);
+      cursor = nextNl + 1;
+    }
+    if (!closed) fail('host_guard_invalid_command');
+    tokens[spec.tokenIndex] = {heredoc: lines.join('\n'), quoted: spec.quoted};
+  }
+  pendingHeredocs.length = 0;
+  return cursor - 1;
+}
+
 // Keep quoted words intact; comments are discarded only at a shell word boundary.
-// Command substitutions are inspected recursively even inside double quotes.
+// Command substitutions and heredocs are inspected rather than mis-tokenized by outer quotes.
 function shellTokens(source) {
-  const tokens = [];
+  const tokens = [], pendingHeredocs = [];
   let value = '', started = false, quoted = null;
   const flush = () => { if (started) tokens.push({word: value}); value = ''; started = false; };
   for (let i = 0; i < source.length; i++) {
@@ -31,23 +118,54 @@ function shellTokens(source) {
     if (ch === '\\' && quoted !== "'") { started = true; if (source[i + 1] !== '\n') value += source[++i] ?? ''; else i++; continue; }
     if ((ch === '"' || ch === "'") && (!quoted || quoted === ch)) { quoted = quoted ? null : ch; started = true; continue; }
     if (quoted !== "'" && ch === '$' && source[i + 1] === '(') {
-      let depth = 1, end = i + 2;
-      for (; end < source.length && depth; end++) { if (source[end] === '(') depth++; if (source[end] === ')') depth--; }
-      if (depth) fail('host_guard_invalid_command');
-      tokens.push({subcommand: source.slice(i + 2, end - 1)}); i = end - 1; started = true; continue;
+      const end = findCommandSubstitutionEnd(source, i + 1);
+      tokens.push({subcommand: source.slice(i + 2, end)}); i = end; started = true; continue;
     }
     if (quoted !== "'" && ch === '`') {
-      const end = source.indexOf('`', i + 1);
-      if (end < 0) fail('host_guard_invalid_command');
+      const end = findBacktickEnd(source, i);
       tokens.push({subcommand: source.slice(i + 1, end)}); i = end; started = true; continue;
     }
-    if (!quoted && ch === '#' && !started) { while (i < source.length && source[i] !== '\n') i++; flush(); tokens.push({op: ';'}); continue; }
-    if (!quoted && /\s/u.test(ch)) { flush(); if (ch === '\n') tokens.push({op: ';'}); continue; }
+    if (!quoted && ch === '#' && !started) { while (i < source.length && source[i] !== '\n') i++; i--; continue; }
+    if (!quoted && ch === '<' && source[i + 1] === '<') {
+      flush();
+      if (source[i + 2] === '<') { tokens.push({op: '<<<'}); i += 2; continue; }
+      const {spec, nextIndex} = parseHeredocHeader(source, i);
+      const tokenIndex = tokens.push({heredoc: '', quoted: spec.quoted}) - 1;
+      pendingHeredocs.push({...spec, tokenIndex});
+      i = nextIndex;
+      continue;
+    }
+    if (!quoted && /\s/u.test(ch)) {
+      flush();
+      if (ch === '\n') {
+        if (pendingHeredocs.length) i = consumeHeredocBodies(source, i, pendingHeredocs, tokens);
+        tokens.push({op: ';'});
+      }
+      continue;
+    }
     if (!quoted && /[;|&()<>]/u.test(ch)) { flush(); tokens.push({op: ch}); continue; }
     started = true; value += ch;
   }
-  if (quoted) fail('host_guard_invalid_command');
+  if (quoted || pendingHeredocs.length) fail('host_guard_invalid_command');
   flush(); return tokens;
+}
+
+function scanHeredocSubstitutions(body, workdir, options, depth) {
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '$' && body[i + 1] === '(') {
+      const end = findCommandSubstitutionEnd(body, i + 1);
+      checkCommand(body.slice(i + 2, end), workdir, options, depth + 1);
+      i = end;
+      continue;
+    }
+    if (ch === '`') {
+      const end = findBacktickEnd(body, i);
+      checkCommand(body.slice(i + 1, end), workdir, options, depth + 1);
+      i = end;
+    }
+  }
 }
 
 function resolvedPath(value, base, homeDir) {
@@ -57,27 +175,50 @@ function resolvedPath(value, base, homeDir) {
   return path.isAbsolute(value) ? value : base + path.sep + value;
 }
 
+function scanLiteralPaths(text, workdir, options, {includeWhole = true} = {}) {
+  const expanded = text.replace(/\$(?:\{(HOME|PWD)\}|(HOME|PWD)\b)/gu,
+    (_match, braced, bare) => (braced ?? bare) === 'HOME' ? options.homeDir : workdir);
+  const candidates = includeWhole ? [expanded] : [];
+  for (const match of expanded.matchAll(/(?:~\/|\.{1,2}\/|\/)[^\s'"`;$|&()<>{}\[\],]+/gu)) candidates.push(match[0]);
+  for (const raw of candidates) {
+    const value = raw.replace(/^[^=\s]+=(?=[~/.])/u, '');
+    if (value && !value.includes('\n') && !value.includes('\0')) {
+      assertHostRedline(resolvedPath(value, workdir, options.homeDir), options);
+    }
+  }
+}
+
+function checkHeredocs(heredocs, commandName, workdir, options, depth) {
+  for (const item of heredocs) {
+    for (const line of item.heredoc.split('\n')) {
+      if (line) scanLiteralPaths(line, workdir, options, {includeWhole: false});
+    }
+    if (!item.quoted) scanHeredocSubstitutions(item.heredoc, workdir, options, depth);
+    if (shells.has(commandName)) checkCommand(item.heredoc, workdir, options, depth + 1);
+  }
+}
+
 function checkCommand(command, workdir, options, depth = 0) {
   if (depth > 16) fail('host_guard_invalid_command');
   const tokens = shellTokens(command);
-  let atCommand = true, current = [], redirect = false, wrapper, operand;
+  let atCommand = true, current = [], redirect = false, hereString = false, wrapper, operand, commandHeredocs = [];
   for (const token of tokens) {
+    if (token.heredoc !== undefined) { commandHeredocs.push(token); continue; }
     if (token.subcommand !== undefined) { checkCommand(token.subcommand, workdir, options, depth + 1); continue; }
     if (token.op) {
-      if (['<', '>'].includes(token.op)) { redirect = true; continue; }
-      atCommand = true; current = []; redirect = false; wrapper = operand = undefined; continue;
+      if (token.op === '<<<') { redirect = true; hereString = true; continue; }
+      if (['<', '>'].includes(token.op)) { redirect = true; hereString = false; continue; }
+      checkHeredocs(commandHeredocs, current[0], workdir, options, depth);
+      commandHeredocs = [];
+      atCommand = true; current = []; redirect = false; hereString = false; wrapper = operand = undefined; continue;
     }
     const word = token.word;
     // Scan literal paths in argv and interpreter snippets, including relative symlink ancestors.
-    const expanded = word.replace(/\$(?:\{(HOME|PWD)\}|(HOME|PWD)\b)/gu,
-      (_match, braced, bare) => (braced ?? bare) === 'HOME' ? options.homeDir : workdir);
-    for (const candidate of [expanded, ...expanded.matchAll(/(?:~\/|\.{1,2}\/|\/)[^\s'"`;$|&()<>{}\[\],]+/gu)].map(x => typeof x === 'string' ? x : x[0])) {
-      const value = candidate.replace(/^[^=\s]+=(?=[~/.])/u, '');
-      if (value && !value.includes('\n') && !value.includes('\0')) {
-        assertHostRedline(resolvedPath(value, workdir, options.homeDir), options);
-      }
+    scanLiteralPaths(word, workdir, options);
+    if (redirect) {
+      if (hereString && shells.has(current[0])) checkCommand(word, workdir, options, depth + 1);
+      redirect = false; hereString = false; continue;
     }
-    if (redirect) { redirect = false; continue; }
     if (atCommand && operand) {
       if (operand === 'split') checkCommand(word, workdir, options, depth + 1);
       operand = undefined; continue;
@@ -107,6 +248,7 @@ function checkCommand(command, workdir, options, depth = 0) {
     }
     if (current[0] === 'dd' && /^of=\/dev(?:\/|$)/u.test(word)) fail('host_guard_destructive_command');
   }
+  checkHeredocs(commandHeredocs, current[0], workdir, options, depth);
 }
 
 function guardExec(params, config, options) {
@@ -123,7 +265,7 @@ function guardExec(params, config, options) {
   const workdir = resolvedPath(params.workdir ?? config.workdir, config.workdir, options.homeDir);
   assertHostRedline(workdir, options);
   if (!fs.statSync(workdir).isDirectory()) fail('host_guard_invalid_workdir');
-  checkCommand(params.command, workdir, options);
+  checkCommand(params.command, workdir, {...options, allowExactPaths: ['/dev/null']});
   // Filter the outer execution environment dynamically in bash: preserve user tooling and proxies
   // that are actually set, while dropping credentials and startup injection variables.
   const casePattern = [...envKeys, 'NVM_*', 'CONDA_*', 'LC_*'].join('|');
@@ -138,9 +280,11 @@ function guardExec(params, config, options) {
 }
 
 export function guardHostToolCall(event, execConfig, {stateRoot, workspaceDir, homeDir, hostPaths = {}} = {}) {
-  const options = {stateRoot, homeDir: homeDir ?? hostPaths.homeDir ?? os.homedir(),
-    t3Roots: [...(hostPaths.t3Roots ?? []), ...(execConfig?.t3Roots ?? [])], allowSubpaths: []};
+  const resolvedHomeDir = homeDir ?? hostPaths.homeDir ?? os.homedir();
+  const t3Roots = [...(hostPaths.t3Roots ?? []), ...(execConfig?.t3Roots ?? [])];
+  const options = {stateRoot, homeDir: resolvedHomeDir, t3Roots, allowSubpaths: []};
   try {
+    options.redlineList = buildRedlineSet({homeDir: resolvedHomeDir, t3Roots}, stateRoot);
     if (event.toolName === 'exec') return guardExec(event.params, execConfig, options);
     if (event.toolName === 'process') {
       // Process input can continue an interactive shell created by guarded exec.
@@ -151,7 +295,8 @@ export function guardHostToolCall(event, execConfig, {stateRoot, workspaceDir, h
         if (params.hex.some(value => typeof value !== 'string' || !/^[a-f0-9]{2}$/iu.test(value))) fail('host_guard_invalid_parameters');
         inputs.push(Buffer.from(params.hex.join(''), 'hex').toString('utf8'));
       }
-      for (const input of inputs) checkCommand(input, execConfig?.workdir ?? options.homeDir, options);
+      const processOptions = {...options, allowExactPaths: ['/dev/null']};
+      for (const input of inputs) checkCommand(input, execConfig?.workdir ?? options.homeDir, processOptions);
       return;
     }
     if (!['read', 'write', 'edit', 'apply_patch'].includes(event.toolName)) return;
