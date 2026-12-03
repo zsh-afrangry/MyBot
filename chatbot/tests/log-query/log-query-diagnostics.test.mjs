@@ -119,19 +119,16 @@ test('bounded diagnostic generations retain one private queryable predecessor', 
  assert.throws(()=>createTraceSink(file,{maxBytes:-1}),/maxBytes/);
 });
 
-test('trace queries include both generations of access, paper and DeepSeek events', t => {
+test('trace queries include both generations of access and paper events', t => {
   const runtimeRoot = fixture(t);
   const papersRoot = path.join(runtimeRoot, 'managed-pdfs');
-  const webTrace = path.join(runtimeRoot, 'provider', 'search.jsonl');
   fs.writeFileSync(path.join(runtimeRoot, 'openclaw.json'), JSON.stringify({plugins: {entries: {
     'kurumi-papers': {config: {root: papersRoot}},
-    'kurumi-web-deepseek': {config: {traceFile: webTrace}},
   }}}));
 
   for (const [source, file] of [
     ['access-control', path.join(runtimeRoot, 'channel', 'access-events.jsonl')],
     ['papers', path.join(papersRoot, 'events.jsonl')],
-    ['web-deepseek', webTrace],
   ]) {
     const sink = createTraceSink(file, {maxBytes: 1});
     sink.emit({source, kind: 'fixture.trace', at, correlation: {runId: 'previous'}});

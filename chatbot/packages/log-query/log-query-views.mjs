@@ -308,8 +308,6 @@ export function formatEvent(eventValue, {full = false} = {}) {
   const data = eventValue.data;
   const body = eventValue.source === 'access-control'
     ? [data.tool, data.permission, data.decision, data.code].filter(Boolean).join(' ')
-    : eventValue.source === 'web-deepseek'
-    ? [data.tool, data.status, data.code, data.httpStatus, data.resultCount ?? data.chars, `${data.durationMs}ms`].filter((value) => value !== undefined && value !== null && value !== '').join(' ')
     : MARKERS.has(eventValue.kind) ? markerText(eventValue)
     : data.snapshotOfCurrentState ? JSON.stringify(data)
     : data.text ?? data.textPreview ?? data.content ?? data.message ?? data.tool ?? data.result ?? '';

@@ -1,6 +1,6 @@
 # 开发指引（本仓库）
 
-本文件是 `/home/afrangry/kurumi-fusion` 开发侧的指令入口，只写约束：目录分工、保护范围、验证方式、授权边界、文档管理规范和长任务开发流程。
+本文件是 `/home/afrangry/kurumi-fusion` 开发侧的指令入口，只写约束：目录分工、保护范围、验证方式、授权边界、文档管理规范、编码委托和长任务开发流程。
 
 阅读路径：本文件 → [docs/README.md](docs/README.md)（文档索引和各需求的状态）→ 任务涉及的编号文档。配置同步规则见 [config/README.md](config/README.md)。文档描述与代码或 `config/` 不一致时以后者为准，并在同一次改动里修正文档。
 
@@ -163,6 +163,13 @@
 
 - 主人运行期提示词在 `scripts/fusion/templates/AGENTS.md`，`{{PERSONA_INTRO}}` 由 `config/persona.json` 的 `agentsIntro` 替换；领域操作细则归 `skills/kurumi-*/SKILL.md`，仅投影到主人 workspace。成员使用 `scripts/fusion/templates/MEMBER_AGENTS.md`，只接收各自四份人格文件。来源与同步规则见[配置契约](config/README.md#人格投影契约)，只改仓库来源，不改运行副本。
 - `researcher` 的提示词在它的私有工作区里，不在本仓库维护。
+
+## 编码委托（Codex CLI）
+
+本仓库涉及中等及以上代码实现、重构或测试编写时，开发助手默认承担方案设计、任务拆解与独立验收，通过全局技能 `codex-delegation`（`~/.agents/skills/codex-delegation/SKILL.md`）委托本地 Codex CLI 在隔离 worktree 中执行编码与离线测试；极小改动（如少量文档/配置修正）可直接处理。
+
+- 派发前须先与主人对齐方案并取得确认（长任务按“长任务开发流程”完成规划与任务书）；调用流程、worktree 隔离、并发重试与返工上限直接遵循该技能，不在此复述。
+- Codex 仅操作隔离 worktree 内的仓库代码与离线测试，不写入 `/home/afrangry/.openclaw-fusion`，不执行配置同步、服务启停、真实外发或远端写入；本仓库的同步、验收、合入与授权边界仍由开发助手按本文件执行。
 
 ## 长任务开发流程
 

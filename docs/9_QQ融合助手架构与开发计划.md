@@ -241,7 +241,6 @@ kurumi-stack stop && kurumi-stack start   # 需要 sudo 密码
 | 适配器 | `node --test chatbot/tests/domain-adapters/*.test.mjs` |
 | 权限 | `node --test chatbot/tests/access-control/*.test.mjs` |
 | 编码委托 | `node --test chatbot/tests/coding/*.test.mjs` |
-| 检索提供方 | `node --test chatbot/tests/web-deepseek/*.test.mjs` |
 | E7 | `npm --prefix chatbot/plugins/kurumi-e7 run build`；`node --test chatbot/tests/e7/*.test.mjs` |
 | 人格与记忆 | `node --test chatbot/tests/persona/*.test.mjs chatbot/tests/memory/*.test.mjs` |
 | KnowledgeMap 桥接 | `node --test chatbot/tests/knowledgemap/*.test.mjs` |

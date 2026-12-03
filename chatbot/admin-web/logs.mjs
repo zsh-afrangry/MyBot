@@ -8,7 +8,7 @@ export const logSources = [
   ['access-control', '访问控制'], ['trace-events', '业务链路'],
   ['personal-reminders', '个人提醒'], ['personal-reminder-list', '待办播报'],
   ['kurumi-memory', '记忆'], ['e7', '第七史诗'], ['papers', '论文'],
-  ['web-deepseek', 'DeepSeek 检索'], ['knowledgemap', 'KnowledgeMap'], ['proactive', '主动唤醒'],
+  ['knowledgemap', 'KnowledgeMap'], ['proactive', '主动唤醒'],
 ];
 const names = logSources.map(([key]) => key);
 const PAGE = 45;

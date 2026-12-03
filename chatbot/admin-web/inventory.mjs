@@ -20,7 +20,7 @@ const groups = [
     ['shared', '共享事项、账单与天气', [23], ['personal-reminder-list', 'kurumi-knowledgemap']],
     ['mail', '邮件与受管附件', [20], ['kurumi-mail'], 'tasks/mail'],
     ['papers', '论文阅读与翻译', [22], ['kurumi-research', 'kurumi-papers'], 'tasks/papers'],
-    ['search', '网页检索与抓取', [8], ['tavily', 'kurumi-web-deepseek']],
+    ['search', '网页检索与抓取', [8], ['tavily']],
     ['e7', '第七史诗数据', [27], ['kurumi-e7']],
     ['flights', '航班查询与提醒', [30], []],
     ['media', '媒体渠道接入', [31], []],
