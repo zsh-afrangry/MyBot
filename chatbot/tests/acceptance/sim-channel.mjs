@@ -113,6 +113,7 @@ export function buildSimConfig({repo = SIM_REPO, sandboxRoot, prodRoot = DEFAULT
     config.models.providers = {mock: {baseUrl: mockModel, apiKey: 'mock-key', api: 'openai-completions',
       models: [{id: 'mock-chat', name: 'Mock Chat', reasoning: false, input: ['text', 'image'], contextWindow: 128000, maxTokens: 4096}]}};
     config.agents.defaults.model = {primary: 'mock/mock-chat'};
+    delete config.agents.defaults.models;
     config.agents.defaults.subagents = {...config.agents.defaults.subagents, model: 'mock/mock-chat'};
     for (const agent of Object.values(config.agents.entries)) {
       agent.model = {primary: 'mock/mock-chat'};
