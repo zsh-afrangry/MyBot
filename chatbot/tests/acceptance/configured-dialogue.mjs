@@ -1,7 +1,7 @@
 // Helpers for isolated conversations. Credentials and tool payloads stay in memory.
 import fs from 'node:fs';
 import path from 'node:path';
-import {applyPersonaFile, personaFiles} from '../../../scripts/fusion/lib/persona-workspaces.mjs';
+import {applyPersonaFile, ownerWorkspaceSkills, personaFiles} from '../../../scripts/fusion/lib/persona-workspaces.mjs';
 
 export function configuredModel(repo) {
   const config = JSON.parse(fs.readFileSync(path.join(repo, 'config/runtime.config.json'), 'utf8'));
@@ -43,7 +43,10 @@ export function syntheticPersona({repo, root, config, policy, userFile}) {
     agentsIntro: '你正在协助合成测试用户。'}));
   put(path.join(source, 'config/access-control.json'), JSON.stringify(policy));
   put(path.join(source, 'config/runtime.config.json'), JSON.stringify(config));
-  for (const file of [roleFile, 'scripts/fusion/templates/AGENTS.md']) put(path.join(source, file), fs.readFileSync(path.join(repo, file)));
+  for (const file of [roleFile, 'scripts/fusion/templates/AGENTS.md', 'scripts/fusion/templates/MEMBER_AGENTS.md']) {
+    put(path.join(source, file), fs.readFileSync(path.join(repo, file)));
+  }
+  for (const [name, text] of ownerWorkspaceSkills(repo)) put(path.join(source, 'skills', name, 'SKILL.md'), text);
   for (const [file, text] of personaFiles(source, root).files) applyPersonaFile(file, text);
 }
 

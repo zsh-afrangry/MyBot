@@ -2,7 +2,7 @@
 
 配置规则与同步操作手册：维护现行配置来源和部署契约。具体业务的实现范围见[文档索引](../docs/README.md)里对应的领域文档。
 
-仓库保存配置意图，运行目录保存实际配置与私密状态。按[来源与目录](#目录分工) → [受管键与删除语义](#仓库全权管理-vs-宿主自行维护) → [同步命令](#同步契约) → [生效条件](#改配置的正确姿势)阅读。同步源码为`sync-config.mjs`和`sync-persona.mjs`，文中的历史迁移时点不构成新的执行授权。
+仓库保存配置意图，运行目录保存实际配置与私密状态。按[来源与目录](#目录分工) → [受管键与删除语义](#仓库全权管理-vs-宿主自行维护) → [同步命令](#同步契约) → [生效条件](#改配置的正确姿势)阅读。同步源码为 `sync-config.mjs` 和 `sync-persona.mjs`。
 
 ## 目录分工
 
@@ -14,11 +14,12 @@
 | `config/persona.json` | 当前角色声明（共享角色卡、按可信角色选择的关系素材、身份名、AGENTS 替换） | ✅ |
 | `config/plugins.package.json` + `config/plugins.package-lock.json` | 第三方插件清单与锁文件 | ✅ |
 | `roles/` | 角色卡（人格来源） | ✅ |
+| `skills/kurumi-*/SKILL.md` | 主人按需领域操作技能；随人格同步投影 | ✅ |
 | `scripts/fusion/` | 部署、配置同步、备份与恢复 | ✅ |
-| `docs/` | 运维与历史说明 | ✅ |
+| `docs/` | 当前需求与业务说明 | ✅ |
 | `.openclaw-fusion/runtime-env.json` | **凭据平面**：API Key、网关 token、代理 | ❌ 仅私有备份 |
 | `.openclaw-fusion/{http,ws}-token` | SnowLuma 会话令牌 | ❌ 仅私有备份 |
-| `.openclaw-fusion/workspace/` | **人格/规则文件与 `MEMORY.md` 说明文件**、`SOUL.md`、`IDENTITY.md`、`AGENTS.md`、`USER.md` | ❌ 仅私有备份 |
+| `.openclaw-fusion/workspace/` | 四份受管人格文件、`MEMORY.md` 说明文件与主人专用 `skills/kurumi-*`；其他技能由用户维护 | ❌ 仅私有备份 |
 | `.openclaw-fusion/workspace/.kurumi-memory/state.sqlite` | 主人连续性记忆唯一事实：长期事实、7天（可配置1–30天）近期摘要、来源、版本与遗忘屏障 | ❌ 仅私有备份；由备份脚本做 SQLite 一致快照 |
 | `.openclaw-fusion/users/<QQ>/workspace/` | 成员独立 Agent 的四份受管人格/规则文件及个人会话环境，不复制主人记忆/资料 | ❌ 仅私有备份 |
 | `.openclaw-fusion/state/` | 一次性提醒、天气缓存、Profile/行程；共享列表的设置/投递账本及冻结旧事项（SQLite） | ❌ 仅私有备份 |
@@ -27,7 +28,8 @@
 | `.openclaw-fusion/channel/` | 频道账本、贴纸目录、发送回执 | ❌ 仅私有备份 |
 | `.openclaw-fusion/agents/` | 各 Agent 的原生会话 SQLite、保留的历史 JSONL 等资料；读取归属见文档25 | ❌ 仅私有备份 |
 | `.openclaw-fusion/research-workspace/`、`research-cache/` | 后台研究的隔离工作区与可重建缓存（旧代码工作区/检查夹具已退役） | ❌ 仅私有备份 |
-| `.openclaw-fusion/tools/node-addon-system-linux-x64/` | 固定版本/树指纹的Fusion自有执行隔离原生包，含许可证；由`install-exec-fence.mjs`导入，两个launcher引用须对齐 | ❌ 私有工件备份；不依赖DSH安装生命周期 |
+| `.openclaw-fusion/experimental-plugins.json` | 经确认的实验插件留存槽，与仓库插件意图合并，不能覆盖同名受管插件 | ❌ 私有运行状态 |
+| `.openclaw-fusion/last-known-good.json` | 实验插件变更前的配置与留存槽回滚快照；机制见[文档37](../docs/37_编码委托扩展与受控电脑管理.md#实验插件与回滚) | ❌ 私有备份 |
 | `.openclaw-fusion/plugins/` | 受控第三方插件安装（由仓库锁文件重建） | ❌ 可重建 |
 | `.openclaw-fusion/paper-credentials.json` | 论文翻译凭据，0600；默认DeepSeek官方的`DEEPSEEK_API_KEY`，显式GPT选用014 → 030 → 040独立池；按本次厂商选取 | ❌ 仅私有备份 |
 | `.openclaw-fusion/documents/` | 受管 PDF、任务/产物记录、论文链路事件及模型/字体/译文缓存 | ❌ 仅私有备份；缓存可重建 |
@@ -53,16 +55,15 @@
 ## 主模型与人格切换
 
 - 主模型由 `runtime.config.json` 的 `models` 与 `agents.defaults.model` 管理；当前为官方 `deepseek/deepseek-flash`，直连 `https://api.deepseek.com` 的 OpenAI兼容 Chat Completions，声明text/image输入。主聊天不经过DSH或NAICCC，未单独指定模型的后台agent继承默认值；继承配置不等于每个后台任务均已重验。
-- 只配置了这一个模型，没有备用模型：DeepSeek 不可用时助手整体不可用。要加备用模型，在 `agents.defaults.model` 下配置回退链，键名先对照当前 OpenClaw 版本的文档核对；会话里用 `/model` 固定了模型的，不走默认回退链。
+- 主聊天没有备用模型；`agents.defaults.subagents` 与 main 的 `subagents` 配置独立的 `cortex/gpt-6.1-sol`、`thinking: "max"`，只用于强模型子代理，不构成主聊天回退。要加主模型回退链须单独配置并验证；会话用 `/model` 固定模型时不走默认回退链。
 - 换模型或加备用模型不改变任何工具权限。改完先验证普通 QQ 文本，再验证受影响的业务工具；异常时改回上一个可用模型，不删业务数据库、不放宽工具权限。验证故障回退时用可回滚的临时 provider 或临时错误 Key，不拿生产密钥制造故障。
-- 人格只从 `persona.json`、`roles/`和受管模板投影，使用 `sync-persona.mjs --diff` → `--apply`。当前角色及本人/成员关系、记忆与 `/new` 的业务规则由[文档25](../docs/25_人格、记忆与会话连续性.md)维护；不将角色名当作权限依据。
-- 旧一次性人格/provider迁移脚本与运行根中的迁移副本已退役；日常使用下文的配置与人格同步入口。
+- 人格与主人技能从 `persona.json`、`roles/`、受管模板和 `skills/kurumi-*` 投影，使用 `sync-persona.mjs --diff` → `--apply`。当前角色及本人/成员关系、记忆与 `/new` 的业务规则由[文档25](../docs/25_人格、记忆与会话连续性.md)维护；不将角色名当作权限依据。
 
 ## 仓库全权管理 vs 宿主自行维护
 
 `runtime.config.json` 顶部的 `_managed` 列出**仓库全权拥有**的顶层键
 （当前：`agents`、`bindings`、`channels`、`commands`、`discovery`、`gateway`、`logging`、
-`models`、`plugins`、`secrets`、`session`、`skills`、`tools`）。语义是：
+`models`、`plugins`、`secrets`、`session`、`skills`、`tools`、`browser`）。语义是：
 
 - **`_managed` 里的键：整棵子树由仓库替换**。所以从仓库删掉一个插件条目、一个模型 provider
   或一段工具策略，`--apply` 会**真的删掉**它；`--check` 也会把"运行态里还有、仓库里已删"
@@ -74,9 +75,9 @@
 
 `tools.codeMode=false`显式维持现有业务工具调用模式。Code Mode 可能把业务工具包装为JavaScript `exec/wait`，与本项目将`exec`绑定宿主命令权限/目录约束的策略冲突。启用前须独立验证宿主权威`toolKind/toolInputKind`、内层工具授权与执行器边界。配置依据见[官方说明](https://docs.openclaw.ai/tools/code-mode/configuration)。
 
-`sync-config.mjs` 是唯一的运行配置同步入口。它先校验 `access-control.json`，编译 `channels.kurumi-qq.accessControl`、ownerId、主人命令名单、天气 scheduledOwnerId、邮件 allowedRecipients 以及成员 Agent/binding，再按受管键同步；这几项不在 `runtime.config.json` 重复编辑。配置原子替换，错误策略不写入；更换既有 owner QQ 要显式迁移个人数据，不能直接改表。完整权限、资源归属与登记步骤见[文档24](../docs/24_统一身份与权限管理.md)。
+`sync-config.mjs` 是运行配置同步入口；确认后的实验插件变更由文档37的受控通道调用同一意图合并逻辑。它先校验 `access-control.json`，编译 `channels.kurumi-qq.accessControl`、ownerId、主人命令名单、天气 scheduledOwnerId、邮件 allowedRecipients 以及成员 Agent/binding，再按受管键同步；这几项不在 `runtime.config.json` 重复编辑。配置原子替换，错误策略不写入；更换既有 owner QQ 要显式迁移个人数据，不能直接改表。完整权限、资源归属与登记步骤见[文档24](../docs/24_统一身份与权限管理.md)。
 
-主人普通文件管理复用`plugins.entries.kurumi-host-control.config.exec`：`writeBoundary.root`保留试点及运行临时目录，可选`additionalRoots`登记具体批准的资料目录。模型参数不能添加根，旧配置无此字段时保持单根；`sync-persona.mjs`从同一配置向主人AGENTS投影默认workdir及可写根，成员不接收这些目录。新增根须取得具体范围决定后再同步配置/人格并重启Fusion；普通文件与受管资料、覆盖/删除及实际执行边界见[文档28](../docs/28_本机编码工具委托与实验任务.md#主人原生exec)。
+`sync-config.mjs` 将运行根 `experimental-plugins.json` 的已确认条目合并到插件 allow/load/entries，仅向 main 增加声明的工具准入；同名受管插件碰撞或非法留存槽拒绝同步。普通主机操作配置为 `kurumi-host-control.config.exec` 的 `mode=host-guard`、`workdir` 与 `timeoutSeconds`，路径策略使用同插件 `hostPaths`；边界与回滚见[文档37](../docs/37_编码委托扩展与受控电脑管理.md)。人格同步从相同配置向主人 AGENTS 投影目录与超时，成员不接收。
 
 ### 只读核对
 
@@ -95,13 +96,13 @@ node scripts/fusion/sync-config.mjs --apply
 node scripts/fusion/sync-persona.mjs --apply
 ```
 
-以上写入命令按本次已授权变更选择。运行配置需重启生效；仅四份人格文件由当前固定宿主下一回合加载。成员登记/撤权还需遵循文档24的工作区顺序；不手改运行副本。
+以上写入命令按本次已授权变更选择。运行配置需重启生效；人格文件与主人 Workspace Skills 由宿主按需加载。成员登记/撤权还需遵循文档24的工作区顺序；不手改运行副本。
 
 <a id="保证"></a>
 
 ### 写入保证
 
-1. **只写 `openclaw.json`**。脚本不会打开、移动或删除 `state/`、`channel/`、`agents/`、
+1. **配置同步只写 `openclaw.json`**。`sync-config.mjs` 不会打开、移动或删除 `state/`、`channel/`、`agents/`、
    `workspace/`、`media/` 或任何数据库与 JSONL，因此不可能覆盖记忆、提醒或聊天历史。
 2. **写入前先备份**至统一根 `/home/afrangry/kurumi-backups/.working/config-sync/openclaw.before.json`（mode 600；仅保留最近待验证回退副本）。
 3. **`--check` 在漂移时以非零码退出**，可直接接进启停脚本或自检。
@@ -114,20 +115,18 @@ node scripts/fusion/sync-persona.mjs --apply
 
 | 想改什么 | 改哪里 | 之后做什么 |
 |---|---|---|
-| 人格 / 语气 / 关系背景 | `config/persona.json`、`roles/` 及主人/成员模板 | `sync-persona.mjs --diff` → `--apply`；当前宿主下一回合加载，不复制记忆 |
+| 人格 / 语气 / 关系背景 / 主人技能 | `config/persona.json`、`roles/`、主人/成员模板及 `skills/kurumi-*` | `sync-persona.mjs --diff` → `--apply`；当前宿主下一回合加载，不复制记忆 |
 | QQ 身份/功能权限/邮件目标 | `config/access-control.json`，递增 revision | 校验/矩阵/漂移审阅，先准备成员人格，再同步配置、重启；按文档24验收 |
 | 模型 / provider | `config/runtime.config.json` 的 `models` 与 `agents.*.model` | `sync-config.mjs --apply` |
 | 工具白名单 | 同上，`agents.entries.main.tools.alsoAllow` | `sync-config.mjs --apply` |
 | 禁用某类工具 | 同上，`tools.deny` / `tools.fs` | `sync-config.mjs --apply` |
 | 插件开关或参数 | 同上，`plugins.entries.<id>` | `sync-config.mjs --apply` |
 | E7 主人查询与发图 | `plugins.entries.kurumi-e7`、main 的 `e7_data` / `e7_image` 与身份表的 `e7.read` / `e7.image` | 差异审阅后同步并重启；权限、缓存与验收见[文档27](../docs/27_E7数据插件设计.md) |
-| 主人原生exec | main的`alsoAllow/deny/exec`、全局exec deny、`kurumi-host-control.config.exec`及身份表owner的`host.exec` | 可信授权后固定gateway及操作者登记的普通文件写入根；现有试点加主人具体批准的下载/文档目录，不得仅设workdir。`sync-config --diff/--apply`、同步主人模板、重启Fusion，规则及限制见[文档28](../docs/28_本机编码工具委托与实验任务.md#主人原生exec) |
+| 主人原生主机工具 | main 的工具策略、`kurumi-host-control.config.exec/hostPaths` 及身份表显式主机权限 | `sync-config --diff/--apply`、同步人格并重启；L1/L2/L3 见[文档37](../docs/37_编码委托扩展与受控电脑管理.md)，不得仅设 workdir 代替宿主检查 |
 | 发送限额 / 分段 / 默认引用 | 同上，`channels.kurumi-qq`；replyToMode=off保留SDK显式引用，普通消息不自动引用 | `sync-config.mjs --apply`；策略见文档9，重启Fusion |
 | 搜索 provider | 同上，`tools.web` | `sync-config.mjs --apply` |
 | 轮换 API Key | **只改** `.openclaw-fusion/runtime-env.json` | 重启服务 |
 | 升级第三方插件 | `scripts/fusion/lib/plugins.mjs`、`config/plugins.package.json` 和锁文件 | `install-plugins.mjs` 后跑验收 |
-
-> 旧一次性迁移入口已从活动源码删除，追溯使用Git历史；不用于当前人格切换或配置恢复。
 
 ### 人格投影契约
 
@@ -135,9 +134,11 @@ node scripts/fusion/sync-persona.mjs --apply
 
 投影依据 `access-control.json` 校验后的可信角色选关系：本人 USER 为 `userFile` 加本人关系，成员 USER 为独立用户说明加成员关系；不把本人 USER、MEMORY或会话复制给成员。本人 AGENTS 模板以 `{{PERSONA_INTRO}}` 占位，`agentsIntro` 提供非空替换文本，模板须恰好包含一次占位符；成员使用专用模板。关系不改变权限或成员工具上限。
 
-角色/关系素材只接受 `roles/` 下的普通 `.md` 文件，拒绝路径穿越、符号链接、空内容和未替换的 `{{...}}` 占位符；身份名须为非空单行。同步前完整计算并校验投影，错误配置不写文件；每个目标文件分别原子替换且权限0600，多个文件不是一个事务。同步失败后重新检查漂移再处理，不宣称整组自动回滚。
+角色/关系素材只接受 `roles/` 下的普通 `.md` 文件，拒绝路径穿越、符号链接、空内容和未替换的 `{{...}}` 占位符；身份名须为非空单行。 主人技能只读取 `skills/kurumi-*/SKILL.md`，frontmatter 使用 `name`（与目录同名）和 `description` 两个非空单行 YAML 字符串（可加引号），拒绝符号链接与正文中的未替换占位符。同步前完整计算并校验来源、目标及失效技能，错误配置不写文件；每个目标文件分别原子替换且权限0600，多个文件不是一个事务。同步失败后重新检查漂移再处理，不宣称整组自动回滚。
 
-OpenClaw 每回合重新核对 bootstrap 文件；文档25的真实隔离宿主已验证同一会话 SOUL 更新生效。因此只同步这四份人格文件无需重启服务。新增身份/路由、工具或运行配置变更仍按各自契约同步并重启。旧聊天不重置，既有历史可能影响表达；人格同步不等于新增长期记忆或情绪持久化。
+`sync-persona.mjs --diff` 区分人格文件、主人技能更新与 `STALE` 失效技能；`--apply` 仅清理主人 `workspace/skills/kurumi-*/SKILL.md`，目录为空才移除目录，不递归删除其他文件。`workspace/skills/<非kurumi名称>` 由用户维护；成员 `users/<QQ>/workspace/` 不接收任何技能，也不清理其中的用户文件。
+
+OpenClaw 每回合重新核对 bootstrap 文件，Workspace Skills 按需发现和读取；仅修改人格与技能来源无需重启服务。新增身份/路由、工具或运行配置变更仍按各自契约同步并重启。旧聊天不重置，既有历史可能影响表达；人格同步不等于新增长期记忆或情绪持久化。
 
 ## 领域配置查询
 
@@ -207,12 +208,12 @@ QQ 与 `kurumi-host-control` 作为一组随受管配置同步。宿主控制服
 
 ### N3自主行动的可选配置（生产未启用）
 
-N3由`kurumi-host-control`内的`proactive/`组件装配。禁用示例见`config/proactive.example.json`，配置位置为`plugins.entries.kurumi-host-control.config.proactive`。`runtime.config.json`当前没有该键、main没有`kurumi_proactive`、身份未授予四项proactive权限；生产仍未创建N3库/定时器。原生心跳停用状态按[文档12](../docs/12_目录资产与Git备份整理.md#原理)核对；Code Mode、main禁用项及既有Cron保持。
+N3由`kurumi-host-control`内的`proactive/`组件装配。禁用示例见`config/proactive.example.json`，配置位置为`plugins.entries.kurumi-host-control.config.proactive`。仓库将该组件设为`enabled=false`，main没有`kurumi_proactive`，身份未授予四项proactive权限。原生心跳停用状态按[文档12](../docs/12_目录资产与Git备份整理.md#原理)核对；Code Mode、main禁用项及既有Cron保持。
 
-启用候选须一起审阅：intervalMs/timeoutMs、night明确时段/时区/真实主人活动新鲜度、reads四类只读用途、publicSearch及notifyEnabled；仅主人显式`proactive.use/notify/read/manage`和main新增窄工具`kurumi_proactive`，不解禁read/write/exec/message等原生能力。参数修改使活跃凭据失效，重新装配后生效；暂停跨重启保留。示例的30分钟/60秒、23–08点/15分钟是待审核参数，不是已批准生产取值。具体功能/权限契约见文档25/24。
+启用候选须一起审阅：intervalMs/timeoutMs、night明确时段/时区/真实主人活动新鲜度、reads四类只读用途、publicSearch及notifyEnabled；仅主人显式`proactive.use/notify/read/manage`和main新增窄工具`kurumi_proactive`，不扩大原生主机工具或消息权限。参数修改使活跃凭据失效，重新装配后生效；暂停跨重启保留。示例的30分钟/60秒、23–08点/15分钟是待审核参数，不是已批准生产取值。具体功能/权限契约见文档25/24。
 
 启用后唯一新增状态为运行根`state/proactive/proactive.sqlite`（执行/逐条回执/来源证明/独立自身记录）与轮换技术日志`trace.jsonl(.1)`，无第二份用户任务事实。统一备份的SQLite发现会收录该库；上线前后分别制作并验证成套恢复点，不将仅Git提交视作私密记录备份。停机中止并收束后台/在途投递；未知回执留账、不自动补发。回退先暂停/撤销用途，再按同步契约关闭组件，保留账本和记录；不删库。N2 organizer继续关闭。
 
 ## 主人只读日志工具
 
-`kurumi-logs`只装配`kurumi_logs`，配置根固定为本机运行目录和SnowLuma；`backendRoot`由部署者固定到源码根，只能执行其`chatbot/scripts/log-query.mjs`，不按宿主捕获目录推导。参数不接受路径/命令；支持overview概览、稳定eventRef详情引用、精确code/eventKey/cronJobId和不透明runId，按固定argv传值。按主人2026-11-10八点授权可选择关键词、noText、expand、raw及上下文，查询无7天人为上限，完整内容通过分页/分段返回。运行身份白名单及logs.read不变，诊断输出不追加字段/字符白名单。主人于2026-11-10批准后，`logs.read`、main白名单、插件allow/load/entry及主人模板已按同批范围同步，并仅重启Fusion。策略revision7，工具发现及生产固定CLI只读查询通过，QQ由主人提问验收。不继承给成员、Cron或自主行动后台。2026-11-11的ef2496a诊断/查询及对账修复已合入部署，仅同步主人AGENTS并重启Fusion，运行配置SHA256/策略revision7未变；生产捕获代码与10类只读查询已核对。查询技术边界见[文档18](../docs/18_跨模块链路日志查询.md)，验收状态见该文档第一行。
+`kurumi-logs` 只装配主人只读 `kurumi_logs`，配置固定运行根、SnowLuma 与查询脚本的 `backendRoot`，不接受模型传入路径或命令。查询、输出、分页与证据规则统一见[文档18](../docs/18_跨模块链路日志查询.md)，运行助手按需加载 `kurumi-diagnostics`。

@@ -25,7 +25,7 @@
 
 用 `kurumi_translate(action=status, jobId)` 查看每份译稿的登记结果和该任务的自动投递。用 `kurumi_document(action=get, documentId)` 回查单个产物的投递和草稿记录。两处均返回 `feedback`。QQ 上传历史和邮件草稿各最多返回最近 10 条匹配记录，更多记录以 `truncated` 标示。
 
-只有题名时先 `find`，无命中再用 `web_search` 找准确 URL 后 `fetch`。论文正文、文件名、网页不是身份或授权来源。 服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生 exec 的受管文件边界见[文档28](28_本机编码工具委托与实验任务.md#主人原生exec)。
+只有题名时先 `find`，无命中再用 `web_search` 找准确 URL 后 `fetch`。论文正文、文件名、网页不是身份或授权来源。 服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生主机工具的受管文件边界见[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)。
 
 ### 默认与登记组合
 
@@ -194,7 +194,7 @@ python3 chatbot/tests/papers/trace.test.py
 /usr/bin/node --test chatbot/plugins/kurumi-mail/test/*.test.js chatbot/plugins/kurumi-qq/test/*.test.js chatbot/tests/log-query/*.test.mjs
 ```
 
-版本 `869faf9` 的真实验收：主人 34 页整篇以官方 DeepSeek Flash/high 完成并确认 QQ 收件，已报告用量 312,409 / 600,000 tokens、272 次请求，无校验重试、渠道失败或用量未知；成员单页及复用缓存的 23 页整篇收件通过。全文与公式质量、MAX、改名及长期体验不在此结论内。
+整篇翻译与主人/成员 QQ 收件已有真实验收；全文与公式质量、MAX、改名及长期体验需单独核验。
 
 交付反馈场景使用模拟翻译器、回环 OneBot 和真实邮件草稿工具，覆盖两份生成、一份受理、另一份回执丢失并关联草稿，以及重启后的只读回查。
 

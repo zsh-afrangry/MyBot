@@ -26,7 +26,7 @@
 | 改动 | 命令 / 依据 |
 | --- | --- |
 | 行为、模型、工具白名单 | `node scripts/fusion/sync-config.mjs --diff` → `--apply` → 重启 `kurumi-fusion.service` |
-| 人格 | `node scripts/fusion/sync-persona.mjs --diff` → `--apply`（四份受管文件；可信角色选择关系，不复制记忆/历史；本机宿主下一回合加载） |
+| 人格与主人技能 | `node scripts/fusion/sync-persona.mjs --diff` → `--apply`（各身份四份人格文件及仅主人 `skills/kurumi-*`；不复制记忆/历史，清理失效受管技能；投影契约见 `config/README.md`） |
 | 身份/权限 | `node chatbot/scripts/access-control.mjs --check/--matrix`，按文档24准备独立工作区、同步配置并重启；不直接改运行名单 |
 | 领域插件 | [开发与验证](docs/9_QQ融合助手架构与开发计划.md#开发与验证)中列出的 `node --test` 与 `npm --prefix ... run build` |
 | 统一启停 / 端口清单 | 改 `config/stack.json` 或 `scripts/fusion/stack.mjs` 后跑 `node --test scripts/fusion/test/stack.test.mjs`，再用 `kurumi-stack status`、`kurumi-stack doctor` 核对 |
@@ -49,12 +49,11 @@
 ## 触及禁用限制时必须先告知
 
 运行期 agent 的能力由 `config/runtime.config.json` 的 `agents.entries.<id>.tools` 决定，**不是由提示词决定**。
-当前 `main`（主人 QQ 私聊里的助手）禁用：`read`、`write`、`edit`、`apply_patch`、`process`、`message`、
-`sessions_spawn`；原生 `exec` 由主人显式批准，受可信 `host.exec` 授权及已登记的试点、下载/文档普通文件写入边界约束，实际目录与规则见[文档28](docs/28_本机编码工具委托与实验任务.md#主人原生exec)。工作目录不是隔离边界，不能移除执行层写入限制。成员使用独立 Agent/workspace、显式窄工具上限与强制宿主授权策略，不继承主人的数据或后台工具。群聊入口关闭；不得只放宽入口、伪造 owner 标志或用模型参数决定身份/投递对象。
+`main` 已开放 `read`、`write`、`edit`、`apply_patch`、`exec`、`process`、`sessions_spawn`、`browser`；`message`、`gateway` 禁用。原生主机操作须保留可信宿主授权与 `host-guard` 的 L1/L2/L3 边界，见[文档37](docs/37_编码委托扩展与受控电脑管理.md)；工作目录不是隔离边界，不能移除执行层检查。成员及 `researcher` 的窄工具上限与独立工作区保持，具体准入见[文档24](docs/24_统一身份与权限管理.md#执行)。群聊入口关闭；不得只放宽入口、伪造 owner 标志或用模型参数决定身份/投递对象。
 
 身份的唯一来源是 `config/access-control.json`；新增身份由操作者显式登记，测试夹具号码不写入生产配置。文档写明“生产未启用”的能力，启用前须主人具体批准，不因代码已存在而开启。
 
-**当某个需求需要某项被禁用的能力时**（例如"让 QQ 里的助手读文件/跑命令"）：
+**当某个需求需要某项被禁用的能力时**（例如“让成员跑终端或读取主人文件”）：
 
 1. **先明确告知主人**：需要放宽哪一项、为什么需要、放开后的风险是什么，由主人决定是否开放；
 2. **不要默默绕道**：不得改用沙箱、改用其它工具拼凑，或把需求改小后声称完成；
@@ -146,7 +145,7 @@
 
 ## 其他 agent 指令入口
 
-- 主人运行期提示词在 `scripts/fusion/templates/AGENTS.md`，模板以 `{{PERSONA_INTRO}}` 占位，由 `config/persona.json` 的 `agentsIntro` 替换后经 `sync-persona.mjs` 写入 `.openclaw-fusion/workspace/AGENTS.md`；成员使用 `scripts/fusion/templates/MEMBER_AGENTS.md`，同步到各自 `users/<QQ>/workspace/`。只改模板，不改运行副本；人格可共享，主人资料/记忆不可复制。
+- 主人运行期提示词在 `scripts/fusion/templates/AGENTS.md`，`{{PERSONA_INTRO}}` 由 `config/persona.json` 的 `agentsIntro` 替换；领域操作细则归 `skills/kurumi-*/SKILL.md`，仅投影到主人 workspace。成员使用 `scripts/fusion/templates/MEMBER_AGENTS.md`，只接收各自四份人格文件。来源与同步规则见[配置契约](config/README.md#人格投影契约)，只改仓库来源，不改运行副本。
 - `researcher` 的提示词在它的私有工作区里，不在本仓库维护。
 
 ## 长任务开发流程
@@ -209,7 +208,7 @@
 - 仍然不允许：
   - `git push` 和任何远端写入。
   - 删除或重建运行目录的数据库和账本；停写快照与备份恢复，任务书单列的除外。
-  - 改动其他任务或其他工具的分支和工作树，例如编码试点的 `codex/qq-*`。
+  - 改动其他任务或其他工具的分支和工作树。
   - 放宽运行期 agent 的工具限制或身份配置，除非任务书写明主人已批准；“触及禁用限制时必须先告知”在规划阶段完成。
 - sudo 密码由主人在会话里提供，与 token 一样不写进仓库、文档、提交信息和日志。授权范围与执行结果照常写进提交信息。
 

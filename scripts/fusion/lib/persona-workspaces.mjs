@@ -1,4 +1,4 @@
-// Project shared persona and scoped relationship files; never copy memory or private history.
+// Project shared persona, scoped relationships and owner-only workspace skills.
 import fs from 'node:fs';
 import path from 'node:path';
 import {compileAccessConfig} from '../../../chatbot/packages/access-control/config.js';
@@ -31,6 +31,104 @@ function relationshipFiles(repo, value) {
 
 function withRelationship(user, relationship) {
   return relationship ? `${user.trimEnd()}\n\n${relationship.trimEnd()}\n` : user;
+}
+
+const skillName = /^kurumi-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+// Inspect ancestors before mkdir/read/unlink, including dangling symlinks.
+function checkedStat(file, symlinkCode) {
+  const absolute = path.resolve(file);
+  let current = path.parse(absolute).root;
+  const parts = absolute.slice(current.length).split(path.sep);
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, {throwIfNoEntry: false});
+    if (!stat) return;
+    if (stat.isSymbolicLink()) throw Error(symlinkCode);
+    if (index === parts.length - 1) return stat;
+    if (!stat.isDirectory()) throw Error('invalid_persona_directory');
+  }
+}
+
+function skillMetadata(text, name) {
+  if (/\{\{[\s\S]*?\}\}/u.test(text)) throw Error('invalid_persona_skill_content');
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text);
+  if (!header) throw Error('invalid_persona_skill_frontmatter');
+  // Managed skills use a deliberately small YAML subset: two single-line
+  // string fields, plain or quoted. Reject unsupported YAML rather than
+  // accepting malformed metadata or adding an SDK/parser dependency to sync.
+  const fields = new Map();
+  try {
+    for (const line of header[1].split(/\r?\n/u)) {
+      if (!line.trim() || line.startsWith('#')) continue;
+      const match = /^(name|description):[ \t]+(\S.*)$/u.exec(line);
+      if (!match || fields.has(match[1])) throw Error();
+      let value = match[2].trim();
+      if (value.startsWith('"')) value = JSON.parse(value);
+      else if (value.startsWith("'")) {
+        if (!/^'(?:[^']|'')*'$/u.test(value)) throw Error();
+        value = value.slice(1, -1).replaceAll("''", "'");
+      } else if (/^[\[\]{}&*!|>@%`#?:,-]|[:#][ \t]|[ \t]#|^(?:null|true|false|~|[-+]?\d)/iu.test(value)) throw Error();
+      if (typeof value !== 'string' || !value.trim() || /[\x00-\x1f\x7f]/u.test(value)) throw Error();
+      fields.set(match[1], value);
+    }
+    if (fields.size !== 2 || fields.get('name') !== name) throw Error();
+  } catch { throw Error('invalid_persona_skill_frontmatter'); }
+}
+
+export function ownerWorkspaceSkills(repo) {
+  const directory = path.resolve(repo, 'skills');
+  const stat = checkedStat(directory, 'persona_skill_symlink_rejected');
+  const skills = new Map();
+  if (!stat) return skills;
+  if (!stat.isDirectory()) throw Error('invalid_persona_skill_directory');
+  for (const name of fs.readdirSync(directory).sort()) {
+    if (!name.startsWith('kurumi-')) continue;
+    if (!skillName.test(name) || name.length > 64) throw Error('invalid_persona_skill_name');
+    const dir = path.join(directory, name);
+    if (!checkedStat(dir, 'persona_skill_symlink_rejected')?.isDirectory()) throw Error('invalid_persona_skill_directory');
+    const file = path.join(dir, 'SKILL.md');
+    if (!checkedStat(file, 'persona_skill_symlink_rejected')?.isFile()) throw Error('invalid_persona_skill_file');
+    const text = fs.readFileSync(file, 'utf8');
+    skillMetadata(text, name);
+    skills.set(name, text);
+  }
+  return skills;
+}
+
+export function assertPersonaTarget(file) {
+  const stat = checkedStat(file, 'workspace_symlink_rejected');
+  if (stat && !stat.isFile()) throw Error('invalid_persona_target_file');
+}
+
+export function staleManagedSkillPaths(repo, state) {
+  const wanted = ownerWorkspaceSkills(repo);
+  const directory = path.resolve(state, 'workspace/skills');
+  const stat = checkedStat(directory, 'workspace_symlink_rejected');
+  if (!stat) return [];
+  if (!stat.isDirectory()) throw Error('invalid_persona_skill_directory');
+  const stale = [];
+  for (const name of fs.readdirSync(directory).sort()) {
+    // Other names belong to users/third parties, including their symlinks.
+    if (!name.startsWith('kurumi-')) continue;
+    if (!skillName.test(name) || name.length > 64) throw Error('invalid_persona_skill_name');
+    const dir = path.join(directory, name);
+    if (!checkedStat(dir, 'workspace_symlink_rejected')?.isDirectory()) throw Error('invalid_persona_skill_directory');
+    const file = path.join(dir, 'SKILL.md');
+    assertPersonaTarget(file);
+    if (!wanted.has(name) && fs.lstatSync(file, {throwIfNoEntry: false})) stale.push(file);
+  }
+  return stale;
+}
+
+export function pruneManagedSkillFile(file) {
+  if (path.basename(file) !== 'SKILL.md' || !skillName.test(path.basename(path.dirname(file)))) {
+    throw Error('invalid_persona_skill_file');
+  }
+  assertPersonaTarget(file);
+  fs.unlinkSync(file);
+  // Never recursively remove a directory: user-added sibling files survive.
+  if (fs.readdirSync(path.dirname(file)).length === 0) fs.rmdirSync(path.dirname(file));
 }
 
 export function personaFiles(repo, state) {
@@ -73,6 +171,8 @@ export function personaFiles(repo, state) {
     'SOUL.md': soul, 'IDENTITY.md': identity, 'AGENTS.md': agents,
     'USER.md': withRelationship(persona.userFile, relationships.owner),
   });
+  const skills = ownerWorkspaceSkills(repo);
+  for (const [name, text] of skills) out.set(path.join(state, 'workspace/skills', name, 'SKILL.md'), text);
   for (const row of policy.subjects) {
     if (row.role === 'owner' || !row.enabled || !row.permissions['chat.use'] || row.kind !== 'user') continue;
     const workspace = path.join(state, 'users', row.qq, 'workspace');
@@ -83,13 +183,13 @@ export function personaFiles(repo, state) {
       'USER.md': withRelationship('# 当前私聊用户\n\n这是独立身份，默认中文与Asia/Shanghai时区。仅使用当前账号的资料，不共享其他QQ的记忆、文件、任务或会话。\n', relationships.member),
     });
   }
-  return {files: out, roleFile: persona.roleFile};
+  return {files: out, roleFile: persona.roleFile, ownerSkillCount: skills.size};
 }
 
 export function applyPersonaFile(file, content) {
+  assertPersonaTarget(file);
   fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
-  if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw Error('workspace_symlink_rejected');
-  if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) throw Error('persona_symlink_rejected');
+  assertPersonaTarget(file);
   const temp = file + '.tmp.' + process.pid;
   try {
     fs.writeFileSync(temp, content, {mode: 0o600, flag: 'wx'});

@@ -6,10 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {personaFiles, applyPersonaFile} from '../../../scripts/fusion/lib/persona-workspaces.mjs';
+import {personaFiles, applyPersonaFile, ownerWorkspaceSkills, staleManagedSkillPaths} from '../../../scripts/fusion/lib/persona-workspaces.mjs';
+import {syncPersona} from '../../../scripts/fusion/sync-persona.mjs';
+import {syntheticPersona} from '../acceptance/configured-dialogue.mjs';
 import {ownerPolicy, memberRow, OWNER, MEMBER, OTHER} from '../access-control/fixtures.mjs';
 
 const source = fileURLToPath(new URL('../../../', import.meta.url));
+const skillNames = ['kurumi-diagnostics', 'kurumi-games', 'kurumi-host-admin', 'kurumi-mail-media',
+  'kurumi-office-docs', 'kurumi-personal-life'];
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-persona-test-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -17,7 +21,8 @@ function fixture(t) {
   const persona = JSON.parse(fs.readFileSync(path.join(source, 'config/persona.json'), 'utf8'));
   const policy = ownerPolicy(); policy.subjects.push(memberRow(), memberRow(OTHER));
   const sources = [persona.roleFile, ...Object.values(persona.relationshipFiles),
-    'scripts/fusion/templates/AGENTS.md', 'scripts/fusion/templates/MEMBER_AGENTS.md', 'config/runtime.config.json'];
+    'scripts/fusion/templates/AGENTS.md', 'scripts/fusion/templates/MEMBER_AGENTS.md', 'config/runtime.config.json',
+    ...skillNames.map(name => `skills/${name}/SKILL.md`)];
   for (const relative of sources) {
     fs.mkdirSync(path.dirname(path.join(repo, relative)), {recursive: true});
     fs.copyFileSync(path.join(source, relative), path.join(repo, relative));
@@ -31,7 +36,7 @@ test('Shared identity is identical; owner relationship and private facts never e
   const f = fixture(t);
   f.persona.userFile += '\nOWNER_PRIVATE_FACT_SENTINEL\n'; f.save();
   const projected = personaFiles(f.repo, f.state).files;
-  assert.equal(projected.size, 12);
+  assert.equal(projected.size, 18);
   const owner = path.join(f.state, 'workspace');
   assert.match(projected.get(path.join(owner, 'USER.md')), /persona-relationship-owner-v1/u);
   assert.match(projected.get(path.join(owner, 'SOUL.md')), /你已经有恋人/u);
@@ -48,7 +53,8 @@ test('Shared identity is identical; owner relationship and private facts never e
     assert(!payload.includes('2026年3月13') && !payload.includes('2026-03-13'));
     assert.match(projected.get(path.join(workspace, 'AGENTS.md')), /kurumi-isolated-member-v1/u);
   }
-  assert.equal([...projected.keys()].filter(file => !/\/(SOUL|IDENTITY|AGENTS|USER)\.md$/u.test(file)).length, 0);
+  assert.deepEqual([...projected.keys()].filter(file => !/\/(SOUL|IDENTITY|AGENTS|USER)\.md$/u.test(file)),
+    skillNames.map(name => path.join(owner, 'skills', name, 'SKILL.md')));
 });
 
 test('Applying projection preserves memories, histories and unrelated files and writes private modes', t => {
@@ -69,7 +75,7 @@ test('Only enabled chat identities receive persona files', t => {
   const f = fixture(t); f.policy.subjects.find(row => row.qq === OTHER).enabled = false;
   fs.writeFileSync(path.join(f.repo, 'config/access-control.json'), JSON.stringify(f.policy));
   const projected = personaFiles(f.repo, f.state).files;
-  assert.equal(projected.size, 8);
+  assert.equal(projected.size, 14);
   assert([...projected.keys()].every(file => !file.includes(`/users/${OTHER}/`)));
 });
 
@@ -190,4 +196,123 @@ test('Projection destination symlinks cannot redirect persona writes', t => {
   fs.mkdirSync(f.state); fs.symlinkSync(outside, path.join(f.state, 'workspace'));
   assert.throws(() => applyPersonaFile(path.join(f.state, 'workspace/SOUL.md'), 'X'), /workspace_symlink_rejected/u);
   assert(!fs.existsSync(path.join(outside, 'SOUL.md')));
+});
+
+test('All six validated skills project verbatim to owner only, including isolated model personas', t => {
+  const f = fixture(t), projected = personaFiles(f.repo, f.state);
+  assert.equal(projected.ownerSkillCount, 6);
+  assert.deepEqual([...ownerWorkspaceSkills(f.repo).keys()], skillNames);
+  const config = JSON.parse(fs.readFileSync(path.join(f.repo, 'config/runtime.config.json'), 'utf8'));
+  const isolated = path.join(f.root, 'isolated-model');
+  syntheticPersona({repo: f.repo, root: isolated, config, policy: f.policy, userFile: 'SYNTHETIC_ONLY'});
+  for (const name of skillNames) {
+    const original = fs.readFileSync(path.join(f.repo, 'skills', name, 'SKILL.md'), 'utf8');
+    assert.equal(projected.files.get(path.join(f.state, 'workspace/skills', name, 'SKILL.md')), original);
+    for (const prefix of ['persona-source/skills', 'workspace/skills']) {
+      assert.equal(fs.readFileSync(path.join(isolated, prefix, name, 'SKILL.md'), 'utf8'), original);
+    }
+  }
+  for (const id of [MEMBER, OTHER]) {
+    const workspace = path.join(f.state, 'users', id, 'workspace');
+    assert([...projected.files.keys()].every(file => !file.startsWith(path.join(workspace, 'skills') + path.sep)));
+    assert(!fs.existsSync(path.join(isolated, 'users', id, 'workspace/skills')));
+    assert(!fs.readFileSync(path.join(isolated, 'users', id, 'workspace/AGENTS.md'), 'utf8').includes('kurumi-host-admin'));
+  }
+});
+
+test('Diff is read-only; apply atomically updates and prunes managed skills, preserving user files', t => {
+  const f = fixture(t), skills = path.join(f.state, 'workspace/skills'), lines = [];
+  const put = (relative, text) => {
+    const file = path.join(f.state, relative);
+    fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, text);
+    return file;
+  };
+  const obsolete = put('workspace/skills/kurumi-obsolete/SKILL.md', 'OLD');
+  const custom = put('workspace/skills/custom-plugin/SKILL.md', 'USER SKILL');
+  const sibling = put('workspace/skills/kurumi-with-assets/SKILL.md', 'OLD');
+  const asset = put('workspace/skills/kurumi-with-assets/user.txt', 'USER ASSET');
+  const member = put(`users/${MEMBER}/workspace/skills/custom-plugin/SKILL.md`, 'MEMBER SKILL');
+  fs.symlinkSync(path.dirname(custom), path.join(skills, 'custom-link'));
+  const log = line => lines.push(line);
+  const preview = syncPersona(f.repo, f.state, {diff: true, log});
+  assert.equal(preview.changes.length, 18);
+  assert.deepEqual(preview.stale, [obsolete, sibling]);
+  assert(lines.includes('STALE workspace/skills/kurumi-obsolete/SKILL.md'));
+  assert(!fs.existsSync(path.join(f.state, 'workspace/AGENTS.md')));
+  assert.equal(fs.readFileSync(obsolete, 'utf8'), 'OLD');
+  const applied = syncPersona(f.repo, f.state, {apply: true, log});
+  assert.deepEqual(applied.stale, preview.stale);
+  assert(!fs.existsSync(obsolete));
+  assert(!fs.existsSync(path.dirname(obsolete)), 'empty managed directory is pruned');
+  assert(!fs.existsSync(sibling));
+  for (const [file, expected] of [[custom, 'USER SKILL'], [asset, 'USER ASSET'], [member, 'MEMBER SKILL']]) {
+    assert.equal(fs.readFileSync(file, 'utf8'), expected);
+  }
+  assert(fs.lstatSync(path.join(skills, 'custom-link')).isSymbolicLink());
+  assert.equal(syncPersona(f.repo, f.state, {log}).drift, 0);
+  const name = skillNames[0], target = path.join(skills, name, 'SKILL.md');
+  fs.writeFileSync(target, 'DRIFT');
+  assert.deepEqual(syncPersona(f.repo, f.state, {apply: true, log}).changes, [target]);
+  assert.equal(fs.readFileSync(target, 'utf8'), fs.readFileSync(path.join(f.repo, 'skills', name, 'SKILL.md'), 'utf8'));
+  assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+  assert(!fs.readdirSync(path.dirname(target)).some(file => file.includes('.tmp.')));
+  fs.unlinkSync(path.join(f.repo, 'skills', name, 'SKILL.md'));
+  fs.rmdirSync(path.join(f.repo, 'skills', name));
+  assert.deepEqual(staleManagedSkillPaths(f.repo, f.state), [target]);
+  assert.deepEqual(syncPersona(f.repo, f.state, {apply: true, log}).stale, [target]);
+  assert(!fs.existsSync(target));
+  assert.equal(fs.readFileSync(custom, 'utf8'), 'USER SKILL');
+});
+
+test('Missing skills root supports an empty managed set without projecting member skills', t => {
+  const f = fixture(t);
+  fs.renameSync(path.join(f.repo, 'skills'), path.join(f.root, 'saved-skills'));
+  assert.equal(personaFiles(f.repo, f.state).files.size, 12);
+  assert.equal(ownerWorkspaceSkills(f.repo).size, 0);
+});
+
+test('Invalid or unfinished skill metadata aborts apply before any persona writes', async t => {
+  const name = skillNames[0];
+  for (const text of ['# No frontmatter', `---\nname: ${name}\n---\nBODY`,
+    '---\nname: kurumi-wrong\ndescription: valid\n---\nBODY',
+    `---\nname: ${name}\ndescription: \"unterminated\n---\nBODY`,
+    `---\nname: ${name}\ndescription: [not a string]\n---\nBODY`,
+    `---\nname: ${name}\ndescription: \"\"\n---\nBODY`,
+    `---\nname: ${name}\ndescription: valid\ndescription: duplicate\n---\nBODY`,
+    `---\nname: ${name}\ndescription: \"{{unfinished}}\"\n---\nBODY`,
+    `---\nname: ${name}\ndescription: valid\n---\n{{unfinished\nbody}}`]) {
+    await t.test(text.slice(0, 65), t => {
+      const f = fixture(t);
+      fs.writeFileSync(path.join(f.repo, 'skills', name, 'SKILL.md'), text);
+      assert.throws(() => syncPersona(f.repo, f.state, {apply: true, log() {}}), /invalid_persona_skill_(frontmatter|content)/u);
+      assert(!fs.existsSync(f.state));
+    });
+  }
+  await t.test('missing SKILL.md', t => {
+    const f = fixture(t); fs.unlinkSync(path.join(f.repo, 'skills', name, 'SKILL.md'));
+    assert.throws(() => personaFiles(f.repo, f.state), /invalid_persona_skill_file/u);
+  });
+});
+
+test('Skill source and destination symlinks, including stale or dangling links, fail closed', async t => {
+  for (const relative of ['skills', `skills/${skillNames[0]}`, `skills/${skillNames[0]}/SKILL.md`]) {
+    await t.test('source ' + relative, t => {
+      const f = fixture(t), file = path.join(f.repo, relative), saved = path.join(f.root, 'saved');
+      fs.renameSync(file, saved); fs.symlinkSync(saved, file);
+      assert.throws(() => personaFiles(f.repo, f.state), /persona_skill_symlink_rejected/u);
+      assert(!fs.existsSync(f.state));
+    });
+  }
+  for (const relative of ['workspace/skills', `workspace/skills/${skillNames[0]}`,
+    `workspace/skills/${skillNames[0]}/SKILL.md`, 'workspace/skills/kurumi-obsolete/SKILL.md']) {
+    await t.test('destination ' + relative, t => {
+      const f = fixture(t), file = path.join(f.state, relative), outside = path.join(f.root, 'outside');
+      fs.mkdirSync(outside);
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.symlinkSync(file.endsWith('SKILL.md') ? path.join(outside, 'missing') : outside, file);
+      assert.throws(() => syncPersona(f.repo, f.state, {apply: true, log() {}}), /workspace_symlink_rejected/u);
+      assert(!fs.existsSync(path.join(f.state, 'workspace/SOUL.md')), 'validation precedes all writes');
+      assert.deepEqual(fs.readdirSync(outside), [], 'no directories or files created through link');
+    });
+  }
 });
