@@ -290,3 +290,33 @@ test('debounced SnowLuma inbound (6s) and qq.inbound_dispatched without SnowLuma
  assert.equal(dispatchedEvents[2].correlation.qqMessageId,'sim-1');
  assert.equal(dispatchedEvents[3].correlation.qqMessageId,'sim-1');
 });
+test('async sessions_spawn infers completion or failure from child session events when task_runs is absent',()=>{
+ const childKey='agent:main:subagent:child-1';
+ const base=[
+  event('qq.inbound',0,{text:'delegate'},{qqMessageId:'105'}),
+  event('agent.inbound',100,{text:'delegate'},{qqMessageId:'105'}),
+  event('agent.tool_call',200,{tool:'sessions_spawn',declaredTool:'dispatch_action',spawnAgentId:'main'},{qqMessageId:'105',toolCallId:'sp-1',childSessionKey:childKey}),
+  event('agent.tool_result',400,{tool:'sessions_spawn',summary:{status:'accepted'}},{qqMessageId:'105',toolCallId:'sp-1',childSessionKey:childKey}),
+  event('qq.delivery_state',500,{status:'sent',ledgerId:'in:1:1:105:0:0'},{qqMessageId:'20005'},'channel-delivery'),
+ ];
+ assert.equal(buildTurnAudit(base,{messageId:'105'}).subagents[0].status,'accepted');
+ assert.ok(buildTurnAudit(base,{messageId:'105'}).verdict.reasons.includes('subagent_not_succeeded'));
+
+ const completed=[...base,
+  event('agent.inbound',1000,{text:'child task'},{sessionKey:childKey}),
+  event('agent.reply',4500,{text:'child done'},{sessionKey:childKey}),
+ ];
+ const okReport=buildTurnAudit(completed,{messageId:'105'});
+ assert.equal(okReport.subagents[0].status,'completed');
+ assert.equal(okReport.subagents[0].durationMs,3500);
+ assert.deepEqual(okReport.verdict,{status:'clean',reasons:[]});
+
+ const aborted=[...base,
+  event('agent.inbound',1000,{text:'child task'},{sessionKey:childKey}),
+  event('agent.turn_aborted',2000,{},{sessionKey:childKey}),
+ ];
+ const failReport=buildTurnAudit(aborted,{messageId:'105'});
+ assert.equal(failReport.subagents[0].status,'failed');
+ assert.equal(failReport.verdict.status,'failed');
+ assert.ok(failReport.verdict.reasons.includes('subagent_not_succeeded'));
+});

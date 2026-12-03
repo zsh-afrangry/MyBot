@@ -65,6 +65,19 @@ function outboundItems(events) {
   return items.sort((a,b)=>a.epochMs-b.epochMs);
 }
 
+function inferChildSessionState(events, childSessionKey) {
+  if (!childSessionKey) return null;
+  const child = events.filter(item => item.correlation.sessionKey === childSessionKey);
+  if (!child.length) return null;
+  if (child.some(item => ['agent.turn_aborted', 'agent.model_error', 'agent.prompt_error'].includes(item.kind))) return {status: 'failed', durationMs: null};
+  const replies = child.filter(item => item.kind === 'agent.reply');
+  if (!replies.length) return null;
+  const starts = child.filter(item => item.kind === 'agent.inbound').map(item => item.epochMs);
+  const startMs = starts.length ? Math.min(...starts) : Math.min(...child.map(item => item.epochMs));
+  const endMs = Math.max(...replies.map(item => item.epochMs));
+  return {status: 'completed', durationMs: Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : null};
+}
+
 function subagentItems(events, calls) {
   const runs = events.filter(item=>item.kind==='subagent.task_run');
   const items = runs.map(item=>({taskId:item.correlation.taskId,agentId:item.data.agentId,
@@ -78,10 +91,11 @@ function subagentItems(events, calls) {
     const match = items.find(item=>taskId && item.taskId===taskId || childSessionKey && item.childSessionKey===childSessionKey);
     if (match) {match.agentId??=start?.data.spawnAgentId;continue;}
     const result = members.find(item=>item.kind==='agent.tool_result');
+    const inferred = inferChildSessionState(events, childSessionKey);
     items.push({taskId,agentId:start?.data.spawnAgentId,childSessionKey,
-      status:['error','deny'].includes(call.outcome)?'failed':result?.data.summary?.status??'pending',
-      // A spawn-call duration measures admission, not child execution.
-      durationMs:null,toolUseCount:undefined,errorText:call.errorCode});
+      status:['error','deny'].includes(call.outcome)?'failed':inferred?.status??result?.data.summary?.status??'pending',
+      // A spawn-call duration measures admission when no child transcript completion exists.
+      durationMs:inferred?.durationMs??null,toolUseCount:undefined,errorText:call.errorCode});
   }
   return items;
 }
