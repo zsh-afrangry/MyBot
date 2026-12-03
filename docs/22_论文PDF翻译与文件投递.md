@@ -184,7 +184,6 @@ flowchart LR
 
 ```bash
 /usr/bin/node --test chatbot/tests/papers/*.test.mjs
-node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario paper-feedback
 python3 chatbot/tests/papers/responses_test.py
 python3 chatbot/tests/papers/concurrency_test.py
 python3 chatbot/tests/papers/reliability_test.py

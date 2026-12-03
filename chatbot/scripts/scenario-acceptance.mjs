@@ -31,9 +31,6 @@ const scenarios = {
   'shared-dialogue': {target: 'isolated', file: 'knowledgemap/acceptance-shared-dialogue-host.mjs',
     workload: '共享事项与账单的对话、业务状态及日志回查',
     requires: ['KnowledgeMap FastAPI/SQLite test server'], timeoutMs: 180000, modelTimeoutMs: 600000},
-  'bills-feedback': {target:'isolated',file:'acceptance/test-evidence.mjs',
-    args:['chatbot/tests/knowledgemap/bills.test.mjs'],workload:'账单提交、丢失响应后只读回执与删除后回查',
-    requires:['KnowledgeMap FastAPI/SQLite test server'],timeoutMs:60000},
   'bills-import': {target:'isolated',file:'knowledgemap/acceptance-bill-import-host.mjs',
     workload:'表格预览、动态建标签、自然语言确认导入与幂等防重',
     requires:['KnowledgeMap FastAPI/SQLite test server'],timeoutMs:120000},
@@ -43,17 +40,8 @@ const scenarios = {
   'mail-inbox': {target:'isolated',file:'mail/acceptance-inbox-host.mjs',
     workload:'回环TLS收件箱读取、陌生发件人单封确认放行、附件落地与无EXPUNGE整理',
     requires:[],timeoutMs:120000},
-  'reminder-list-feedback': {target:'isolated',file:'acceptance/test-evidence.mjs',
-    args:['chatbot/tests/knowledgemap/http.test.mjs'],workload:'同一请求的逐项成功、冲突及反馈查询',
-    requires:['KnowledgeMap FastAPI/SQLite test server'],timeoutMs:60000},
-  'mail-feedback': {target:'isolated',file:'acceptance/test-evidence.mjs',
-    args:['chatbot/plugins/kurumi-mail/test/tool.test.js'],
-    workload:'邮件确认与逐封 SMTP 回执、响应丢失和重开后回查',timeoutMs:60000},
   'mail-dialogue': {target:'isolated',file:'mail/acceptance-dialogue-host.mjs',
     workload:'邮件对话预览、确认、本地 SMTP 逐收件人回执和回查',timeoutMs:120000,modelTimeoutMs:480000},
-  'paper-feedback': {target:'isolated',file:'acceptance/test-evidence.mjs',
-    args:['chatbot/tests/papers/feedback.test.mjs'],
-    workload:'译稿逐份回查、QQ 回执丢失与冻结邮件附件',timeoutMs:60000},
   'paper-dialogue': {target:'isolated',file:'papers/acceptance-dialogue-host.mjs',
     workload:'合成 PDF 入站、后台任务、产物和本地文件回执',requires:['Poppler','Bubblewrap'],timeoutMs:120000,modelTimeoutMs:480000},
   'pdf-reading': {target:'isolated',file:'documents/acceptance-reading-host.mjs',
@@ -68,8 +56,6 @@ const scenarios = {
   'office-files': {target: 'isolated', file: 'files/acceptance-office-host.mjs',
     workload: '多格式办公文档读取与主人 QQ 非 PDF 文件落地工作区', requires: [], timeoutMs: 120000},
   'qq-feedback': {target:'isolated', file:'acceptance/acceptance-qq-feedback-host.mjs', workload:'QQ 私聊分段受理、引用回认和主人查询', timeoutMs:90000},
-  'qq-evidence-gaps': {target:'isolated',file:'acceptance/test-evidence.mjs',
-    args:['chatbot/tests/log-query/qq-evidence.test.mjs'],workload:'QQ 业务证据的缺失、故障、时间范围和相邻告警',timeoutMs:30000},
   'daily-feedback': {target:'isolated', file:'acceptance/acceptance-daily-feedback-host.mjs',
     workload:'待办和天气播报的生成、跳过、失败与计划时刻回查',
     requires:['KnowledgeMap FastAPI/SQLite test server'], timeoutMs:300000, modelTimeoutMs:600000},
@@ -99,7 +85,7 @@ node chatbot/scripts/scenario-acceptance.mjs --target production [--scenario dep
 --model 调用真实模型；不指定场景时运行代表场景（含提醒到点）。bilibili-autonomy 的模型验收须显式指定场景。
 promilia 须显式指定；不带 --model 只读真实 Wiki 做确定性查询，带 --model 另验计算/方案和攻略题。
 --due 只运行确认、Cron 到点及回执场景。--live 仅用于 --model 的 web-dialogue，调用真实 Tavily 和公共网页。
---diagnostic-fault 用于复现独立场景的受控失败：confirmation 可用 gateway-start 或 reminder-lookup，bills-feedback 可用 bills-assertion，host-admin 可用 host-fixture。
+--diagnostic-fault 用于复现独立场景的受控失败：confirmation 可用 gateway-start 或 reminder-lookup，host-admin 可用 host-fixture。
 生产目标目前只覆盖只读部署核验。`;
 
 function options(args) {
@@ -126,7 +112,7 @@ function options(args) {
   if (result.live && (result.target !== 'isolated' || result.scenario !== 'web-dialogue' || !result.model || result.due || result['diagnostic-fault'])) {
     throw Error('--live requires --target isolated --scenario web-dialogue --model');
   }
-  const faultScenario = {'gateway-start':'confirmation','reminder-lookup':'confirmation','bills-assertion':'bills-feedback','host-fixture':'host-admin'};
+  const faultScenario = {'gateway-start':'confirmation','reminder-lookup':'confirmation','host-fixture':'host-admin'};
   if (result['diagnostic-fault'] && (result.target!=='isolated' || result.model ||
     !Object.hasOwn(faultScenario,result['diagnostic-fault']) || result.scenario!==faultScenario[result['diagnostic-fault']])) {
     throw Error('Invalid isolated diagnostic failure sample');
