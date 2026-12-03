@@ -38,7 +38,7 @@ import {normalizeToolResult} from './log-query-result.mjs';
 import {noTextProjection,normalizeQueryEvent,paginateQueryContent,eventReference,queryOutputFits} from './log-query-privacy.mjs';
 import {stateSnapshot,readCronRuns,knownWarning,selectRecentTurns,queryStatistics,tabularEvents,followQueries,readStoredQQMessages} from './log-query-diagnostics.mjs';
 
-import {DEFAULT_RUNTIME_ROOT,DEFAULT_SNOWLUMA_ROOT,parseQueryInstant,readSnowLumaLogs,readRuntimeLog,readReceiptFile,readReminderListDatabase,readChannelDelivery,attachTurnCorrelation,attachRuntimeCorrelation,transcriptEvents,agentDatabases,readReminderDatabase,readTraceFile,attachSessionCorrelation,safeRead} from './source-adapters.js';
+import {DEFAULT_RUNTIME_ROOT,DEFAULT_SNOWLUMA_ROOT,parseQueryInstant,readSnowLumaLogs,readRuntimeLog,readReceiptFile,readReminderListDatabase,readHostAdminDatabase,readChannelDelivery,attachTurnCorrelation,attachRuntimeCorrelation,transcriptEvents,agentDatabases,readReminderDatabase,readTraceFile,attachSessionCorrelation,safeRead} from './source-adapters.js';
 export * from './source-adapters.js';
 import {traceSources,SOURCES} from './sources.js';
 import {readPaperHistory} from './paper-history.js';
@@ -48,6 +48,8 @@ import {qqMessages} from './qq-messages.js';
 import {qqEvidence} from './qq-evidence.js';
 import {dailyFeedbackQuery} from './daily-feedback-query.js';
 import {readDailyFeedback} from './daily-feedback.js';
+import {buildTurnAudit,formatTurnAudit} from './turn-audit.js';
+export {buildTurnAudit} from './turn-audit.js';
 /** Spread-free append: `push(...list)` overflows the call stack once a source yields ~100k rows. */
 function append(target, items) {
   for (const item of items) target.push(item);
@@ -83,7 +85,7 @@ export function collectEvents({from, to, runtimeRoot = DEFAULT_RUNTIME_ROOT, sno
     const file=path.join(runtimeRoot,'agents','main','agent','openclaw-agent.sqlite');
     if(fs.existsSync(file))read('openclaw-session',file,o=>{append(windows,transcriptEvents(file,from,to,o).windows);return[];});
   }
-  for(const [id,relative,reader] of [['personal-reminders','personal-reminders/reminders.sqlite',readReminderDatabase],['personal-reminder-list','personal-reminder-list/list.sqlite',readReminderListDatabase]]){
+  for(const [id,relative,reader] of [['host-admin','host-admin/actions.sqlite',readHostAdminDatabase],['personal-reminders','personal-reminders/reminders.sqlite',readReminderDatabase],['personal-reminder-list','personal-reminder-list/list.sqlite',readReminderListDatabase]]){
     if(include(id)){const file=path.join(runtimeRoot,'state',relative);read(id,file,o=>reader(file,from,to,o));}
   }
   let config={};try{config=JSON.parse(safeRead(path.join(runtimeRoot,'openclaw.json'))||'{}');}catch{sourceStatus.push({source:'configuration',status:'read_failed'});}
@@ -148,7 +150,7 @@ export function filterEvents(events, filters = {}) {
   const seeds = events.filter(item => requested.every(name => {
     if (name === 'runId') return String(item.correlation.runId ?? '') === runId;
     if (name === 'messageId' && item.source === 'channel-delivery') {
-      return [item.correlation.qqMessageId, item.data.sourceMessageId, item.data.receiptId].includes(String(filters.messageId));
+      return [item.correlation.qqMessageId, item.correlation.replyToId, item.data.sourceMessageId, item.data.receiptId].includes(String(filters.messageId));
     }
     return Object.values(item.correlation).some(value => String(value) === String(filters[name]));
   }));
@@ -158,11 +160,12 @@ export function filterEvents(events, filters = {}) {
   // event in the conversation's session.
   // A nested tool's parentToolCallId names the outer call, so both IDs share
   // the toolCallId namespace.
-  const keys = ['executionId','spanId','qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'eventKey', 'runId', 'taskId', 'toolCallId'];
+  const keys = ['executionId','spanId','qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'eventKey', 'runId', 'taskId', 'toolCallId', 'childSessionKey'];
   // A Cron job ID identifies the schedule shared by all its executions.
   if (!runId) keys.push('cronJobId');
-  const namespace = key => key==='parentToolCallId'?'toolCallId':key==='parentSpanId'?'spanId':key;
-  const joinValues = (item) => [...keys, 'parentToolCallId','parentSpanId'].filter((key) => item.correlation[key]).flatMap((key) => {
+  const children = new Set(events.map(item=>item.correlation.childSessionKey).filter(Boolean));
+  const namespace = key => key==='parentToolCallId'?'toolCallId':key==='parentSpanId'?'spanId':key==='childSessionKey'?'sessionKey':key==='replyToId'?'qqMessageId':key;
+  const joinValues = (item) => [...keys, 'parentToolCallId','parentSpanId',...(children.has(item.correlation.sessionKey)?['sessionKey']:[])].filter((key) => item.correlation[key]).flatMap((key) => {
     const name=namespace(key),c=item.correlation;
     // Span IDs such as "root" or "request:1" repeat in every execution.
     // Host tool IDs are likewise scoped by session, including nested calls.
@@ -226,6 +229,7 @@ function usage() {
   --raw               显示未分类的原生日志行（openclaw.log、snowluma.log，默认隐藏）
   --expand, --full    展开完整工具参数与结果、不截断文本（可能含聊天原文）
   --turns             按回合汇总：用户说 → 工具 → 回复，/new 与压缩显示为分段
+  --turn-audit        联检入站、出站、工具、子代理和主机管理，给出 clean/warn/failed
   --tree              业务分类、执行和节点；--node-id 展开子节点，--detail 读取命名明细\n  --execution-id <ID> 限定执行；--node-id <ID> 定位节点；--detail <名称> 如 request/response/receipt\n  --overview          错误码、来源与业务尝试概览，含稳定eventRef
   --event-ref <引用>  精确展开该事件（仍限时间/来源）
   --event-key <键>    精确业务键，列表为日期T时刻
@@ -248,7 +252,7 @@ function usage() {
 
 const VALUE_FLAGS = ['--from', '--to', '--contains', '--message-id', '--proposal-id', '--run-id', '--session-key', '--reminder-id', '--source', '--exclude-source', '--kind', '--exclude-kind', '--runtime-root', '--snowluma-root', '--limit', '--since', '--peer', '--last-turns', '--snapshot', '--format', '--fields', '--offset', '--interval','--keyword','--keyword-mode','--level','--context-before','--context-after','--output-bytes','--content-offset','--content-hash','--output-chars','--code','--event-key','--cron-job-id','--event-ref','--node-id','--execution-id','--detail','--interactions-for','--direction','--daily-feedback','--scheduled-at','--tool'];
 const LIST_FLAGS = {'--source': 'sources', '--exclude-source': 'excludeSources', '--kind': 'kinds', '--exclude-kind': 'excludeKinds','--keyword':'keywords','--level':'levels','--tool':'tools'};
-const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence','--business-only':'businessOnly'};
+const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--turn-audit':'turnAudit', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence','--business-only':'businessOnly'};
 
 function parseArgs(argv) {
   const result = {sources: [], excludeSources: [], kinds: [], excludeKinds: [], keywords:[], levels:[], tools:[]};
@@ -278,17 +282,17 @@ function parseArgs(argv) {
     const allowed = ['qqEvidence','peer','messageId','eventRef','from','to','since','limit','offset','contentOffset','contentHash','outputBytes','outputChars','runtimeRoot','json'];
     if (Object.entries(result).some(([key,value]) => !allowed.includes(key) && (!Array.isArray(value) || value.length))) throw Error('Invalid QQ evidence query');
   } else if (result.direction !== undefined) throw Error('Direction requires --interactions-for or --qq-messages');
-  if (['turns', 'errors', 'audit', 'stats', 'overview', 'tree', 'snapshot'].filter((name) => result[name]).length > 1) throw new Error('只能选择一个查询视图');
+  if (['turns', 'turnAudit', 'errors', 'audit', 'stats', 'overview', 'tree', 'snapshot'].filter((name) => result[name]).length > 1) throw new Error('只能选择一个查询视图');
   if ((result.tools.length || result.businessOnly) && !result.errors) throw Error('Tool and business filters require --errors');
   if (result.tools.some(tool => !/^[a-zA-Z0-9_.:-]{1,128}$/u.test(tool))) throw Error('Invalid tool name');
   if(result.format&&!['text','table','markdown'].includes(result.format))throw Error('Invalid format');
-  if((result.fields||result.format&&result.format!=='text')&&(result.turns||result.errors||result.audit||result.stats||result.overview||result.snapshot))throw Error('Table formatting requires event view');
+  if((result.fields||result.format&&result.format!=='text')&&(result.turns||result.turnAudit||result.errors||result.audit||result.stats||result.overview||result.snapshot))throw Error('Table formatting requires event view');
   if(result.since&&result.from)throw Error('since and from are mutually exclusive');
   if(result.snapshot&&(result.peer||result.lastTurns||result.contains||result.messageId||result.runId||result.sessionKey||result.proposalId||result.reminderId||result.sources.length||result.kinds.length))throw Error('snapshot is current owner state; event filters cannot be combined');
   if(result.follow&&(result.snapshot||result.lastTurns||result.offset||result.to))throw Error('follow cannot combine snapshot/last-turns/offset/to');
   if(result.keywordMode && !['any','all'].includes(result.keywordMode))throw Error('Invalid keyword mode');
   for(const name of ['contextBefore','contextAfter','contentOffset','outputBytes','outputChars'])if(result[name]!==undefined){result[name]=Number(result[name]);if(!Number.isSafeInteger(result[name])||result[name]<0||['contextBefore','contextAfter'].includes(name)&&result[name]>1000)throw Error('Invalid '+name);}
-  if((result.contextBefore||result.contextAfter)&&(result.stats||result.overview||result.turns||result.audit||result.snapshot))throw Error('Context requires events/errors view');
+  if((result.contextBefore||result.contextAfter)&&(result.stats||result.overview||result.turns||result.turnAudit||result.audit||result.snapshot))throw Error('Context requires events/errors view');
   return result;
 }
 
@@ -361,7 +365,7 @@ function renderQueryInternal(events, options = {}) {
   // --errors keeps native WARN/ERROR lines; they are often the only trace of a host failure.
   const knownFiltered=options.showKnown?correlated:correlated.filter(e=>!e.data.known);
   const hiddenKnown=correlated.length-knownFiltered.length;
-  const values = applyViewFilters(knownFiltered, {...viewFilters, raw: raw || Boolean(errors)});
+  const values = applyViewFilters(knownFiltered, {...viewFilters, raw: raw || Boolean(errors || options.turnAudit)});
   const hiddenRaw = applyViewFilters(knownFiltered, {...viewFilters, raw: true}).filter((item) => RAW_KINDS.has(item.kind)).length
     - values.filter((item) => RAW_KINDS.has(item.kind)).length;
   const limit = queryLimit(rawLimit),offset=Number(options.offset??0);
@@ -370,6 +374,10 @@ function renderQueryInternal(events, options = {}) {
   const range = {from: new Date(from).toISOString(), to: new Date(to).toISOString()};
   const window = `（${localTime(from)} 至 ${localTime(to)}）`;
   const rawNote = hiddenRaw ? `，已隐藏原生日志 ${hiddenRaw} 行（--raw 显示）` : '';
+  if(options.turnAudit){
+    const report=buildTurnAudit(values);
+    return {json:{schemaVersion:1,view:'turn-audit',...range,total:values.length,hiddenKnown,...report},lines:formatTurnAudit(report)};
+  }
   if(options.tree){const tree=executionTree(values,{...options,offset,limit});return{json:{schemaVersion:1,...range,...tree},lines:[JSON.stringify(tree,null,2)]};}
   if(options.overview){
     const found=collectErrors(values,undefined,{fullContent:Boolean(options.fullContent)}),sources=new Map();
@@ -429,7 +437,17 @@ export function renderQuery(events, options = {}) {
     if(value.contextEvents)value.contextEvents=value.contextEvents.map(event);
     if(value.items)value.items=value.items.map(item=>({...item,...(item.details?{details:item.details.map(event)}:{})}));
     if(options.fullContent)value.detailsExpanded=!!options.expand;
-    return options.noText?noTextProjection({...value,noText:true}):value;
+    if(!options.noText)return value;
+    const projected=noTextProjection({...value,noText:true});
+    if(value.view!=='turn-audit')return projected;
+    // Keep audit-specific technical facts; URLs and recorded backend error
+    // messages remain content and are omitted from the no-text view.
+    return {...projected,inbound:value.inbound,outbound:value.outbound,
+      tools:value.tools.map(({browserUrl,...item})=>item),
+      subagents:value.subagents.map(({errorText,...item})=>item),
+      hostAdmin:value.hostAdmin.map(({error,...item})=>item),
+      warnings:noTextProjection(value.warnings),errors:noTextProjection(value.errors),
+      accessDenials:noTextProjection(value.accessDenials),verdict:value.verdict};
   };
   // Fit complete presented records, including metadata added below. Only an
   // individual oversize record or global context needs lossless JSON fragments.

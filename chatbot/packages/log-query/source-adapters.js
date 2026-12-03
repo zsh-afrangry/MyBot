@@ -19,6 +19,7 @@ import {
   epochMs,
   normalizeTraceEvent,
   redactValue,
+  safeErrorSummary,
   summarizeText,
 } from '../observability/index.js';
 import {
@@ -231,7 +232,7 @@ function namedIds(value, result = {}) {
   }
   if (!value || typeof value !== 'object') return result;
   for (const [key, child] of Object.entries(value)) {
-    if (['sessionId', 'sessionKey', 'runId', 'traceId', 'spanId', 'parentSpanId', 'qqMessageId', 'messageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'jobId', 'taskId', 'conversationId'].includes(key) && (typeof child === 'string' || typeof child === 'number')) {
+    if (['sessionId', 'sessionKey', 'childSessionKey', 'runId', 'traceId', 'spanId', 'parentSpanId', 'qqMessageId', 'messageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'jobId', 'taskId', 'conversationId'].includes(key) && (typeof child === 'string' || typeof child === 'number')) {
       const name = key === 'messageId' ? 'qqMessageId' : key === 'jobId' ? 'cronJobId' : key;
       result[name] ??= String(child);
     }
@@ -288,7 +289,27 @@ function transcriptText(content) {
 function toolResultSummary(message, {fullContent = false} = {}) {
   const text = transcriptText(message.content);
   return {...normalizeToolResult({...message, content: Array.isArray(message.content) ? message.content : [{type: 'text', text}]}),
-    correlation: namedIds(parseJson(text)), textPreview: fullContent ? text : summarizeText(text)};
+    correlation: namedIds(parseJson(text), namedIds(message.details)), textPreview: fullContent ? text : summarizeText(text)};
+}
+
+function toolMetadata(tool, args) {
+  const data = {};
+  if (tool === 'browser') {
+    if (typeof args?.action === 'string') data.browserAction = summarizeText(args.action, 80);
+    const target = args?.targetId ?? args?.label;
+    if (typeof target === 'string') data.browserTargetId = summarizeText(target, 160);
+    if (typeof args?.url === 'string') {
+      try {
+        const url = new URL(args.url);
+        if (['http:', 'https:'].includes(url.protocol)) data.browserUrl = url.origin + url.pathname;
+      } catch {} // Invalid URLs carry no normalized browser URL.
+    }
+  } else if (tool === 'sessions_spawn') {
+    for (const [name, key] of [['spawnAgentId', 'agentId'], ['spawnLabel', 'label'], ['spawnMode', 'mode']]) {
+      if (typeof args?.[key] === 'string') data[name] = summarizeText(args[key], 160);
+    }
+  }
+  return redactValue(data);
 }
 
 /** Wrapped calls name the real tool in `arguments.id` (`openclaw:<plugin>:<tool>`
@@ -372,7 +393,8 @@ function transcriptEvents(dbFile, from, to, {expand = false, fullContent = false
             const ids = namedIds(argumentsValue);
             const declared = part.name ?? part.toolName ?? 'unknown';
             const actual = ['tool_call', 'dispatch_action'].includes(declared) ? wrappedToolName(argumentsValue?.id) ?? declared : declared;
-            push('agent.tool_call', {tool: actual, declaredTool: declared, arguments: fullContent ? argumentsValue : redactValue(argumentsValue), ...(expand ? {expanded: {arguments: deepParseJson(argumentsValue)}} : {})},
+            const metadata = toolMetadata(actual, ['tool_call', 'dispatch_action'].includes(declared) ? parseJson(argumentsValue.args) : argumentsValue);
+            push('agent.tool_call', {tool: actual, declaredTool: declared, ...metadata, arguments: fullContent ? argumentsValue : redactValue(argumentsValue), ...(expand ? {expanded: {arguments: deepParseJson(argumentsValue)}} : {})},
               {...baseCorrelation, ...correlationFrom(ids), ...(part.id ? {toolCallId: String(part.id)} : {})});
           } else if (part?.type === 'text' && String(part.text ?? '').trim()) {
             push('agent.reply', {text: part.text, role: 'assistant'});
@@ -406,6 +428,12 @@ function transcriptEvents(dbFile, from, to, {expand = false, fullContent = false
           ...(details.parentToolCallId ? {parentToolCallId: String(details.parentToolCallId)} : {})});
       }
     }
+    const spawnCalls = new Map(output.filter(item=>item.kind==='agent.tool_call' && item.data.tool==='sessions_spawn')
+      .map(item=>[JSON.stringify([item.correlation.sessionId,item.correlation.toolCallId]),item]));
+    for (const item of output.filter(item=>item.kind==='agent.tool_result')) {
+      const call = spawnCalls.get(JSON.stringify([item.correlation.sessionId,item.correlation.toolCallId]));
+      if (call) Object.assign(call.correlation, correlationFrom({taskId:item.correlation.taskId,childSessionKey:item.correlation.childSessionKey}));
+    }
     attachInboundRun(output);
     return {events: output, windows: privateWindows || windows};
   } catch (error) { if(error.code==='ENOENT')return {events:output,windows:[]};throw error; }
@@ -415,6 +443,49 @@ function agentDatabases(root) {
   const agents = path.join(root, 'agents');
   if (!fs.existsSync(agents)) return [];
   return fs.readdirSync(agents).map((id) => path.join(agents, id, 'agent', 'openclaw-agent.sqlite')).filter(fs.existsSync);
+}
+
+/** Current host-admin and confirmation states; the business database remains authoritative. */
+export function readHostAdminDatabase(file, from, to, options = {}) {
+  if (!fs.existsSync(file)) return [];
+  const db = new DatabaseSync(file, {readOnly: true});
+  const output = [];
+  const expanded = options.expand || options.fullContent;
+  try {
+    db.exec('PRAGMA busy_timeout=2000; BEGIN');
+    const read = (table, timestamp, make) => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return;
+      const time = `CASE WHEN ${timestamp}<10000000000 THEN ${timestamp}*1000 ELSE ${timestamp} END`;
+      for (const row of db.prepare(`SELECT * FROM ${table} WHERE ${time} BETWEEN ? AND ? ORDER BY ${timestamp}`).all(from, to)) {
+        output.push(normalizeQueryEvent({source: 'host-admin', ...make(row),
+          sourceRef: sourceRef(file, 0, {table, id: row.id ?? row.grant_id ?? row.proposal_id})}, options));
+      }
+    };
+    read('host_admin_actions', 'COALESCE(updated_at,created_at)', row => {
+      const hasError = row.error != null && String(row.error).trim() !== '';
+      return {at: epochMs(row.updated_at ?? row.created_at), kind: 'host_admin.action',
+        correlation: correlationFrom({proposalId: row.id, senderId: row.owner_qq}),
+        data: redactValue({actionId: row.action_id, state: row.state,
+          ...(hasError ? {error: safeErrorSummary(row.error)} : {}),
+          ...(row.state === 'failed' || hasError ? {status: 'failed', code: 'host_admin_action_failed'} : {}),
+          ...(expanded ? {plan: parseJson(row.plan), afterState: parseJson(row.after_state), execResult: parseJson(row.exec_result)} : {}),
+          snapshotOfCurrentState: true})};
+    });
+    read('confirmation_proposals', 'COALESCE(updated_at_utc,created_at_utc)', row => ({
+      at: epochMs(row.updated_at_utc ?? row.created_at_utc), kind: 'host_admin.proposal',
+      correlation: correlationFrom({proposalId: row.proposal_id, payloadHash: row.payload_hash, senderId: row.subject_id}),
+      data: redactValue({domain: row.domain, actionKind: row.action_kind, status: row.status,
+        expiresAtMs: epochMs(row.expires_at_utc, null), ...(expanded ? {scope: parseJson(row.scope_json)} : {}), snapshotOfCurrentState: true}),
+    }));
+    read('approval_grants', 'COALESCE(consumed_at_utc,issued_at_utc)', row => ({
+      at: epochMs(row.consumed_at_utc ?? row.issued_at_utc), kind: 'host_admin.grant',
+      correlation: correlationFrom({proposalId: row.proposal_id, payloadHash: row.payload_hash, qqMessageId: row.confirmation_message_id, senderId: row.subject_id}),
+      data: redactValue({grantId: row.grant_id, domain: row.domain, status: row.status,
+        ...(expanded ? {scope: parseJson(row.scope_json), consumptionResult: parseJson(row.consumption_result)} : {}), snapshotOfCurrentState: true}),
+    }));
+    db.exec('COMMIT');
+    return output;
+  } finally { db.close(); }
 }
 
 function readReminderDatabase(file, from, to, options = {}) {
@@ -539,15 +610,28 @@ export function attachTurnCorrelation(events) {
   }
   for (const list of bySession.values()) {
     list.sort((a, b) => a.epochMs - b.epochMs);
+    const dispatched = list.filter((item) => item.kind === 'qq.inbound_dispatched');
     const inbound = list.filter((item) => item.kind === 'qq.inbound');
-    for (const item of list.filter((candidate) => candidate.kind === 'agent.inbound')) {
+    const agentTurns = list.filter((candidate) => candidate.kind === 'agent.inbound');
+    for (let index = 0; index < agentTurns.length; index++) {
+      const item = agentTurns[index];
+      const prevInbound = index > 0 ? agentTurns[index - 1] : undefined;
       const text = String(item.data?.text ?? '').trim();
-      const platform = inbound
+      const platform = dispatched
         .filter((candidate) => Math.abs(candidate.epochMs - item.epochMs) <= 3_000
-          && (!text || String(candidate.data?.text ?? '').trim() === text))
-        .sort((a, b) => Math.abs(a.epochMs - item.epochMs) - Math.abs(b.epochMs - item.epochMs))[0];
+          && (!prevInbound || candidate.epochMs >= prevInbound.epochMs))
+        .sort((a, b) => Math.abs(a.epochMs - item.epochMs) - Math.abs(b.epochMs - item.epochMs))[0]
+        ?? inbound
+          .filter((candidate) => {
+            const delta = item.epochMs - candidate.epochMs;
+            const cText = String(candidate.data?.text ?? '').trim();
+            return delta >= -3_000 && delta <= 20_000
+              && (!prevInbound || candidate.epochMs >= prevInbound.epochMs - 3_000)
+              && (!text || !cText || cText === text || (text.includes('\n') && text.split('\n').some(line => line.trim() === cText)));
+          })
+          .sort((a, b) => Math.abs(a.epochMs - item.epochMs) - Math.abs(b.epochMs - item.epochMs))[0];
       if (!platform) continue;
-      const nextInbound = list.find((candidate) => candidate.kind === 'agent.inbound' && candidate.epochMs > item.epochMs + 1);
+      const nextInbound = agentTurns[index + 1];
       const end = nextInbound?.epochMs ?? item.epochMs + 120_000;
       const ids = {qqMessageId: platform.correlation.qqMessageId};
       for (const candidate of list) {
@@ -587,17 +671,20 @@ export function readChannelDelivery(file, from, to, options = {}) {
     db.exec('PRAGMA busy_timeout=2000; BEGIN');
     const events = readDeliveryRows(db,from,to).map(row => {
       const feedback = replyFeedbackData(row);
+      const inbound = /^(?:subject:\d+:)?in:(\d+):(\d+):(-?\d+):/u.exec(row.id);
       return event({at: row.at, source: 'channel-delivery', kind: 'qq.delivery_state',
         correlation: correlationFrom({qqMessageId: row.message_id == null || row.id.startsWith('pdf:') ? undefined : String(row.message_id),
-          eventKey:row.delivery_key, recipientId:row.peer, senderId:row.bot, runId:feedback.runId}),
+          replyToId:feedback.sourceMessageId??inbound?.[3], eventKey:row.delivery_key,
+          recipientId:row.peer??inbound?.[2], senderId:row.bot??inbound?.[1], runId:feedback.runId}),
         data: {ledgerId: row.id, status: row.status, snapshotOfCurrentState: true, ...feedback},
         sourceRef: sourceRef(file, 0, row.delivery_key ? {table:'qq_reply_parts',id:row.id} : {table:'outbound'})});
     });
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbound'").get()) {
       const failed = db.prepare("SELECT id, at FROM inbound WHERE status='failed' AND at BETWEEN ? AND ?");
       for (const row of failed.iterate(from, to)) {
+        const inbound = /^\d+:(\d+):(.+)$/u.exec(row.id);
         events.push(event({at: row.at, source: 'channel-delivery', kind: 'qq.inbound_failed',
-          correlation: correlationFrom({qqMessageId: row.id}),
+          correlation: correlationFrom({qqMessageId: inbound?.[2]??row.id, senderId:inbound?.[1]}),
           data: {status: 'failed', code: 'qq_inbound_failed', snapshotOfCurrentState: true},
           sourceRef: sourceRef(file, 0, {table: 'inbound', id: row.id})}));
       }

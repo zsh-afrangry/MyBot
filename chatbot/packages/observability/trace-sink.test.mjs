@@ -3,10 +3,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {createTraceSink, normalizeTraceEvent} from './index.js';
+import {createTraceSink, normalizeTraceEvent, safeErrorSummary} from './index.js';
 
 const rotationBytes = 4 * 1024 * 1024;
 const at = '2026-01-01T00:00:00Z';
+
+test('safe error summaries retain code and cause without credentials, binary payloads or private fields', () => {
+  const error = Object.assign(Error('failed\n Bearer fixture-secret\t sk-fixture0123456789 base64://QUJD+/== https://user:pass@example.test/path\n'), {
+    code: '  QQ_SEND_FAILED  ', request: {text: 'PRIVATE_CHAT'}, stack: 'PRIVATE_STACK',
+  });
+  const summary = safeErrorSummary(error, {limit: 300});
+  assert.equal(summary, 'QQ_SEND_FAILED: failed Bearer [REDACTED] [REDACTED] base64://[redacted] https://[redacted]@example.test/path');
+  for (const value of ['fixture-secret','sk-fixture0123456789','QUJD+/==','user:pass','PRIVATE_']) assert(!summary.includes(value));
+  assert(!/[\r\n\t]|\s{2}/u.test(summary));
+  assert.equal(safeErrorSummary(error, {limit: 17}), summary.slice(0, 17));
+  assert.equal(safeErrorSummary(Error('x'.repeat(200))).length, 160);
+  assert.equal(safeErrorSummary(undefined), 'unknown error');
+  assert.equal(safeErrorSummary('plain\n rejection'), 'plain rejection');
+  assert.equal(safeErrorSummary({code: 42, message: 'typed code'}), 'typed code');
+});
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-trace-sink-'));

@@ -1,0 +1,144 @@
+// Pure frontend/backend inspection of the supplied evidence. No runtime reads or sends.
+import {epochMs} from '../observability/index.js';
+import {callMembers,collectErrors,pairCalls} from './log-query-views.mjs';
+
+const silent = item => item.data?.isSilent === true || /^(?:NO_REPLY|HEARTBEAT_OK)$/u.test(String(item.data?.text ?? '').trim());
+const unique = values => [...new Set(values.filter(value => value != null && value !== '').map(String))];
+const succeeded = status => ['succeeded','success','completed','ok'].includes(status);
+const ledgerOrigin = item => /^(?:subject:\d+:)?in:(\d+):(\d+):(-?\d+):/u.exec(item.data?.ledgerId ?? '');
+const sourceMessage = item => item.data?.sourceMessageId ?? item.correlation.replyToId ?? ledgerOrigin(item)?.[3];
+
+function selectEvents(events, {messageId,sessionKey,peer,from,to}) {
+  const pool = events.filter(item => item.epochMs >= epochMs(from, -Infinity) && item.epochMs <= epochMs(to, Infinity));
+  if (!messageId && !sessionKey && !peer) return pool;
+  const seeds = pool.filter(item => {
+    const c = item.correlation;
+    return (!messageId || [c.qqMessageId,c.replyToId,sourceMessage(item)].includes(String(messageId)))
+      && (!sessionKey || c.sessionKey === sessionKey)
+      && (!peer || [c.senderId,c.recipientId,c.subjectId].includes(String(peer)) || c.sessionKey?.endsWith(':kurumi-qq:direct:'+peer));
+  });
+  // A session alone must not join unrelated turns. Only explicit child-session
+  // references join their transcript; tool IDs stay scoped by their session.
+  const children = new Set(pool.map(item=>item.correlation.childSessionKey).filter(Boolean));
+  const keys = item => {
+    const c = item.correlation;
+    return [...(sourceMessage(item)?[JSON.stringify(['qqMessageId','',sourceMessage(item)])]:[]),...['qqMessageId','replyToId','runId','taskId','proposalId','payloadHash','executionId','eventKey','toolCallId','parentToolCallId','childSessionKey',
+      ...(children.has(c.sessionKey)?['sessionKey']:[])].filter(key=>c[key]).map(key => {
+      const name = key === 'replyToId' ? 'qqMessageId' : key === 'parentToolCallId' ? 'toolCallId' : key === 'childSessionKey' ? 'sessionKey' : key;
+      return JSON.stringify([name,name==='toolCallId'?(c.sessionKey??c.sessionId??''):'',c[key]]);
+    })];
+  };
+  const index = new Map();
+  for (const item of pool) for (const key of keys(item)) {
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(item);
+  }
+  const selected = new Set(seeds), queue = [...seeds], seen = new Set();
+  for (let i=0; i<queue.length; i++) for (const key of keys(queue[i])) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const item of index.get(key) ?? []) if (!selected.has(item)) {selected.add(item);queue.push(item);}
+  }
+  return pool.filter(item=>selected.has(item));
+}
+
+function outboundItems(events) {
+  const ledger = events.filter(item=>item.source==='channel-delivery' && item.kind==='qq.delivery_state');
+  const snow = events.filter(item=>item.source==='snowluma' && item.kind==='qq.outbound');
+  const items = ledger.map(item=>({source:item.source,kind:item.kind,at:item.at,epochMs:item.epochMs,
+    qqMessageId:item.correlation.qqMessageId,sourceMessageId:sourceMessage(item),
+    recipientId:item.correlation.recipientId??ledgerOrigin(item)?.[2],ledgerId:item.data.ledgerId,status:item.data.status,eventRef:item.eventRef,
+    delivered:['sent','delivered','accepted','platform_accepted'].includes(item.data.status),evidence:[item.source]}));
+  for (const item of snow) {
+    // SnowLuma has no platform outbound ID. Pair at most one log record per
+    // accepted ledger part, and label this weaker, second-resolution match.
+    const match = items.filter(row=>row.delivered && !row.evidence.includes('snowluma')
+      && row.recipientId && row.recipientId===item.correlation.recipientId
+      && row.sourceMessageId && [item.correlation.qqMessageId,item.correlation.replyToId].includes(row.sourceMessageId)
+      && Math.abs(row.epochMs-item.epochMs)<=3000)
+      .sort((a,b)=>Math.abs(a.epochMs-item.epochMs)-Math.abs(b.epochMs-item.epochMs))[0];
+    if (match) {match.evidence.push('snowluma');match.correlationQuality='time-window';}
+    else items.push({source:item.source,kind:item.kind,at:item.at,epochMs:item.epochMs,
+      sourceMessageId:item.correlation.replyToId??item.correlation.qqMessageId,recipientId:item.correlation.recipientId,
+      status:'sent',delivered:true,eventRef:item.eventRef,evidence:[item.source]});
+  }
+  return items.sort((a,b)=>a.epochMs-b.epochMs);
+}
+
+function subagentItems(events, calls) {
+  const runs = events.filter(item=>item.kind==='subagent.task_run');
+  const items = runs.map(item=>({taskId:item.correlation.taskId,agentId:item.data.agentId,
+    childSessionKey:item.data.childSessionKey??item.correlation.childSessionKey,status:item.data.status,
+    durationMs:item.data.durationMs,toolUseCount:item.data.toolUseCount,errorText:item.data.errorText}));
+  for (const call of calls.filter(call=>call.tool==='sessions_spawn')) {
+    const members = callMembers(call);
+    const taskId = members.map(item=>item.correlation.taskId).find(Boolean);
+    const childSessionKey = members.map(item=>item.correlation.childSessionKey).find(Boolean);
+    const start = members.find(item=>item.kind==='agent.tool_call');
+    const match = items.find(item=>taskId && item.taskId===taskId || childSessionKey && item.childSessionKey===childSessionKey);
+    if (match) {match.agentId??=start?.data.spawnAgentId;continue;}
+    const result = members.find(item=>item.kind==='agent.tool_result');
+    items.push({taskId,agentId:start?.data.spawnAgentId,childSessionKey,
+      status:['error','deny'].includes(call.outcome)?'failed':result?.data.summary?.status??'pending',
+      // A spawn-call duration measures admission, not child execution.
+      durationMs:null,toolUseCount:undefined,errorText:call.errorCode});
+  }
+  return items;
+}
+
+export function buildTurnAudit(events, options = {}) {
+  events = selectEvents(events, options);
+  const calls = pairCalls(events);
+  const found = collectErrors(events, calls).items;
+  const warnings = found.filter(item=>item.type==='host_warning');
+  const errors = found.filter(item=>item.type!=='host_warning');
+  const accessDenials = found.filter(item=>item.type==='access_denied');
+  const incoming = events.filter(item=>['qq.inbound','agent.inbound'].includes(item.kind));
+  const qqMessageIds = unique(incoming.map(item=>item.correlation.qqMessageId));
+  const agentInboundCount = incoming.filter(item=>item.kind==='agent.inbound').length;
+  const inbound = {count:Math.max(qqMessageIds.length,agentInboundCount),qqMessageIds,
+    sessionKeys:unique(incoming.map(item=>item.correlation.sessionKey)),agentInboundCount,
+    aborted:events.some(item=>item.kind==='agent.turn_aborted'),
+    silentReply:events.some(item=>item.kind==='agent.reply' && silent(item))};
+  const items = outboundItems(events);
+  const count = items.filter(item=>item.delivered).length;
+  const deliveryError = events.some(item=>['qq.delivery_state','qq.delivery_error','qq.delivery_failed'].includes(item.kind)
+    && (item.data.isError===true || item.data.ok===false || ['error','failed','rejected'].includes(item.data.status)))
+    || errors.some(item=>/delivery|outbound/u.test(item.kind??'') || /^(?:qq_)?(?:reply_)?delivery/u.test(item.code??''));
+  const outbound = {count,items,silentDropSuspected:events.some(item=>item.kind==='qq.silent_drop_suspected')
+    || count===0 && !deliveryError && events.some(item=>item.kind==='agent.reply' && !silent(item) && String(item.data?.text??'').trim())};
+  const tools = calls.map(call=>{
+    const start = callMembers(call).find(item=>item.kind==='agent.tool_call');
+    return {tool:call.tool,declaredTool:call.declaredTool,outcome:call.outcome,businessOutcome:call.businessOutcome,
+      errorCode:call.errorCode,durationMs:call.durationMs,browserAction:start?.data.browserAction,
+      browserTargetId:start?.data.browserTargetId,browserUrl:start?.data.browserUrl};
+  });
+  const subagents = subagentItems(events,calls);
+  const hostAdmin = events.filter(item=>item.source==='host-admin').map(item=>({kind:item.kind,
+    proposalId:item.correlation.proposalId,actionId:item.data.actionId,status:item.data.status??item.data.state,
+    state:item.data.state,error:item.data.error}));
+  const reasons = [];
+  if (errors.length) reasons.push('errors');
+  if (accessDenials.length) reasons.push('access_denied');
+  if (inbound.aborted) reasons.push('turn_aborted');
+  if (outbound.silentDropSuspected) reasons.push('silent_drop_suspected');
+  const failed = reasons.length>0;
+  if (warnings.length) reasons.push('host_warnings');
+  if (tools.some(tool=>tool.outcome==='pending')) reasons.push('pending_tools');
+  if (subagents.some(item=>!succeeded(item.status))) reasons.push('subagent_not_succeeded');
+  return {inbound,outbound,tools,subagents,hostAdmin,warnings,errors,accessDenials,
+    verdict:{status:failed?'failed':reasons.length?'warn':'clean',reasons}};
+}
+
+export function formatTurnAudit(report) {
+  return [`回合体检 ${report.verdict.status}${report.verdict.reasons.length?'：'+report.verdict.reasons.join(', '):''}`,
+    `入站 ${report.inbound.count}，出站 ${report.outbound.count}，工具 ${report.tools.length}，子代理 ${report.subagents.length}，主机管理 ${report.hostAdmin.length}`,
+    `错误 ${report.errors.length}，警告 ${report.warnings.length}，权限拒绝 ${report.accessDenials.length}`,
+    ...report.tools.map(item=>`工具 ${item.tool} ${item.outcome} business=${item.businessOutcome}`
+      +(item.errorCode?` code=${item.errorCode}`:'')+(item.durationMs!=null?` ${item.durationMs}ms`:'')
+      +[item.browserAction,item.browserTargetId,item.browserUrl].filter(Boolean).map(value=>' '+value).join('')),
+    ...report.subagents.map(item=>`子代理 ${item.taskId??item.childSessionKey??item.agentId??'?'} ${item.status??'pending'}`),
+    ...report.hostAdmin.map(item=>`主机管理 ${item.kind} ${item.proposalId??'?'} ${item.actionId??''} ${item.status??'unknown'}`),
+    ...report.errors.map(item=>`错误 ${item.tool??item.kind??item.type} ${item.code}`),
+    ...report.warnings.map(item=>`警告 ${item.kind??item.type} ${item.code}`)];
+}

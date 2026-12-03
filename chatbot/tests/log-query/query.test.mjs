@@ -27,6 +27,7 @@ function register(service) {
 const decode=r=>JSON.parse(r.content[0].text);
 test('retained history is unrestricted; typed filters and deployment roots remain explicit',()=>{
  const q=queryOptions({},NOW);assert.equal(Date.parse(q.to)-Date.parse(q.from),7200000);assert.deepEqual(q.sources,SOURCES);
+ assert(SOURCES.includes('host-admin'));assert.deepEqual(queryOptions({sources:['host-admin']},NOW).sources,['host-admin']);
  for(const a of [{since:'1h',from:'2026-11-10 00:00'},{limit:101},{offset:-1},{sources:['snowluma-messages']},{sources:['papers','papers']},{runtimeRoot:'/tmp'},{command:'id'},{runId:12},{runId:''},{runId:'x\0y'},{messageId:'1;id'},{kind:'x\n--expand'},{view:'repair'},{from:'2026-02-30 01:00'},{view:'stats',offset:0}])assert.throws(()=>queryOptions(a,NOW));
  assert.equal(queryOptions({since:'all'},NOW).from,'1970-01-01T00:00:00.000Z');assert.equal(queryOptions({},NOW).noText,false);assert.equal(queryOptions({since:'800d',noText:true,expand:true},NOW).noText,true);
  assert.equal(Date.parse(queryOptions({since:'8d'},NOW).to)-Date.parse(queryOptions({since:'8d'},NOW).from),8*86400000);

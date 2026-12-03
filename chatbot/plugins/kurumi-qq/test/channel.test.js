@@ -5,10 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import {EventEmitter} from 'node:events';
+import {registerHooks} from 'node:module';
 import {finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher} from 'openclaw/plugin-sdk/reply-dispatch-runtime';
 import {account, ownerTarget, Ledger, MAX_IMAGE_BYTES, MAX_MEDIA_PER_PAYLOAD, sendPayload, sendImage, localImage, splitForQQ} from '../../../packages/qq-delivery/index.js';
 import {sendQueuedText} from '../../../packages/qq-delivery/cron-text-feedback.js';
-import {parseInbound,handleInbound} from '../src/inbound.js';
+import {parseInbound,handleInbound,createOneBotInbound} from '../src/inbound.js';
 import qqPlugin from '../index.js';
 function fixture(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-channel-'));fs.writeFileSync(path.join(dir,'token'),'test',{mode:0o600});const cfg=withAccess({channels:{'kurumi-qq':{enabled:true,ownerId:'365999865',httpUrl:'http://127.0.0.1:1',wsUrl:'ws://127.0.0.1:2',httpTokenFile:path.join(dir,'token'),wsTokenFile:path.join(dir,'token'),stateDir:dir,mediaRoot:dir,sendLimit:10}}});return {dir,cfg,a:account(cfg)};}
 const valid={post_type:'message',message_type:'private',self_id:123456789,user_id:365999865,message_id:789,message:[{type:'text',data:{text:'你好'}}]};
@@ -324,7 +326,7 @@ test('Delivery error logs contain only a bounded, single-line summary with token
   code:'QQ_SEND_FAILED',request:{text:'PRIVATE_CHAT_SENTINEL'},stack:'PRIVATE_STACK_SENTINEL',
  });
  const cases=[
-  [sensitive,'QQ_SEND_FAILED: failed Bearer [redacted] base64://[redacted] Bearer [redacted]'],
+  [sensitive,'QQ_SEND_FAILED: failed Bearer [REDACTED] base64://[redacted] Bearer [REDACTED]'],
   [Object.assign(Error('delivery\n  rejected'),{code:'  '}),'delivery rejected'],
   [Object.assign(Error('typed code'),{code:42}),'typed code'],
   ['string\n  rejection','string rejection'],
@@ -344,4 +346,92 @@ test('Delivery error logs contain only a bounded, single-line summary with token
  }
  const ledger=new Ledger(dir);
  try{assert.equal(ledger.db.prepare("SELECT COUNT(*) n FROM inbound WHERE status='failed'").get().n,cases.length);}finally{ledger.close();}
+});
+
+function inboundRuntime(dispatch) {
+ return {channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},
+  session:{resolveStorePath:()=>'/fixture',recordInboundSession:async()=>{}},
+  reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:dispatch}}};
+}
+function silentDrops(dir) {
+ const file=path.join(dir,'trace-events.jsonl');
+ return fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse).filter(row=>row.kind==='qq.silent_drop_suspected'):[];
+}
+for(const [name,dispatch,expected] of [
+ ['assistant started',async({replyOptions})=>replyOptions.onAssistantMessageStart(),{suppressedBlockCount:0,suppressedFinalCount:0,assistantStarted:true}],
+ ['suppressed block and final',async({dispatcherOptions})=>{
+  await dispatcherOptions.deliver({text:'non-commentary block'},{kind:'block'});
+  await dispatcherOptions.deliver({text:'private reasoning',isReasoning:true},{kind:'final'});
+ },{suppressedBlockCount:1,suppressedFinalCount:1,assistantStarted:false}],
+ ['empty progress',async({replyOptions})=>{replyOptions.onAssistantMessageStart();await replyOptions.onToolStart();},
+  {suppressedBlockCount:1,suppressedFinalCount:0,assistantStarted:true}],
+])test(`A completed zero-outbound turn alerts on ${name} without failing its ledger`,async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const warnings=[];
+ const result=await handleInbound({cfg,runtime:inboundRuntime(dispatch),event:valid,selfId:'123456789',
+  log:{warn:message=>warnings.push(message)},deliverOverride:async()=>assert.fail('suppressed replies must not send')});
+ assert.equal(result.ok,true);
+ assert.deepEqual(warnings,['Kurumi QQ turn completed with zero outbound deliveries']);
+ const [event]=silentDrops(dir);assert.equal(silentDrops(dir).length,1);
+ assert.deepEqual(event.correlation,{qqMessageId:'789',sessionKey:'agent:main:kurumi-qq:direct:365999865',senderId:'365999865'});
+ assert.deepEqual(event.data,{level:'warn',status:'failed',code:'qq_silent_drop_suspected',deliveredCount:0,...expected});
+ const ledger=new Ledger(dir);try{assert.equal(ledger.db.prepare('SELECT status FROM inbound').get().status,'completed');}finally{ledger.close();}
+});
+for(const payload of [{text:'已完成'},{text:'NO_REPLY'},{text:' HEARTBEAT_OK '},{text:'internal silent body',isSilent:true}]){
+ test(`Delivered or intentionally silent replies do not raise silent-drop alerts (${JSON.stringify(payload)})`,async t=>{
+  const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let delivered=0;const warnings=[];
+  const runtime=inboundRuntime(async({dispatcherOptions,replyOptions})=>{
+   replyOptions.onAssistantMessageStart();await dispatcherOptions.deliver(payload,{kind:'final'});
+  });
+  assert((await handleInbound({cfg,runtime,event:valid,selfId:'123456789',log:{warn:line=>warnings.push(line)},deliverOverride:async()=>{delivered++;}})).ok);
+  assert.equal(delivered,payload.text==='已完成'?1:0);
+  assert.deepEqual(silentDrops(dir),[]);assert.deepEqual(warnings,[]);
+ });
+}
+test('Unavailable diagnostic sinks cannot change a successful inbound return or ledger state',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const sink=path.join(dir,'not-a-directory');fs.writeFileSync(sink,'fixture');
+ const runtime=inboundRuntime(async({replyOptions})=>{
+  replyOptions.onAssistantMessageStart();cfg.channels['kurumi-qq'].stateDir=sink;
+ });
+ assert((await handleInbound({cfg,runtime,event:valid,selfId:'123456789'})).ok);
+ const ledger=new Ledger(dir);try{assert.equal(ledger.db.prepare('SELECT status FROM inbound').get().status,'completed');}finally{ledger.close();}
+});
+test('Buffered inbound failures retain a sanitized cause in host logs',{timeout:5000},async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const failure=Object.assign(Error('failed\n Bearer fixture-secret base64://QUJD https://user:pass@example.test/path'),{code:'INBOUND_FAILED',request:{text:'PRIVATE_CHAT'}});
+ const logged=Promise.withResolvers(),logs=[];
+ const inbound=createOneBotInbound({cfg,selfId:'123456789',runtime:inboundRuntime(async()=>{throw failure;}),
+  log:{error:line=>{logs.push(line);logged.resolve();}}});
+ t.after(()=>inbound.close());
+ await inbound.enqueue(valid);await logged.promise;
+ assert.deepEqual(logs,['Kurumi QQ inbound failed; see task state: INBOUND_FAILED: failed Bearer [REDACTED] base64://[redacted] https://[redacted]@example.test/path']);
+ const ledger=new Ledger(dir);try{assert.equal(ledger.db.prepare('SELECT status FROM inbound').get().status,'failed');}finally{ledger.close();}
+});
+test('Gateway enqueue and socket errors log bounded sanitized summaries without using a network',{timeout:5000},async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ await mockOneBot(t,cfg);
+ const socket=new EventEmitter();socket.close=()=>{};
+ const key='kurumi-qq-log-fixture';globalThis[key]=socket;t.after(()=>delete globalThis[key]);
+ const url=new URL('../index.js?logging-fixture',import.meta.url).href;
+ const hook=registerHooks({resolve(specifier,context,next){
+  if(specifier==='ws'&&context.parentURL===url)return {url:'data:text/javascript,'+encodeURIComponent(`export default class {constructor(){return globalThis[${JSON.stringify(key)}];}}`),shortCircuit:true};
+  return next(specifier,context);
+ }});
+ let gateway;try{gateway=(await import(url)).plugin.gateway;}finally{hook.deregister();}
+ const controller=new AbortController(),reported=Promise.withResolvers(),logs=[];
+ const failure=Object.assign(Error('failed\n Bearer fixture-secret sk-fixture0123456789 base64://QUJD https://user:pass@example.test/path'),{code:'QQ_FAILED',request:{text:'PRIVATE_CHAT'}});
+ const runtime=inboundRuntime(async()=>{});runtime.channel.routing.resolveAgentRoute=()=>{throw failure;};
+ const task=gateway.startAccount({cfg,account:account(cfg),abortSignal:controller.signal,setStatus(){},getStatus:()=>({}),
+  log:{error:line=>{logs.push(line);reported.resolve();},warn:line=>logs.push(line)}},{runtime});
+ try{
+  // Login is a mocked fetch; waiting one microtask lets the gateway install listeners.
+  while(socket.listenerCount('message')===0)await new Promise(resolve=>setImmediate(resolve));
+  socket.emit('message',Buffer.from(JSON.stringify(valid)));await reported.promise;
+  socket.emit('error',failure);
+  const summary='QQ_FAILED: failed Bearer [REDACTED] [REDACTED] base64://[redacted] https://[redacted]@example.test/path';
+  assert.deepEqual(logs,[`Kurumi QQ inbound failed; see task state: ${summary}`,`Kurumi QQ socket error: ${summary}`]);
+  assert(!JSON.stringify(logs).includes('PRIVATE_CHAT'));
+ }finally{controller.abort();await task;}
 });

@@ -24,6 +24,15 @@ export function redactText(value) {
     .replace(API_KEY, '[REDACTED]');
 }
 
+export function safeErrorSummary(error, {limit = 160} = {}) {
+  const code = typeof error?.code === 'string' && error.code.trim() ? error.code.trim() : '';
+  const message = typeof error?.message === 'string' && error.message.trim() ? error.message : String(error ?? 'unknown error');
+  return redactText([code, message].filter(Boolean).join(': '))
+    .replace(/base64:\/\/[A-Za-z0-9+/=]+/giu, 'base64://[redacted]')
+    .replace(/(https?:\/\/)[^/\s@]+@/giu, '$1[redacted]@')
+    .replace(/\s+/gu, ' ').trim().slice(0, limit);
+}
+
 export function redactValue(value, key = '') {
   if (SECRET_KEY.test(key) && !(TOKEN_COUNT.test(key) && typeof value === 'number' && Number.isFinite(value))
     && !(TOKEN_DETAILS.test(key) && value && typeof value === 'object' && !Array.isArray(value))) return '[REDACTED]';
@@ -108,7 +117,7 @@ export function correlationFrom(value = {}) {
     'sessionId', 'sessionKey', 'runId', 'traceId', 'spanId', 'parentSpanId',
     'qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId',
     'cronJobId', 'taskId', 'conversationId', 'senderId', 'recipientId', 'eventKey',
-    'executionId', 'toolCallId', 'parentToolCallId', 'subjectId',
+    'executionId', 'toolCallId', 'parentToolCallId', 'subjectId', 'childSessionKey',
   ];
   const result = {};
   for (const name of names) {

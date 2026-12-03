@@ -1,5 +1,6 @@
 import {allowedMembers} from '../../packages/access-control/index.js';
 import {registerHostToolBoundary, reportAcceptedInbound} from '../../packages/host-control/index.js';
+import {safeErrorSummary} from '../../packages/observability/index.js';
 import WebSocket from 'ws';
 import {registerAcceptanceTools} from './src/acceptance.js';
 import {account, CHANNEL, token, onebot, sendPayload} from '../../packages/qq-delivery/index.js';
@@ -34,9 +35,9 @@ export const plugin={
    socket.on('message',data=>{
     if(stopped)return;
     let event;try{event=JSON.parse(data.toString());}catch{return;}
-    void inbound.enqueue(event).catch(()=>ctx.log?.error?.('Kurumi QQ inbound failed; see task state'));
+    void inbound.enqueue(event).catch(e=>ctx.log?.error?.(`Kurumi QQ inbound failed; see task state: ${safeErrorSummary(e)}`));
    });
-   socket.on('error',()=>ctx.log?.warn('Kurumi QQ socket error'));
+   socket.on('error',e=>ctx.log?.warn?.(`Kurumi QQ socket error: ${safeErrorSummary(e)}`));
    socket.on('close',()=>{ctx.setStatus({...ctx.getStatus(),connected:false});if(!stopped)timer=setTimeout(connect,3000);});
   };
   const stop=()=>{stopped=true;clearTimeout(timer);socket?.close();signalStopped();};

@@ -2,6 +2,7 @@ import {parseConfirmationText,recordConfirmationDelivery} from '@kurumi/confirma
 import {createInboundDebouncer} from 'openclaw/plugin-sdk/channel-inbound-debounce';
 import {shouldComputeCommandAuthorized} from 'openclaw/plugin-sdk/command-detection';
 import {createAssistantComposer,visibleAssistantReply} from '../../../packages/response-core/index.js';
+import {createTraceSink,safeErrorSummary} from '../../../packages/observability/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {activeSubject, agentFor, sessionFor, targetSubject} from '../../../packages/access-control/index.js';
@@ -11,13 +12,6 @@ import {stageImage,readPrivateQuote} from './media.js';
 import {receiveAttachments,attachmentContext,shouldReplyToFailedAttachments} from './attachments.js';
 const MAX_TEXT_LENGTH=16000;
 const MAX_BATCH_MESSAGES=16;
-
-function safeErrorSummary(e){
- const code=typeof e?.code==='string'&&e.code.trim()?e.code:'';
- const message=typeof e?.message==='string'&&e.message.trim()?e.message:String(e??'unknown error');
- return [code,message].filter(Boolean).join(': ').replace(/Bearer\s+\S+/gi,'Bearer [redacted]')
-  .replace(/base64:\/\/[A-Za-z0-9+/=]+/g,'base64://[redacted]').replace(/\s+/g,' ').trim().slice(0,160);
-}
 
 function senderDisplayName(event,senderId){
  const sender=event.sender;
@@ -112,7 +106,7 @@ export function createOneBotInbound(options){
  const input={...options,a,ingressKind:'onebot'};
  let ledger,closed=false,draining;
  const keys=new Set(); // At most the trusted subjects in this account's policy.
- const reportError=()=>log?.error?.('Kurumi QQ inbound failed; see task state');
+ const reportError=e=>log?.error?.(`Kurumi QQ inbound failed; see task state: ${safeErrorSummary(e)}`);
  const debouncer=createInboundDebouncer({
   debounceMs,maxWaitMs,serializeImmediate:debounceMs>0,
   buildKey:({route})=>route.sessionKey,
@@ -124,7 +118,7 @@ export function createOneBotInbound(options){
    await runAdmittedInbound(input,ledger,entries,lifecycle);
   }}),
   onError:reportError,
-  onCancel:entries=>{try{finishBatch(ledger,entries,'failed');}catch{reportError();}},
+  onCancel:entries=>{try{finishBatch(ledger,entries,'failed');}catch(e){reportError(e);}},
  });
  return {
   async enqueue(event){
@@ -194,18 +188,30 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
    return {ok:true,sessionKey:route.sessionKey,modelDispatched:true,attachmentReply:true};
   }
   if(attachments.length)traceFile(cfg,{kind:'paper.qq_ingress_route',correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey},data:{decision:'model',modelDispatched:true,attachmentCount:attachments.length}});
+  try{
+   if(cfg?.channels?.[CHANNEL]?.stateDir)createTraceSink(path.join(cfg.channels[CHANNEL].stateDir,'trace-events.jsonl')).emit({source:'trace-events',kind:'qq.inbound_dispatched',
+    correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey,senderId:subject.qq},
+    data:{messageIds:entries.map(entry=>entry.msg.messageId),batched}});
+  }catch{}
   let index=0,deliveryError,progressText='';const progressSent=new Set();
+  let deliveredCount=0,suppressedBlockCount=0,suppressedFinalCount=0,sawSilentReply=false,assistantStarted=false;
   const deliverReply=async(payload,info)=>{
+   const rawText=payload?.text?.trim()??'';
+   if(payload?.isSilent===true||/^(?:NO_REPLY|HEARTBEAT_OK)$/u.test(rawText))sawSilentReply=true;
    // Report unsent/filtered replies explicitly so OpenClaw does not treat a suppressed
    // media-bearing block reply as delivered and deduplicate the subsequent final reply.
-   if(!visibleAssistantReply(payload,info))return {visibleReplySent:false};
+   if(payload?.isSilent===true||!visibleAssistantReply(payload,info)){
+    if(info.kind==='block')suppressedBlockCount++;else if(info.kind==='final')suppressedFinalCount++;
+    return {visibleReplySent:false};
+   }
    if(info.kind==='block'){
-    const text=payload.text?.trim();if(!text || progressSent.has(text))return {visibleReplySent:false};progressSent.add(text);
+    const text=payload.text?.trim();if(!text || progressSent.has(text)){suppressedBlockCount++;return {visibleReplySent:false};}progressSent.add(text);
    }
    const urls=Array.isArray(payload.mediaUrls)&&payload.mediaUrls.length?payload.mediaUrls:(payload.mediaUrl?[payload.mediaUrl]:[]);
    const args={cfg,to,signal,text:payload.text??'',mediaUrl:urls[0],...(urls.length>1?{mediaUrls:urls}:{}),replyToId:payload.replyToId,key:`in:${msg.id}:${index++}`};
    targetSubject(to,cfg,'qq.reply');
    const receipt=await (deliverOverride??sendPayload)({...args,onTextPlan:feedback?.plan});
+   deliveredCount++;
    if(info.kind==='final'&&subject.role==='owner'&&receipt?.messageId&&payload.text)recordConfirmationDelivery({accountId:'default',conversationId:to,sourceMessageId:msg.messageId,messageId:String(receipt.messageId),text:payload.text});
   };
   await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({ctx,cfg,dispatcherOptions:{deliver:deliverReply,
@@ -214,9 +220,17 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
    // SDK partials contain sanitized visible assistant text; reasoning uses a different callback.
    // Buffer the full message and flush only when a real tool begins. Final-only text stays final.
    onPartialReply:payload=>{progressText=typeof payload.text==='string'?payload.text:progressText;return false;},
-   onAssistantMessageStart:()=>{progressText='';},
+   onAssistantMessageStart:()=>{assistantStarted=true;progressText='';},
    onToolStart:async()=>{const text=progressText;progressText='';await deliverReply({text,isCommentary:true},{kind:'block'});},
   }});
   if(deliveryError)throw deliveryError;
+  if(deliveredCount===0&&!sawSilentReply&&(suppressedBlockCount>0||suppressedFinalCount>0||assistantStarted)){
+   log?.warn?.('Kurumi QQ turn completed with zero outbound deliveries');
+   try{
+    if(cfg?.channels?.[CHANNEL]?.stateDir)createTraceSink(path.join(cfg.channels[CHANNEL].stateDir,'trace-events.jsonl')).emit({source:'trace-events',kind:'qq.silent_drop_suspected',
+     correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey,senderId:subject.qq},
+     data:{level:'warn',status:'failed',code:'qq_silent_drop_suspected',deliveredCount:0,suppressedBlockCount,suppressedFinalCount,assistantStarted}});
+   }catch{} // Diagnostics must not change the completed-turn contract.
+  }
   return {ok:true,sessionKey:route.sessionKey,stagedImages:media.length,quoteLoaded:!!quote,modelDispatched:true};
 }

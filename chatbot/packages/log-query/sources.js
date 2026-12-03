@@ -2,7 +2,7 @@
 import path from 'node:path';
 export const SOURCES=Object.freeze([
   'openclaw-runtime','openclaw-session','openclaw-receipt','snowluma','cron-runs','channel-delivery',
-  'access-control','trace-events','personal-reminders','personal-reminder-list','kurumi-memory','e7','flights',
+  'access-control','trace-events','host-admin','personal-reminders','personal-reminder-list','kurumi-memory','e7','flights',
   'papers','web-deepseek','knowledgemap','proactive','snowluma-messages',
 ]);
 export const QQ_SOURCES=Object.freeze(SOURCES.filter(id=>!['proactive','snowluma-messages'].includes(id)));

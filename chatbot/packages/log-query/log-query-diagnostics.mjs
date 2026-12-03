@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {normalizeTraceEvent,correlationFrom,redactText} from '../observability/index.js';
+import {normalizeTraceEvent,correlationFrom,redactText,summarizeText} from '../observability/index.js';
 import {normalizeQueryEvent} from './log-query-privacy.mjs';
 import {allowedMembers,sessionFor} from '../access-control/index.js';
 import {pairCalls,collectErrors,localTime,groupTurns} from './log-query-views.mjs';
@@ -71,6 +71,16 @@ export function readCronRuns(root,from,to,options={}){
       exitCode:codes.length===1?codes[0]:null,exitCodeAvailable:codes.length>0,
       ...(receipt?{receiptId:receipt.receipt_id,receipt:{...receipt},deliveryState:receipt.delivery_attempt_state}:{}),
       historicalRecord:true,snapshotOfCurrentState:false},sourceRef:{path:file,table:'task_runs',id:row.task_id}},options));
+  }
+  if(table(db,'task_runs'))for(const row of db.prepare("SELECT * FROM task_runs WHERE runtime<>'cron' AND (COALESCE(ended_at,last_event_at,created_at) BETWEEN ? AND ? OR started_at BETWEEN ? AND ?) ORDER BY created_at,task_id").all(from,to,from,to)){
+   events.push(normalizeQueryEvent({at:row.ended_at??row.last_event_at??row.started_at??row.created_at,source:'cron-runs',kind:'subagent.task_run',
+    correlation:correlationFrom({runId:row.run_id,taskId:row.task_id,sessionKey:row.requester_session_key,childSessionKey:row.child_session_key}),
+    data:{runtime:row.runtime,taskKind:row.task_kind,agentId:row.agent_id,requesterAgentId:row.requester_agent_id,
+      childSessionKey:row.child_session_key,label:summarizeText(row.label,80),status:row.status,
+      errorText:row.error?summarizeText(row.error,160):undefined,toolUseCount:row.tool_use_count,lastToolName:row.last_tool_name,
+      startedAtMs:row.started_at,finishedAtMs:row.ended_at,
+      durationMs:row.started_at!=null&&row.ended_at!=null?row.ended_at-row.started_at:null,historicalRecord:true},
+    sourceRef:{path:file,table:'task_runs',id:row.task_id}},options));
   }
   for(const r of receipts)if(!used.has(r.receipt_id))events.push(normalizeQueryEvent({
    at:r.finished_at_ms??r.started_at_ms,source:'cron-runs',kind:'cron.run_state',correlation:correlationFrom({cronJobId:r.job_id,runId:r.request_run_id}),
