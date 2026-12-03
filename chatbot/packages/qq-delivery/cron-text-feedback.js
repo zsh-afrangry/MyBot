@@ -18,7 +18,7 @@ function cronIntentRunId(queueId, peer) {
 }
 
 export async function sendQueuedText(args) {
-  if (!args.deliveryQueueId || args.deliveryPartIndex > 0 || args.mediaUrl || args.onTextPlan) return sendPayload(args);
+  if (!args.deliveryQueueId || args.deliveryPartIndex > 0 || args.mediaUrl || args.mediaUrls?.length || args.onTextPlan) return sendPayload(args);
   const a = account(args.cfg), peer = ownerTarget(args.to,a);
   const runId = cronIntentRunId(args.deliveryQueueId,peer);
   if (!runId || a.privateTextFeedback === false) return sendPayload(args);

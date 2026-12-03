@@ -12,6 +12,13 @@ import {receiveAttachments,attachmentContext,shouldReplyToFailedAttachments} fro
 const MAX_TEXT_LENGTH=16000;
 const MAX_BATCH_MESSAGES=16;
 
+function safeErrorSummary(e){
+ const code=typeof e?.code==='string'&&e.code.trim()?e.code:'';
+ const message=typeof e?.message==='string'&&e.message.trim()?e.message:String(e??'unknown error');
+ return [code,message].filter(Boolean).join(': ').replace(/Bearer\s+\S+/gi,'Bearer [redacted]')
+  .replace(/base64:\/\/[A-Za-z0-9+/=]+/g,'base64://[redacted]').replace(/\s+/g,' ').trim().slice(0,160);
+}
+
 function senderDisplayName(event,senderId){
  const sender=event.sender;
  if(String(sender?.user_id)!==senderId||typeof sender?.nickname!=='string')return '用户';
@@ -195,15 +202,14 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
    if(info.kind==='block'){
     const text=payload.text?.trim();if(!text || progressSent.has(text))return {visibleReplySent:false};progressSent.add(text);
    }
-   const urls=payload.mediaUrls??(payload.mediaUrl?[payload.mediaUrl]:[]);
-   if(urls.length>1)throw Error('Multiple media pending implementation');
-   const args={cfg,to,signal,text:payload.text??'',mediaUrl:urls[0],replyToId:payload.replyToId,key:`in:${msg.id}:${index++}`};
+   const urls=Array.isArray(payload.mediaUrls)&&payload.mediaUrls.length?payload.mediaUrls:(payload.mediaUrl?[payload.mediaUrl]:[]);
+   const args={cfg,to,signal,text:payload.text??'',mediaUrl:urls[0],...(urls.length>1?{mediaUrls:urls}:{}),replyToId:payload.replyToId,key:`in:${msg.id}:${index++}`};
    targetSubject(to,cfg,'qq.reply');
    const receipt=await (deliverOverride??sendPayload)({...args,onTextPlan:feedback?.plan});
    if(info.kind==='final'&&subject.role==='owner'&&receipt?.messageId&&payload.text)recordConfirmationDelivery({accountId:'default',conversationId:to,sourceMessageId:msg.messageId,messageId:String(receipt.messageId),text:payload.text});
   };
   await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({ctx,cfg,dispatcherOptions:{deliver:deliverReply,
-   onError:e=>{deliveryError=e;log?.error?.('Kurumi QQ reply delivery failed');}},replyOptions:{disableBlockStreaming:true,commentaryProgressEnabled:true,commentaryPayloadsEnabled:true,allowToolLifecycleWhenProgressHidden:true,
+   onError:e=>{deliveryError=e;log?.error?.(`Kurumi QQ reply delivery failed: ${safeErrorSummary(e)}`);}},replyOptions:{disableBlockStreaming:true,commentaryProgressEnabled:true,commentaryPayloadsEnabled:true,allowToolLifecycleWhenProgressHidden:true,
    ...(turnAdoptionLifecycle&&{turnAdoptionLifecycle}),
    // SDK partials contain sanitized visible assistant text; reasoning uses a different callback.
    // Buffer the full message and flush only when a real tool begins. Final-only text stays final.

@@ -16,7 +16,7 @@ export {
 } from './files.js';
 export {Ledger} from './ledger.js';
 export {presentForQQ} from './presentation.js';
-export {localImage, onebot, sendImage, sendPayload, sendSegments} from './transport.js';
+export {localImage, MAX_MEDIA_PER_PAYLOAD, onebot, sendImage, sendPayload, sendSegments} from './transport.js';
 export {IMAGE_TYPES, imageType, MAX_IMAGE_BYTES} from './image.js';
 export {splitForQQ} from './vendor/md-to-plain.js';
 export {findSticker, formatStickerList, loadStickerStore} from './vendor/sticker-lib.js';

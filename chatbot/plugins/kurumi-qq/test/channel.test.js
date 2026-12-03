@@ -6,10 +6,133 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher} from 'openclaw/plugin-sdk/reply-dispatch-runtime';
-import {account, ownerTarget, Ledger, sendPayload, sendImage, localImage, splitForQQ} from '../../../packages/qq-delivery/index.js';
+import {account, ownerTarget, Ledger, MAX_IMAGE_BYTES, MAX_MEDIA_PER_PAYLOAD, sendPayload, sendImage, localImage, splitForQQ} from '../../../packages/qq-delivery/index.js';
+import {sendQueuedText} from '../../../packages/qq-delivery/cron-text-feedback.js';
 import {parseInbound,handleInbound} from '../src/inbound.js';
+import qqPlugin from '../index.js';
 function fixture(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-channel-'));fs.writeFileSync(path.join(dir,'token'),'test',{mode:0o600});const cfg=withAccess({channels:{'kurumi-qq':{enabled:true,ownerId:'365999865',httpUrl:'http://127.0.0.1:1',wsUrl:'ws://127.0.0.1:2',httpTokenFile:path.join(dir,'token'),wsTokenFile:path.join(dir,'token'),stateDir:dir,mediaRoot:dir,sendLimit:10}}});return {dir,cfg,a:account(cfg)};}
 const valid={post_type:'message',message_type:'private',self_id:123456789,user_id:365999865,message_id:789,message:[{type:'text',data:{text:'你好'}}]};
+const pngs=[
+ Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082','hex'),
+ Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMYsAAAAASUVORK5CYII=','base64'),
+];
+function stagePngs(dir,count=2){
+ fs.mkdirSync(dir,{recursive:true});
+ return Array.from({length:count},(_,i)=>{const file=path.join(dir,`shot-${i}.png`);fs.writeFileSync(file,pngs[i%pngs.length]);return file;});
+}
+async function mockOneBot(t,cfg,{realHttp=false}={}){
+ const calls=[];
+ const receipt=action=>({status:'ok',retcode:0,data:action==='/get_login_info'?{user_id:valid.self_id}:{message_id:500+calls.length}});
+ cfg.channels['kurumi-qq'].segmentDelayMs=0;
+ if(!realHttp){
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+   const action=new URL(url).pathname;
+   calls.push({path:action,...JSON.parse(options.body)});
+   return Response.json(receipt(action));
+  });
+  return calls;
+ }
+ const server=http.createServer(async(req,res)=>{
+  let body='';for await(const chunk of req)body+=chunk;
+  calls.push({path:req.url,...JSON.parse(body)});
+  res.setHeader('content-type','application/json');
+  res.end(JSON.stringify(receipt(req.url)));
+ });
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>new Promise(r=>server.close(r)));
+ cfg.channels['kurumi-qq'].httpUrl='http://127.0.0.1:'+server.address().port;
+ return calls;
+}
+for(const text of ['两张截图。','']){
+ test(`Multiple local images preserve order, receipts and replay deduplication (${text?'text and reply':'empty text'})`,async t=>{
+  const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const calls=await mockOneBot(t,cfg),mediaUrls=stagePngs(path.join(dir,'staged'));
+  const receipts=[];let dispatched=0,handoffs=0;
+  const args={cfg,to:'user:365999865',text,mediaUrls,key:'multi',...(text?{replyToId:'-12'}:{}),
+   onTextPlan:()=>assert.fail('media payload must not create a text-only plan'),
+   onPlatformSendDispatch:()=>{dispatched++;},assertDirectAdapterHandoff:()=>{handoffs++;},onDeliveryResult:r=>receipts.push(r)};
+  assert.deepEqual(await sendPayload(args),{channel:'kurumi-qq',messageId:'502'});
+  assert.deepEqual(calls,[
+   {path:'/send_private_msg',user_id:365999865,message:[...(text?[
+    {type:'reply',data:{id:'-12'}},{type:'text',data:{text}},
+   ]:[]),{type:'image',data:{file:'base64://'+pngs[0].toString('base64')}}]},
+   {path:'/send_private_msg',user_id:365999865,message:[{type:'image',data:{file:'base64://'+pngs[1].toString('base64')}}]},
+  ]);
+  assert.deepEqual(receipts.map(r=>r.messageId),['501','502']);
+  assert.equal((await sendPayload(args)).messageId,'502');
+  assert.equal(calls.length,2);assert.equal(dispatched,2);assert.equal(handoffs,2);
+  assert.deepEqual(receipts.map(r=>r.messageId),['501','502','501','502']);
+  const ledger=new Ledger(dir);
+  try{assert.deepEqual(ledger.db.prepare('SELECT id,status,message_id FROM outbound ORDER BY id').all().map(r=>[r.id,r.status,r.message_id]),[
+   ['multi:0','sent','501'],['multi:1','sent','502'],
+  ]);}finally{ledger.close();}
+ });
+}
+test('Multiple text pieces attach only the first image to the last piece, followed by image-only sends',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const calls=await mockOneBot(t,cfg),mediaUrls=stagePngs(path.join(dir,'staged'),3);
+ await sendPayload({cfg,to:'user:365999865',text:'第一段。\n\n第二段。',replyToId:'12',mediaUrls,key:'pieces'});
+ assert.deepEqual(calls.map(c=>c.message.map(s=>s.type)),[['reply','text'],['text','image'],['image'],['image']]);
+ assert.deepEqual(calls.slice(0,2).map(c=>c.message.find(s=>s.type==='text').data.text),['第一段。','第二段。']);
+ assert.deepEqual(calls.flatMap(c=>c.message.filter(s=>s.type==='image').map(s=>s.data.file)),mediaUrls.map(f=>'base64://'+fs.readFileSync(f).toString('base64')));
+ const ledger=new Ledger(dir);
+ try{assert.deepEqual(ledger.db.prepare('SELECT id FROM outbound ORDER BY id').all().map(r=>r.id),['pieces:0','pieces:1','pieces:2','pieces:3']);}finally{ledger.close();}
+});
+test('Media normalization preserves single-image fallback and accepts the exported maximum',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const calls=await mockOneBot(t,cfg),mediaUrls=stagePngs(path.join(dir,'staged'),MAX_MEDIA_PER_PAYLOAD);
+ cfg.channels['kurumi-qq'].sendLimit=20;
+ assert.equal(MAX_MEDIA_PER_PAYLOAD,8);
+ for(const [i,media] of [
+  {mediaUrl:mediaUrls[0]},
+  {mediaUrl:mediaUrls[0],mediaUrls:[]},
+  {mediaUrl:path.join(dir,'not-found.png'),mediaUrls:[mediaUrls[0]]},
+ ].entries())await sendPayload({cfg,to:'user:365999865',text:'截图。',replyToId:'12',key:'single-'+i,...media});
+ assert.deepEqual(calls.map(c=>c.message),Array.from({length:3},()=>[
+  {type:'reply',data:{id:'12'}},{type:'text',data:{text:'截图。'}},{type:'image',data:{file:'base64://'+pngs[0].toString('base64')}},
+ ]));
+ assert.deepEqual(await sendPayload({cfg,to:'user:365999865',mediaUrls:[],key:'empty'}),{channel:'kurumi-qq',messageId:''});
+ assert.equal(calls.length,3);
+ await sendPayload({cfg,to:'user:365999865',mediaUrls,key:'maximum'});
+ assert.equal(calls.length,3+MAX_MEDIA_PER_PAYLOAD);
+ assert(calls.slice(3).every(c=>c.message.length===1&&c.message[0].type==='image'));
+});
+test('The entire media batch is validated before text plans, ledger reservations or HTTP calls',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const calls=await mockOneBot(t,cfg),mediaRoot=path.join(dir,'staged');
+ cfg.channels['kurumi-qq'].mediaRoot=mediaRoot;
+ const [first]=stagePngs(mediaRoot),outside=path.join(dir,'private.png'),escape=path.join(mediaRoot,'escape.png');
+ fs.writeFileSync(outside,pngs[0]);fs.symlinkSync(outside,escape);
+ const notImage=path.join(mediaRoot,'invalid.png'),oversized=path.join(mediaRoot,'oversized.png');
+ fs.writeFileSync(notImage,'not an image');
+ const big=Buffer.alloc(MAX_IMAGE_BYTES+1);pngs[0].copy(big);fs.writeFileSync(oversized,big);
+ const ledger=new Ledger(dir);t.after(()=>ledger.close());
+ const cases=[
+  ['outside root',{mediaUrls:[first,outside]},/outside staged media/],
+  ['symlink escape',{mediaUrls:[first,escape]},/outside staged media/],
+  ['non-image bytes',{mediaUrls:[first,notImage]},/Unsupported image bytes/],
+  ['over 8 MiB',{mediaUrls:[first,oversized]},/exceeds 8 MiB/],
+  ...['','  ',null,undefined,42,{}].map(value=>['invalid item '+String(value),{mediaUrls:[first,value]},/Invalid mediaUrl/]),
+  ['sparse array',{mediaUrls:[first,,]},/Invalid mediaUrl/],
+  ...[null,first,{}].map(value=>['non-array '+String(value),{mediaUrls:value},/Invalid mediaUrls$/]),
+  ['too many images',{mediaUrls:Array(MAX_MEDIA_PER_PAYLOAD+1).fill(first)},/Too many media attachments \(max 8\)/],
+ ];
+ for(const [label,media,expected] of cases)await t.test(label,async()=>{
+  await assert.rejects(sendPayload({cfg,to:'user:365999865',text:'must not send',mediaUrl:first,key:'invalid',...media,
+   onTextPlan:()=>assert.fail('unexpected text plan'),onPlatformSendDispatch:()=>assert.fail('unexpected dispatch'),
+   onDeliveryResult:()=>assert.fail('unexpected receipt'),assertDirectAdapterHandoff:()=>assert.fail('unexpected handoff')}),expected);
+  assert.equal(calls.length,0);
+  assert.equal(ledger.db.prepare('SELECT COUNT(*) n FROM outbound').get().n,0);
+ });
+});
+test('Cron mediaUrls bypass text-only feedback preparation',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const calls=await mockOneBot(t,cfg),mediaUrls=stagePngs(path.join(dir,'staged'));
+ await sendQueuedText({cfg,to:'user:365999865',text:'截图。',mediaUrls,
+  deliveryQueueId:'cron-direct-delivery:v1:cron:12345678-1234-1234-1234-123456789abc:123:kurumi-qq:default:365999865:'});
+ assert.deepEqual(calls.map(c=>c.path),['/send_private_msg','/send_private_msg']);
+ assert.deepEqual(calls.map(c=>c.message.map(s=>s.type)),[['text','image'],['image']]);
+});
 test('binary image delivery shares the private OneBot transport, durable deduplication and quota', async t => {
  const {cfg,dir}=fixture(), calls=[];
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -136,4 +259,89 @@ test('Real OpenClaw dispatcher preserves final text+media reply when suppressed 
   assert.equal(deliveries[1].text,'已打开页面并截图');
   assert.equal(deliveries[1].mediaUrl,mediaUrl);
  }
+});
+for(const realHttp of [false,true]){
+test(`Real OpenClaw dispatcher delivers two final screenshots after a suppressed media block (${realHttp?'HTTP':'captured requests'})`,async t=>{
+ const messageId=realHttp?9904:9903;
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const prevStateDir=process.env.OPENCLAW_STATE_DIR;
+ process.env.OPENCLAW_STATE_DIR=dir;
+ t.after(()=>{if(prevStateDir===undefined)delete process.env.OPENCLAW_STATE_DIR;else process.env.OPENCLAW_STATE_DIR=prevStateDir;});
+ cfg.channels['kurumi-qq'].mediaRoot=path.join(dir,'media');
+ const mediaUrls=stagePngs(path.join(dir,'media','outbound')),calls=await mockOneBot(t,cfg,{realHttp}),suppressed=[];
+ const payload={text:'已打开页面并截取两张截图。',mediaUrl:mediaUrls[0],mediaUrls};
+ const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},
+  session:{resolveStorePath:()=>path.join(dir,'sessions.json'),recordInboundSession:async()=>{}},
+  reply:{finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher:params=>dispatchReplyWithBufferedBlockDispatcher({...params,
+   dispatcherOptions:{...params.dispatcherOptions,deliver:async(p,info)=>{
+    const result=await params.dispatcherOptions.deliver(p,info);
+    if(info.kind==='block')suppressed.push(result);
+    return result;
+   }},replyResolver:async(_ctx,opts)=>{
+    await opts.onBlockReply(payload);
+    return payload;
+   }})}}};
+ const result=await handleInbound({cfg,runtime,event:{...valid,message_id:messageId},selfId:'123456789'});
+ assert.equal(result.ok,true);
+ assert.deepEqual(suppressed,[{visibleReplySent:false}]);
+ assert.deepEqual(calls,[
+  {path:'/send_private_msg',user_id:365999865,message:[{type:'text',data:{text:payload.text}},
+   {type:'image',data:{file:'base64://'+pngs[0].toString('base64')}}]},
+  {path:'/send_private_msg',user_id:365999865,message:[{type:'image',data:{file:'base64://'+pngs[1].toString('base64')}}]},
+ ]);
+ const ledger=new Ledger(dir);
+ try{assert.equal(ledger.db.prepare('SELECT status FROM inbound WHERE id=?').get(`123456789:365999865:${messageId}`).status,'completed');}finally{ledger.close();}
+});
+}
+test('testInbound capture retains multiple mediaUrls and the legacy single mediaUrl shape',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ cfg.channels['kurumi-qq'].testIngress=true;
+ const calls=await mockOneBot(t,cfg),mediaUrls=stagePngs(path.join(dir,'staged')),methods={};let answer;
+ const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},
+  session:{resolveStorePath:()=>path.join(dir,'sessions.json'),recordInboundSession:async()=>{}},
+  reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async({dispatcherOptions})=>{
+   await dispatcherOptions.deliver(answer,{kind:'final'});
+  }}}};
+ qqPlugin.register({config:cfg,runtime,registerTrustedToolPolicy:()=>{},registerChannel:()=>{},registerTool:()=>{},on:()=>{},
+  registerGatewayMethod:(name,handler,options)=>{assert.equal(options.scope,'operator.admin');methods[name]=handler;}});
+ const cases=[
+  {text:'两张截图。',mediaUrls},
+  {text:'单张截图。',mediaUrls:[mediaUrls[0]]},
+  {text:'兼容单图。',mediaUrl:mediaUrls[0],mediaUrls:[]},
+ ];
+ for(const [i,payload] of cases.entries()){
+  answer=payload;let response;
+  await methods['kurumi-qq.testInbound']({params:{capture:true,event:{...valid,message_id:9950+i}},hasCurrentClientAuthority:()=>true,
+   respond:(ok,result,error)=>{assert.equal(ok,true,JSON.stringify(error));response=result;}});
+  assert.equal(response.ok,true);
+  assert.deepEqual(response.captured,[{text:payload.text,mediaUrl:mediaUrls[0],...(i===0?{mediaUrls}:{})}]);
+ }
+ assert.deepEqual(calls.map(c=>c.path),['/get_login_info','/get_login_info','/get_login_info']);
+});
+test('Delivery error logs contain only a bounded, single-line summary with tokens and base64 redacted',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const sensitive=Object.assign(Error('failed\n  Bearer synthetic-secret\tbase64://QUJD+/==  bEaReR second-secret'),{
+  code:'QQ_SEND_FAILED',request:{text:'PRIVATE_CHAT_SENTINEL'},stack:'PRIVATE_STACK_SENTINEL',
+ });
+ const cases=[
+  [sensitive,'QQ_SEND_FAILED: failed Bearer [redacted] base64://[redacted] Bearer [redacted]'],
+  [Object.assign(Error('delivery\n  rejected'),{code:'  '}),'delivery rejected'],
+  [Object.assign(Error('typed code'),{code:42}),'typed code'],
+  ['string\n  rejection','string rejection'],
+  [{code:'QQ_EMPTY',message:''},'QQ_EMPTY: [object Object]'],
+  [Error('x'.repeat(300)),'x'.repeat(160)],
+ ];
+ for(const [i,[error,expected]] of cases.entries()){
+  const logs=[];
+  const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},
+   session:{resolveStorePath:()=>path.join(dir,'sessions.json'),recordInboundSession:async()=>{}},
+   reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async({dispatcherOptions})=>dispatcherOptions.onError(error)}}};
+  await assert.rejects(handleInbound({cfg,runtime,event:{...valid,message_id:9960+i},selfId:'123456789',log:{error:(...args)=>logs.push(args)}}),e=>e===error);
+  assert.deepEqual(logs,[[`Kurumi QQ reply delivery failed: ${expected}`]]);
+  assert(expected.length<=160);assert(!/\s{2}|[\r\n\t]/.test(expected));
+  assert(!JSON.stringify(logs).includes('synthetic-secret'));assert(!JSON.stringify(logs).includes('second-secret'));
+  assert(!JSON.stringify(logs).includes('QUJD+/=='));assert(!JSON.stringify(logs).includes('PRIVATE_'));
+ }
+ const ledger=new Ledger(dir);
+ try{assert.equal(ledger.db.prepare("SELECT COUNT(*) n FROM inbound WHERE status='failed'").get().n,cases.length);}finally{ledger.close();}
 });

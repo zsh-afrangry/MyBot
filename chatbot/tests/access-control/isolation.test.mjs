@@ -128,6 +128,25 @@ test('Transport recipient namespaces preserve owner legacy keys, fence media and
  await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,mediaUrl:image,key:'private'}));
  policy.subjects[1].permissions['qq.reply']=false;await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,text:'revoked',key:'revoked'}));assert.equal(calls.length,3);
 });
+test('Member multi-media preflight rejects an owner attachment before sending the valid member image',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-member-media-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(root,'token'),'synthetic',{mode:0o600});
+ const policy=ownerPolicy();policy.subjects.push(memberRow());
+ const cfg=compileAccessConfig({channels:{'kurumi-qq':{enabled:true,httpUrl:'http://127.0.0.1:1',wsUrl:'ws://127.0.0.1:2',
+  httpTokenFile:path.join(root,'token'),stateDir:path.join(root,'channel'),mediaRoot:path.join(root,'media')}},
+  agents:{entries:{main:{workspace:path.join(root,'workspace')}}}},policy);
+ let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('Unexpected OneBot call');});
+ const memberRoot=path.join(root,'media','subjects',MEMBER);fs.mkdirSync(memberRoot,{recursive:true});
+ const memberValidImage=path.join(memberRoot,'member.png'),ownerPrivateImage=path.join(root,'media','owner-private.png');
+ const bytes=Buffer.from([137,80,78,71,13,10,26,10]);
+ fs.writeFileSync(memberValidImage,bytes);fs.writeFileSync(ownerPrivateImage,bytes);
+ const ledger=new Ledger(cfg.channels['kurumi-qq'].stateDir);
+ try{
+  await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,text:'must not send',mediaUrls:[memberValidImage,ownerPrivateImage],key:'member-multi'}),/Image outside staged media/);
+  assert.equal(calls,0);
+  assert.equal(ledger.db.prepare('SELECT COUNT(*) n FROM outbound').get().n,0);
+ }finally{ledger.close();}
+});
 test('Ingress routes real sender, rejects admin slash/group/wrong route and retains raw text',async t=>{
  const {cfg}=await setup(t),seen=[],delivered=[];
  const runtime={channel:{routing:{resolveAgentRoute:({peer})=>({agentId:peer.id===OWNER?'main':'qq-user-'+peer.id,sessionKey:`agent:${peer.id===OWNER?'main':'qq-user-'+peer.id}:kurumi-qq:direct:${peer.id}`})},session:{resolveStorePath:(v,{agentId})=>agentId,recordInboundSession:async()=>{}},reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async({ctx,dispatcherOptions})=>{seen.push(ctx);await dispatcherOptions.deliver({text:'reply'},{kind:'final'});}}}};

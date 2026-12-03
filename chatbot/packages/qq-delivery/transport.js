@@ -8,6 +8,7 @@ import {presentForQQ} from './presentation.js';
 import {imageType, MAX_IMAGE_BYTES} from './image.js';
 import {imageDeliveryPrefix, recordImageFeedback, subjectDeliveryPrefix, writeImageFeedback} from './image-feedback.js';
 import {observeFeedback} from '../feedback-core/index.js';
+export const MAX_MEDIA_PER_PAYLOAD = 8;
 export async function onebot(a,action,params,signal,{timeoutMs=15000}={}){
  const r=await fetch(new URL('/'+action,a.httpUrl),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${token(a,'http')}`},body:JSON.stringify(params),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs)});
  if(!r.ok)throw Error(`OneBot HTTP ${r.status}`);
@@ -72,23 +73,35 @@ export async function sendImage({cfg,to,bytes,contentType,key,text='',signal,dai
   throw error;
  }
 }
-export async function sendPayload({cfg,to,text='',mediaUrl,replyToId,key,deliveryQueueId,deliveryPartIndex,signal,onPlatformSendDispatch,assertDirectAdapterHandoff,onDeliveryResult,onTextPlan}){
+export async function sendPayload({cfg,to,text='',mediaUrl,mediaUrls,replyToId,key,deliveryQueueId,deliveryPartIndex,signal,onPlatformSendDispatch,assertDirectAdapterHandoff,onDeliveryResult,onTextPlan}){
  key??=deliveryQueueId?`delivery:${deliveryQueueId}:${deliveryPartIndex??0}`:randomUUID();
  const a=account(cfg),target=ownerTarget(to,a);
  const mediaAccount=target===a.ownerId?a:{...a,mediaRoot:path.join(a.mediaRoot,'subjects',target)};
  if(replyToId!=null&&!/^-?[1-9]\d*$/.test(String(replyToId)))throw Error('Invalid reply id');
- const media=mediaUrl?localImage(mediaUrl,mediaAccount):null;
+ if(mediaUrls!==undefined&&!Array.isArray(mediaUrls))throw Error('Invalid mediaUrls');
+ const rawUrls=Array.isArray(mediaUrls)&&mediaUrls.length?mediaUrls:(mediaUrl?[mediaUrl]:[]);
+ for(const u of rawUrls)if(typeof u!=='string'||!u.trim())throw Error('Invalid mediaUrl');
+ if(rawUrls.length>MAX_MEDIA_PER_PAYLOAD)throw Error(`Too many media attachments (max ${MAX_MEDIA_PER_PAYLOAD})`);
+ // Validate the entire batch before planning, reserving or sending any part.
+ const medias=rawUrls.map(u=>localImage(u,mediaAccount));
  const {pieces,paced}=presentForQQ(text,a.chunkLimit??1200,a.naturalSegments!==false);
- if(!pieces.length&&media)pieces.push('');
- if(pieces.length&&!media)onTextPlan?.(subjectDeliveryPrefix(target,a.ownerId)+key,pieces.length);
+ if(!pieces.length&&medias.length)pieces.push('');
+ if(pieces.length&&!medias.length)onTextPlan?.(subjectDeliveryPrefix(target,a.ownerId)+key,pieces.length);
+ const segmentDelayMs=a.segmentDelayMs??450;
  let last;
  for(let i=0;i<pieces.length;i++){
-  if(i>0&&paced)await pause(a.segmentDelayMs??450,undefined,{signal});
+  if(i>0&&paced&&segmentDelayMs>0)await pause(segmentDelayMs,undefined,{signal});
   const message=[];
   if(i===0&&replyToId)message.push({type:'reply',data:{id:String(replyToId)}});
   if(pieces[i])message.push({type:'text',data:{text:pieces[i]}});
-  if(i===pieces.length-1&&media)message.push(media);
+  if(i===pieces.length-1&&medias[0])message.push(medias[0]);
   last=await sendSegments(cfg,to,message,`${key}:${i}`,{signal,onPlatformSendDispatch,assertDirectAdapterHandoff});
+  await onDeliveryResult?.(last);
+ }
+ for(let j=1;j<medias.length;j++){
+  const step=pieces.length+(j-1);
+  if(segmentDelayMs>0)await pause(segmentDelayMs,undefined,{signal});
+  last=await sendSegments(cfg,to,[medias[j]],`${key}:${step}`,{signal,onPlatformSendDispatch,assertDirectAdapterHandoff});
   await onDeliveryResult?.(last);
  }
  return last??{channel:'kurumi-qq',messageId:''};
