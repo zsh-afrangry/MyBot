@@ -122,7 +122,7 @@ async function run(enabled){
   plugins:{allow:['kurumi-logs'],load:{paths:[repo+'/chatbot/plugins/kurumi-logs']},entries:{'kurumi-logs':{enabled,config:{backendRoot:repo,runtimeRoot:source,snowlumaRoot:source}}},slots:{memory:'none'}},cron:{enabled:false},tools:{toolSearch:false,codeMode:false,web:{search:{enabled:false},fetch:{enabled:false}}},logging:{file:state+'/runtime.log'}};
  if(enabled){
   const url='http://127.0.0.1:'+peer.address().port;
-  cfg.models={providers:{fixture:{baseUrl:url+'/v1',apiKey:'synthetic',api:'openai-completions',models:[{id:'fixture',name:'fixture',reasoning:false,input:['text'],contextWindow:64000,maxTokens:1000}]}}};
+  cfg.models={providers:{fixture:{baseUrl:url+'/v1',apiKey:'synthetic',api:'openai-completions',models:[{id:'fixture',name:'fixture',reasoning:false,input:['text'],contextWindow:262144,maxTokens:1000}]}}};
   cfg.agents.defaults.model={primary:'fixture/fixture'};cfg.agents.entries.main.model={primary:'fixture/fixture'};cfg.session={dmScope:'per-channel-peer'};
   cfg.channels={'kurumi-qq':{enabled:true,httpUrl:url,wsUrl:url.replace('http:','ws:')+'/events',httpTokenFile:state+'/http-token',wsTokenFile:state+'/ws-token',stateDir:state+'/channel',mediaRoot:state+'/media',testIngress:false,naturalSegments:false,dailySendLimit:20}};
   for(const name of ['http-token','ws-token'])fs.writeFileSync(state+'/'+name,token,{mode:0o600});
