@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import {finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher} from 'openclaw/plugin-sdk/reply-dispatch-runtime';
 import {account, ownerTarget, Ledger, sendPayload, sendImage, localImage, splitForQQ} from '../../../packages/qq-delivery/index.js';
 import {parseInbound,handleInbound} from '../src/inbound.js';
 function fixture(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-channel-'));fs.writeFileSync(path.join(dir,'token'),'test',{mode:0o600});const cfg=withAccess({channels:{'kurumi-qq':{enabled:true,ownerId:'365999865',httpUrl:'http://127.0.0.1:1',wsUrl:'ws://127.0.0.1:2',httpTokenFile:path.join(dir,'token'),wsTokenFile:path.join(dir,'token'),stateDir:dir,mediaRoot:dir,sendLimit:10}}});return {dir,cfg,a:account(cfg)};}
@@ -70,3 +71,69 @@ test('Ingress provenance is explicit; negative QQ IDs are still real messages',(
 import {qqImageUrl,qqMediaFetchPolicy} from '../src/media.js';
 test('real NT QQ image domain is accepted without widening arbitrary media access',()=>{assert.equal(new URL(qqImageUrl('https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=test&rkey=test')).hostname,'multimedia.nt.qq.com.cn');for(const url of ['http://multimedia.nt.qq.com.cn/download','https://multimedia.nt.qq.com.cn.evil.test/x','https://user:pass@multimedia.nt.qq.com.cn/x','https://multimedia.nt.qq.com.cn:8443/x','https://127.0.0.1/x'])assert.throws(()=>qqImageUrl(url),/Unsupported/);});
 test('fake-IP media allowance is scoped to the exact QQ CDN host only',()=>{for(const host of ['multimedia.nt.qq.com.cn','p.qpic.cn']){const p=qqMediaFetchPolicy(`https://${host}/x`);assert.deepEqual(p.hostnameAllowlist,[host]);assert.equal(p.allowRfc2544BenchmarkRange,true);assert.equal(p.allowPrivateNetwork,undefined);assert.equal(p.dangerouslyAllowPrivateNetwork,undefined);}for(const url of ['http://p.qpic.cn/x','https://p.qpic.cn.evil.test/x','https://198.18.0.39/x','https://example.com/x'])assert.throws(()=>qqMediaFetchPolicy(url),/Unsupported/);});
+test('Suppressed deliverReply calls explicitly return visibleReplySent=false while sent replies return undefined',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const results=[];const deliveries=[];
+ const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},session:{resolveStorePath:()=>'/test',recordInboundSession:async()=>{}},reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async({dispatcherOptions})=>{
+  const mediaUrl=path.join(dir,'shot.png');
+  results.push(await dispatcherOptions.deliver({text:'non-commentary block with media',mediaUrl},{kind:'block'}));
+  results.push(await dispatcherOptions.deliver({text:'non-commentary block'},{kind:'block'}));
+  results.push(await dispatcherOptions.deliver({text:'正在检查页面…',isCommentary:true},{kind:'block'}));
+  results.push(await dispatcherOptions.deliver({text:'正在检查页面…',isCommentary:true},{kind:'block'}));
+  results.push(await dispatcherOptions.deliver({text:'private reasoning',isReasoning:true},{kind:'final'}));
+  results.push(await dispatcherOptions.deliver({text:'tool log'},{kind:'tool'}));
+  results.push(await dispatcherOptions.deliver({text:'已打开页面并截图',mediaUrl},{kind:'final'}));
+ }}}};
+ await handleInbound({cfg,runtime,event:valid,selfId:'123456789',deliverOverride:async x=>{deliveries.push(x);return {messageId:'m1'};}});
+ assert.deepEqual(results,[
+  {visibleReplySent:false},
+  {visibleReplySent:false},
+  undefined,
+  {visibleReplySent:false},
+  {visibleReplySent:false},
+  {visibleReplySent:false},
+  undefined,
+ ]);
+ assert.equal(deliveries.length,2);
+ assert.equal(deliveries[0].text,'正在检查页面…');
+ assert.equal(deliveries[0].mediaUrl,undefined);
+ assert.equal(deliveries[1].text,'已打开页面并截图');
+ assert.equal(deliveries[1].mediaUrl,path.join(dir,'shot.png'));
+});
+test('Real OpenClaw dispatcher preserves final text+media reply when suppressed media block fires first',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const prevStateDir=process.env.OPENCLAW_STATE_DIR;
+ process.env.OPENCLAW_STATE_DIR=dir;
+ t.after(()=>{if(prevStateDir===undefined)delete process.env.OPENCLAW_STATE_DIR;else process.env.OPENCLAW_STATE_DIR=prevStateDir;});
+ const mediaDir=path.join(dir,'media','outbound');
+ fs.mkdirSync(mediaDir,{recursive:true});
+ const mediaUrl=path.join(mediaDir,'shot.png');
+ fs.writeFileSync(mediaUrl,Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082','hex'));
+ {
+  const deliveries=[];
+  const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},session:{resolveStorePath:()=>path.join(dir,'sessions.json'),recordInboundSession:async()=>{}},reply:{finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher:params=>dispatchReplyWithBufferedBlockDispatcher({...params,replyResolver:async(_ctx,opts)=>{
+   await opts?.onBlockReply?.({text:'已打开页面并截图',mediaUrl,mediaUrls:[mediaUrl]});
+   return {text:'已打开页面并截图',mediaUrl,mediaUrls:[mediaUrl]};
+  }})}}};
+  const r=await handleInbound({cfg,runtime,event:{...valid,message_id:9901},selfId:'123456789',deliverOverride:async x=>{deliveries.push(x);return {messageId:'9901'};}});
+  assert.equal(r.ok,true);
+  assert.equal(deliveries.length,1);
+  assert.equal(deliveries[0].text,'已打开页面并截图');
+  assert.equal(deliveries[0].mediaUrl,mediaUrl);
+ }
+ {
+  const deliveries=[];
+  const runtime={channel:{routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:365999865'})},session:{resolveStorePath:()=>path.join(dir,'sessions.json'),recordInboundSession:async()=>{}},reply:{finalizeInboundContext,dispatchReplyWithBufferedBlockDispatcher:params=>dispatchReplyWithBufferedBlockDispatcher({...params,replyResolver:async(_ctx,opts)=>{
+   await opts?.onBlockReply?.({text:'正在打开页面…',isCommentary:true});
+   await opts?.onBlockReply?.({text:'已打开页面并截图',mediaUrl,mediaUrls:[mediaUrl]});
+   return {text:'已打开页面并截图',mediaUrl,mediaUrls:[mediaUrl]};
+  }})}}};
+  const r=await handleInbound({cfg,runtime,event:{...valid,message_id:9902},selfId:'123456789',deliverOverride:async x=>{deliveries.push(x);return {messageId:'9902'};}});
+  assert.equal(r.ok,true);
+  assert.equal(deliveries.length,2);
+  assert.equal(deliveries[0].text,'正在打开页面…');
+  assert.equal(deliveries[0].mediaUrl,undefined);
+  assert.equal(deliveries[1].text,'已打开页面并截图');
+  assert.equal(deliveries[1].mediaUrl,mediaUrl);
+ }
+});

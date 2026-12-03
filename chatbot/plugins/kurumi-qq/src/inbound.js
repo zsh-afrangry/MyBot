@@ -189,9 +189,11 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
   if(attachments.length)traceFile(cfg,{kind:'paper.qq_ingress_route',correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey},data:{decision:'model',modelDispatched:true,attachmentCount:attachments.length}});
   let index=0,deliveryError,progressText='';const progressSent=new Set();
   const deliverReply=async(payload,info)=>{
-   if(!visibleAssistantReply(payload,info))return;
+   // Report unsent/filtered replies explicitly so OpenClaw does not treat a suppressed
+   // media-bearing block reply as delivered and deduplicate the subsequent final reply.
+   if(!visibleAssistantReply(payload,info))return {visibleReplySent:false};
    if(info.kind==='block'){
-    const text=payload.text?.trim();if(!text || progressSent.has(text))return;progressSent.add(text);
+    const text=payload.text?.trim();if(!text || progressSent.has(text))return {visibleReplySent:false};progressSent.add(text);
    }
    const urls=payload.mediaUrls??(payload.mediaUrl?[payload.mediaUrl]:[]);
    if(urls.length>1)throw Error('Multiple media pending implementation');
