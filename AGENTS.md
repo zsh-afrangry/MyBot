@@ -34,6 +34,22 @@
 
 配置对齐、依赖自持、服务健康只证明系统没有偏离仓库；它们**不证明**代码已提交或已推送。验收结论写明版本、真实或模拟层级、失败和未覆盖范围；重叠样本不累计为一次全项目回归。沙箱或模拟通过不等于真实模型或 QQ 往返通过。
 
+## 常用日志排查与通用模拟验收（文档18 / 文档36）
+
+- **链路日志排查（`chatbot/scripts/log-query.mjs`，详规见[文档18](docs/18_跨模块链路日志查询.md)）**：
+  - 单回合一键体检（默认首选，查入站/实收/0出站告警 `qq.silent_drop_suspected`、工具链、`browser`、子代理 `task_runs`、`host-admin`、越权拒绝与 `clean/warn/failed` 判定）：
+    `node chatbot/scripts/log-query.mjs --message-id <QQ消息ID> --since all --turn-audit --json`
+  - 常用排查：`--since 2h --errors --json`（错误）、`--overview`（概览）、`--turns --last-turns 5`（回合时间线）、`--source host-admin|papers --tree`（业务执行树）、`--runtime-root <沙盒目录>`（查模拟沙盒）。CLI 严格只读，输出落 `test-output/`，不向回复/仓库粘贴私聊原文或凭据。
+- **通用模拟 QQ 通道（`chatbot/scripts/kurumi-sim.mjs`，详规见[文档36](docs/36_通用场景验收.md)）**：
+  - 常驻多轮会话（默认 `--snapshot-prod` 只读克隆生产库与记忆到写隔离沙盒，零改生产；默认拦截 `sudo`/SMTP/B站/KnowledgeMap 写入；`--clean` 空态启动；`--live-external` 开启外部只读代理与只读 IMAP；`--mock-model <URL>` 零费模型桩）：
+    ```bash
+    node chatbot/scripts/kurumi-sim.mjs start --session <会话ID>
+    node chatbot/scripts/kurumi-sim.mjs send --session <会话ID> --message "<消息>" [--image <图>] [--file <文件>] [--reply-to <ID>] [--as owner|member:<QQ>] [--timeout-ms 180000]
+    node chatbot/scripts/kurumi-sim.mjs stop --session <会话ID>
+    ```
+  - 单次运行：`node chatbot/scripts/kurumi-sim.mjs run --message "<消息>" [--out test-output/<文件>.json]`
+  - 每轮同时返回前端 OneBot 实收文本/落盘图片（`test-output/sim-sessions/<id>/received-media/`，可直接用读图工具检查）与后端 `--turn-audit`；验收须同时核对前后端，覆盖不到的真实 QQ 服务端限流与客户端渲染单列“需主人验收”。调用付费模型遵循[授权规则](#需要单独授权的操作)。
+
 ## 需要单独授权的操作
 
 以下操作实施前须取得用户明确同意，授权范围与执行结果写进提交信息（长任务执行期按[执行期默认授权](#执行期默认授权)）：
