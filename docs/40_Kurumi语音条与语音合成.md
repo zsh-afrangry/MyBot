@@ -54,7 +54,7 @@ npm --prefix chatbot/plugins/kurumi-qq test
     - 离线单测覆盖注册表、DeepSeek/Edge Provider（桩）、串行排队与超时丢弃、原子缓存与淘汰、300 字上限、权限隔离（成员拒绝）、`kurumi_voice` 工具闭环。（层级：离线单测）
     - `kurumi-sim`（模拟模型 + 真实模型）与 `log-query.mjs --turn-audit` 验证工具调用、语音条 `savedRecords`/`totalRecords` 捕获与 0 错误/0 越权。（层级：`kurumi-sim`）
     - 四项收尾自检（`health`、`verify-dependencies`、`sync-config`、`sync-persona`）与重启 `kurumi-fusion.service` 通过；本机真实调用 DeepSeek TTS 向主人本人 QQ 发送 1 条试听语音条。（层级：生产自检 + 真人 QQ）
-  - **里程碑**：
-    - [ ] **M1**：`chatbot/packages/voice-tts/` 共享包实现与离线单测。
-    - [ ] **M2**：`kurumi_voice` 工具、权限、`runtime.config.json`、`access-control.json`、`AGENTS.md` 模板与离线单测。
-    - [ ] **M3**：`kurumi-sim` 模拟与真实模型验证、`log-query --turn-audit`、合入 `main`、同步重启、四项自检与本人 QQ 试听语音发送。
+  - **里程碑（已全部完成并部署，待主人试听复核后收口）**：
+    - [x] **M1**：`chatbot/packages/voice-tts/` 共享包实现与离线单测（3/3 通过）。
+    - [x] **M2**：`kurumi_voice` 工具、权限、`runtime.config.json`、`access-control.json`、`AGENTS.md` 模板与离线单测（2/2 通过，全量回归通过）。
+    - [x] **M3**：`kurumi-sim` 真实模型三轮验证（DeepSeek 海星、Edge 晓伊、成员隔离，0 错误/0 越权）、合入 `main`、同步重启、四项收尾自检全过，并向主人本人 QQ 发送 DeepSeek 海星与 Edge 晓伊两条试听语音条（证据落 `test-output/voice-l2-real-qq-verify.json`）。
