@@ -54,6 +54,7 @@
         "promilia.plans.manage": true,
         "promilia.account.read": true,
         "promilia.account.manage": true,
+        "promilia.media.send": true,
         "flights.read": true,
         "flights.track": true,
         "media.read": true,

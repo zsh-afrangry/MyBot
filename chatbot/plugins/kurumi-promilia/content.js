@@ -79,24 +79,46 @@ export function readSelection(data, {path = '', fields, offset = 0, limit = 8, w
     nextOffset: offset + limit * 200 < value.length ? offset + limit * 200 : null};
   return {path, value: project(value, fields)};
 }
-export function flightProps(html, prop) {
+export function flightProps(html, prop, {array = false} = {}) {
+  if (typeof html !== 'string') fail('invalid_response');
   let flight = '';
   for (const match of html.matchAll(/<script\b[^>]*>self\.__next_f\.push\(([\s\S]*?)\)<\/script>/gu)) {
     try {const row = JSON.parse(match[1]); if (row[0] === 1 && typeof row[1] === 'string') flight += row[1];} catch {}
   }
   const found = [];
+  const rows = new Map();
+  for (const line of flight.split('\n')) {
+    const separator = line.indexOf(':');
+    if (separator < 0 || !/^[0-9a-f]+$/u.test(line.slice(0, separator))) continue;
+    const json = line.slice(separator + 1);
+    if (json[0] !== '{' && json[0] !== '[') continue;
+    try {rows.set(line.slice(0, separator), JSON.parse(json));} catch {}
+  }
+  function resolve(value) {
+    return typeof value === 'string' && /^\$[0-9a-f]+$/u.test(value) ? rows.get(value.slice(1)) : value;
+  }
   const visit = value => {
     if (!value || typeof value !== 'object') return;
-    if (object(value) && object(value[prop])) found.push(value[prop]);
+    if (object(value) && Object.hasOwn(value, prop)) {
+      const candidate = array ? resolve(value[prop]) : value[prop];
+      if (array ? Array.isArray(candidate) : object(candidate)) found.push(candidate);
+    }
     for (const child of Object.values(value)) visit(child);
   };
-  for (const line of flight.split('\n')) {
-    const json = line.slice(line.indexOf(':') + 1);
-    if (json[0] !== '{' && json[0] !== '[') continue;
-    try {visit(JSON.parse(json));} catch {}
-  }
+  for (const row of rows.values()) visit(row);
   if (found.length !== 1) fail('schema_changed');
-  return found[0];
+  if (!array) return found[0];
+  // Outlined JSON rows can store the array, its items, or nested metadata independently.
+  let remaining = 1000000;
+  function materialize(value, depth = 0) {
+    if (--remaining < 0 || depth > 40) fail('schema_changed');
+    const resolved = resolve(value);
+    if (Array.isArray(resolved)) return resolved.map(child => materialize(child, depth + 1));
+    if (object(resolved)) return Object.fromEntries(Object.entries(resolved).map(([key, child]) => [key, materialize(child, depth + 1)]));
+    if (typeof value === 'string' && value.startsWith('$$')) return value.slice(1);
+    return resolved ?? value;
+  }
+  return materialize(found[0]);
 }
 // Decode only a JavaScript string literal supplied to JSON.parse. No eval/Function/import.
 export function staticJSONLiterals(code) {

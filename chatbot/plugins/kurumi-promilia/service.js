@@ -4,19 +4,28 @@ import {PromiliaClient, endpoint} from './client.js';
 import {AccountStore, PlanStore, PublicCache, canonical, digest} from './store.js';
 import {citations, describe, flightProps, literalResource, matchWhere, pageText, pointer, publicTextData, readSelection, validateContent} from './content.js';
 import {ACTIONS, SEARCH_SCHEMA, DEFERRED, MODEL_VERSION, MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, integer, keysOnly, normalize, object, validateJSON} from './policy.js';
-import {ACCOUNT_GUIDE, OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
+import {ACCOUNT_GUIDE, MEDIA_GUIDE, OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
 import {calculate} from './calculator.js';
 import {queryAccount, requireArchive} from './account.js';
+import {compareVideos, detailMedia, validVideoId, videoCatalog} from './media-content.js';
+import {IMAGE_LIMIT, MediaCache, sendMedia} from './media.js';
 
 const SELECT = ['path', 'fields', 'where', 'query', 'limit', 'cursor'];
 const ARGS = {
-  discover: ['topic', 'operation'], schema: ['target', 'path', 'resultId', 'limit', 'cursor'], search: ['module', 'query', 'where', 'limit', 'cursor'],
-  read: ['target', ...SELECT], calculate: ['operation', 'input', 'batch', 'fields', 'useAccount'], result: ['resultId', ...SELECT],
+  discover: ['topic', 'operation'], schema: ['target', 'path', 'resultId', 'limit', 'cursor'], search: ['module', 'resource', 'query', 'where', 'limit', 'cursor'],
+  read: ['target', 'resource', ...SELECT], calculate: ['operation', 'input', 'batch', 'fields', 'useAccount'], result: ['resultId', ...SELECT],
   plan_list: ['query', 'limit', 'cursor'], plan_get: ['planId', ...SELECT], plan_save: ['plan'], plan_compare: ['planIds', 'fields'],
   account_import_preview: ['importFile', 'revealUid'], account_import: ['importFile', 'proposalId', 'requestKey', 'revealUid'],
   account_summary: ['revealUid'], account_query: ['section', ...SELECT, 'revealUid'],
   account_export: ['revealUid'], account_clear: ['proposalId'],
+  media_list: ['target', 'kind', 'query', 'limit', 'cursor'],
+  media_send: ['target', 'mediaIds', 'videoId', 'deliveryMode', 'text', 'requestKey'],
 };
+const videoTarget = {resource: 'videos'};
+const publicView = (snapshot, target) => target?.resource === 'videos' ? snapshot.data : publicTextData(snapshot.data);
+function validateQuery(query) {
+  if (query !== undefined && (typeof query !== 'string' || !normalize(query) || query.length > 128)) fail('invalid_input');
+}
 function waitFor(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
@@ -48,7 +57,8 @@ function decodeCursor(cursor, fingerprint, hash) {
 }
 const nextCursor = (offset, fingerprint, hash) => offset === null || offset === undefined ? null : Buffer.from(JSON.stringify({offset, q: fingerprint, hash})).toString('base64url');
 export class PromiliaService {
-  constructor(config = {}, {client, cache, plans, clock = Date.now, observe = () => {}, calculator} = {}) {
+  constructor(config = {}, {client, cache, plans, clock = Date.now, observe = () => {}, calculator, delivery, transcoder,
+    mediaCacheMaxBytes, mediaDailyLimit, transcodeWebp = false} = {}) {
     keysOnly(config, ['cacheRoot', 'planRoot', 'importRoot', 'exportRoot', 'timeoutMs', 'ttlMinutes', 'liveTtlMinutes', 'maxOutputBytes'], ['cacheRoot', 'planRoot']);
     for (const key of ['cacheRoot', 'planRoot', ...['importRoot', 'exportRoot'].filter(key => Object.hasOwn(config, key))]) {
       if (typeof config[key] !== 'string' || !path.isAbsolute(config[key]) || config[key].includes('\0')) fail('invalid_config');
@@ -59,6 +69,12 @@ export class PromiliaService {
     this.client = client ?? new PromiliaClient({timeoutMs: this.config.timeoutMs, clock, observe});
     this.cache = cache ?? new PublicCache(config.cacheRoot, {clock}); this.plans = plans ?? new PlanStore(config.planRoot, {clock});
     this.accounts = new AccountStore(config.planRoot, {clock});
+    this.delivery = delivery;
+    this.mediaDailyLimit = mediaDailyLimit;
+    this.transcodeWebp = transcodeWebp;
+    this.media = new MediaCache(config.cacheRoot, {transcoder, maxBytes: mediaCacheMaxBytes,
+      download: (url, options) => this.client.downloadMedia(url, options)});
+    this.imageTurns = new Map();
     this.flights = new Map(); this.controller = new AbortController(); this.closed = false;
   }
   start() {if (this.closed) fail('service_stopped');} // Demand-only, no crawler or startup traffic.
@@ -82,6 +98,11 @@ export class PromiliaService {
     if (kind === 'page') return pageText(body, PAGES[params.module]);
     const spec = RESOURCES[params.resource];
     if (spec.format === 'literal') return literalResource(body, spec.keys);
+    if (params.resource === 'videos') {
+      const catalog = videoCatalog(flightProps(body, spec.prop, {array: true}));
+      catalog.items.sort(compareVideos);
+      return catalog;
+    }
     return validateContent(spec.prop ? flightProps(body, spec.prop) : body, {schema: spec.schema});
   }
   async resource(kind, params, {signal, trace, force = false} = {}) {
@@ -169,7 +190,50 @@ export class PromiliaService {
         notice: '选择结果超过单次输出边界，未返回或默默丢弃字段。选择更深path/fields；长字符串用此path按cursor读取。'};
     }
   }
-  async query(args, {actor, assertCurrent = () => {}, assertAccountRead = () => {}, signal, trace, scope} = {}) {
+  reserveImages(turnId, key, count) {
+    if (!turnId) return;
+    const turn = this.imageTurns.get(turnId) ?? {used: 0, keys: new Set()};
+    if (turn.keys.has(key)) return;
+    if (turn.used + count > IMAGE_LIMIT) fail('media_image_turn_limit');
+    turn.used += count;
+    turn.keys.add(key);
+    this.imageTurns.set(turnId, turn);
+    if (this.imageTurns.size > 256) this.imageTurns.delete(this.imageTurns.keys().next().value);
+  }
+  async deliverMedia(args, {actor, assertCurrent, assertDirectAdapterHandoff, signal, trace, requireImageTurn}) {
+    if (!actor?.owner || typeof actor.id !== 'string' || !/^[0-9]{5,12}$/u.test(actor.id) || actor.key !== 'qq:user:' + actor.id) fail('access_denied');
+    if (args.text !== undefined && (typeof args.text !== 'string' || args.text.length > 1000)) fail('invalid_input');
+    if (args.requestKey !== undefined && (typeof args.requestKey !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/u.test(args.requestKey))) fail('invalid_input');
+    if (args.deliveryMode !== undefined && !['auto', 'file', 'voice'].includes(args.deliveryMode)) fail('invalid_input');
+    const video = args.videoId !== undefined;
+    if (video) {
+      if (!validVideoId(args.videoId) || args.target !== undefined || args.mediaIds !== undefined || args.deliveryMode !== undefined) fail('invalid_input');
+    } else {
+      keysOnly(args.target, ['module', 'id'], ['module', 'id']);
+      if (!Array.isArray(args.mediaIds) || !args.mediaIds.length || args.mediaIds.length > IMAGE_LIMIT
+        || args.mediaIds.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/u.test(id))
+        || new Set(args.mediaIds).size !== args.mediaIds.length) fail('invalid_input');
+    }
+    if (!this.delivery) fail('media_delivery_not_configured');
+    const combined = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal;
+    const snapshot = await this.target(video ? videoTarget : args.target, {signal: combined, trace});
+    const available = video ? snapshot.data.items : detailMedia(snapshot.data);
+    const items = video ? [available.find(row => row.id === args.videoId)] : args.mediaIds.map(id => available.find(row => row.mediaId === id));
+    if (items.some(item => !item)) fail('media_not_found');
+    if (items[0].kind !== 'audio' ? args.deliveryMode !== undefined : items.length !== 1) fail('invalid_input');
+    if (items.some(item => item.kind !== items[0].kind)) fail('invalid_input');
+    const turnKey = trace?.runId ? digest([actor.key, trace.sessionKey ?? null, trace.runId]) : undefined;
+    if (items[0].kind === 'image' && requireImageTurn && !turnKey) fail('media_turn_required');
+    const check = () => {
+      if (combined.aborted) fail('cancelled');
+      assertCurrent();
+      assertDirectAdapterHandoff?.();
+    };
+    const receipt = await sendMedia(this.media, this.delivery, items, {actor, args, snapshotHash: snapshot.hash, signal: combined, check,
+      dailyLimit: this.mediaDailyLimit, turnKey, transcodeWebp: this.transcodeWebp, reserveImages: (key, count) => this.reserveImages(turnKey, key, count)});
+    return {status: receipt.replayed ? 'already_sent' : 'sent', ...receipt};
+  }
+  async query(args, {actor, assertCurrent = () => {}, assertDirectAdapterHandoff, assertAccountRead = () => {}, signal, trace, scope, requireImageTurn = false} = {}) {
     validateJSON(args); if (!ACTIONS.includes(args?.action)) fail('unknown_action');
     keysOnly(args, ['action', ...ARGS[args.action]], ['action']);
     if (this.closed) fail('service_stopped'); signal?.throwIfAborted(); assertCurrent();
@@ -182,29 +246,56 @@ export class PromiliaService {
       else if (args.topic === 'query') result = QUERY_GUIDE;
       else if (args.topic === 'plans') result = PLAN_GUIDE;
       else if (args.topic === 'account') result = ACCOUNT_GUIDE;
+      else if (args.topic === 'media') result = MEDIA_GUIDE;
       else if (args.topic === 'usage') result = {instructions: USAGE};
       else if (args.topic && Object.hasOwn(MODULES, args.topic)) result = {...MODULES[args.topic], target: {module: args.topic}, next: 'schema target目录；search/query解析实体ID，详情schema加id。'};
       else if (args.topic && Object.hasOwn(RESOURCES, args.topic)) result = {resource: args.topic, ...RESOURCES[args.topic], target: {resource: args.topic}, next: 'schema target，再按path读所需字段。'};
       else if (args.topic && args.topic !== 'operations') fail('unknown_topic');
       else result = {modules: Object.values(MODULES).map(({id, title}) => ({id, title})), resources: Object.entries(RESOURCES).map(([id, row]) => ({id, purpose: row.purpose})),
-        pages: PAGES, operations: Object.entries(OPERATIONS).map(([id, row]) => ({id, purpose: row.purpose})), topics: ['usage', 'query', 'plans', 'account', 'operations'], deferred: DEFERRED,
+        pages: PAGES, operations: Object.entries(OPERATIONS).map(([id, row]) => ({id, purpose: row.purpose})), topics: ['usage', 'query', 'plans', 'account', 'media', 'operations'], deferred: DEFERRED,
         next: '目录→schema→read；参数契约discover topic=query；使用策略topic=usage；计算契约discover operation=<id>。'};
     } else if (args.action === 'schema') {
       if (Boolean(args.target) === Boolean(args.resultId)) fail('invalid_input');
       const snapshot = args.resultId ? null : await this.target(args.target, opts);
-      const data = snapshot ? publicTextData(snapshot.data) : privateResult(args.resultId), structure = describe(data, args.path);
+      const data = snapshot ? publicView(snapshot, args.target) : privateResult(args.resultId), structure = describe(data, args.path);
       if (structure.fields) {
         const page = this.select(structure.fields, {limit: args.limit ?? 24, ...(args.cursor ? {cursor: args.cursor} : {})}, digest(data), ['schema', args.target ?? args.resultId, args.path ?? '']);
         result = {structure: {...structure, fields: page.items, fieldCount: page.total}, nextCursor: page.nextCursor};
       } else {if (args.cursor) fail('invalid_cursor'); result = {structure};}
       if (snapshot) Object.assign(result, sources(snapshot));
     } else if (args.action === 'read') {
+      const {action, resource, target = resource === 'videos' ? videoTarget : undefined, ...selected} = args;
+      if (resource !== undefined && (resource !== 'videos' || args.target !== undefined)) fail('invalid_input');
+      if (target?.resource === 'videos') {
+        validateQuery(selected.query);
+        if (selected.path === undefined) selected.path = '/items';
+      }
+      const snapshot = await this.target(target, opts);
+      result = this.select(publicView(snapshot, target), selected, snapshot.hash, ['read', target], sources(snapshot));
+    } else if (args.action === 'media_list') {
+      const video = args.target?.resource === 'videos';
+      if (!video) keysOnly(args.target, ['module', 'id'], ['module', 'id']);
+      if (args.kind !== undefined && !['image', 'audio', 'video'].includes(args.kind)) fail('invalid_input');
+      validateQuery(args.query);
       const snapshot = await this.target(args.target, opts);
-      const selected = {...args}; delete selected.action; delete selected.target;
-      result = this.select(publicTextData(snapshot.data), selected, snapshot.hash, ['read', args.target], sources(snapshot));
+      const available = video ? snapshot.data.items : detailMedia(snapshot.data).map(({url, ...item}) => item);
+      const items = available.filter(row => !args.kind || row.kind === args.kind);
+      result = this.select(items, {limit: args.limit ?? 8, ...(args.cursor !== undefined ? {cursor: args.cursor} : {}),
+        ...(args.query !== undefined ? {query: args.query} : {})}, snapshot.hash, ['media_list', args.target, args.kind ?? null], sources(snapshot));
+    } else if (args.action === 'media_send') {
+      result = await this.deliverMedia(args, {actor, assertCurrent, assertDirectAdapterHandoff, signal, trace, requireImageTurn});
+    } else if (args.action === 'search' && args.resource !== undefined) {
+      if (args.resource !== 'videos' || args.module !== undefined) fail('invalid_input');
+      validateQuery(args.query);
+      const snapshot = await this.target(videoTarget, opts), word = normalize(args.query);
+      const score = row => normalize(row.title) === word ? 0 : normalize(row.title).includes(word) ? 1 : 2;
+      const items = snapshot.data.items.filter(row => (!word || normalize(JSON.stringify(row)).includes(word)) && matchWhere(row, args.where));
+      items.sort((a, b) => score(a) - score(b) || compareVideos(a, b));
+      result = this.select(items, {limit: args.limit ?? 8, ...(args.cursor !== undefined ? {cursor: args.cursor} : {})}, snapshot.hash,
+        ['search', args.resource, args.query ?? '', args.where ?? []], sources(snapshot));
     } else if (args.action === 'search') {
       if (args.module !== undefined && !Object.hasOwn(MODULES, args.module)) fail('unknown_module');
-      if (args.query !== undefined && (typeof args.query !== 'string' || !normalize(args.query) || args.query.length > 128)) fail('invalid_input');
+      validateQuery(args.query);
       const snapshot = await this.resource(args.module ? 'catalog' : 'search', args.module ? {module: args.module} : {}, opts);
       const word = normalize(args.query), items = snapshot.data.items.filter(row => (!word || normalize(JSON.stringify(row)).includes(word)) && matchWhere(row, args.where));
       const score = row => normalize(row.title) === word ? 0 : normalize(row.title).includes(word) ? 1 : 2;

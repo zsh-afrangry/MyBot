@@ -14,7 +14,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.fs', 'host.process', 'host.subagent', 'host.browser', 'host.plugin', 'host.sudo.read', 'host.sudo.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
   'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
-  'promilia.account.read', 'promilia.account.manage',
+  'promilia.account.read', 'promilia.account.manage', 'promilia.media.send',
 ]);
 export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMISSIONS]);
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
@@ -58,7 +58,8 @@ function actions(groups, fallback) {
 }
 
 const promilia = actions({
-  'promilia.read': ['discover', 'schema', 'search', 'read'],
+  'promilia.read': ['discover', 'schema', 'search', 'read', 'media_list'],
+  'promilia.media.send': ['media_send'],
   'promilia.calculate': ['calculate', 'result'],
   'promilia.plans.read': ['plan_list', 'plan_get', 'plan_compare'],
   'promilia.plans.manage': ['plan_save'],

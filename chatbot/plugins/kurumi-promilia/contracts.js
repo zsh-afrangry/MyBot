@@ -22,6 +22,17 @@ export const QUERY_GUIDE = {
   pagination: '默认8，上限30；续页保持参数，用nextCursor，绑定当前资料哈希；资料改变时重新从第一页。',
   missing: 'missing_field/字段status:missing、null、空数组、显式0含义不同，不能互相替换。',
 };
+export const MEDIA_GUIDE = {
+  media_list: {target: '{module,id} 公开详情，或 {resource:"videos"} 视频库', kind: '可选 image|audio|video',
+    query: '可按角色图用途、语音台词、视频标题、分组或关联条目筛选', pagination: '默认8，上限30；保持原查询并使用nextCursor'},
+  videos: {search: {action: 'search', resource: 'videos'}, read: {action: 'read', target: {resource: 'videos'}, path: '/items'},
+    selection: '按 title、groupLabel 和 targets 核对剧情或教程，查看 resolution、width、height、duration（秒）与 fps。同名同组默认优先 720p/1080p，主人要求最高画质时比较各候选分辨率。'},
+  media_send: {images: '传同一详情 target 和1–4个图片 mediaIds。每回合最多4张，每张最多8 MiB。',
+    audio: '传详情 target 和单个语音 mediaId（置于 mediaIds）。deliveryMode=auto 默认在语音通道可用且台词不超过30秒时发语音条，否则发 MP3 文件。',
+    deliveryMode: 'file 转 MP3 文件；voice 发送原 Ogg 语音条。收到 voice_channel_not_ready 时可改用 deliveryMode:"file"。',
+    video: '仅传已定位的 videoId。下载与输出各限50 MiB，转 MP4 文件；超限时使用返回的影片信息、封面与 Wiki 视频库。',
+    optional: '图片或文件可附 text。跨回合重试沿用 requestKey，新意图用新键。请逐字使用已发现的媒体 ID。'},
+};
 export const PLAN_GUIDE = {
   plan_save: {plan: {id: '新建省略；更新先get真实ID', expectedVersion: '仅更新必填', name: '1–160字符', kind: '小写领域类别',
     payload: 'JSON对象，最多64KiB；建议含objective/assumptions/input/sources/resultId', requestKey: '本次意图唯一键，1–128字母数字:_-；同参重试沿用'}},

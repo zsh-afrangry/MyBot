@@ -1,8 +1,8 @@
-// Exact public HTTPS GET resources only; no cookies, arbitrary URLs, media, redirects or retries.
+// Exact public HTTPS GET resources only; no cookies, arbitrary URLs, redirects or retries.
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {fetchWithSsrFGuard} from 'openclaw/plugin-sdk/ssrf-runtime';
-import {MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier} from './policy.js';
+import {MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, publicMediaPath} from './policy.js';
 
 export function endpoint(kind, {module, id, resource} = {}) {
   if (kind === 'catalog' && Object.hasOwn(MODULES, module)) return {path: `/content/v2/catalogs/${module}.json.gz`, type: 'json'};
@@ -13,7 +13,7 @@ export function endpoint(kind, {module, id, resource} = {}) {
   if (kind === 'page' && Object.hasOwn(PAGES, module)) return {path: PAGES[module], type: 'html'};
   fail('unknown_resource');
 }
-function semaphore(max) {
+export function semaphore(max) {
   let active = 0;
   const queue = [];
   return async (signal, fn) => {
@@ -29,11 +29,60 @@ function semaphore(max) {
   };
 }
 const safeHeader = value => typeof value === 'string' && value.length <= 1024 && !/[\r\n]/u.test(value) ? value : undefined;
+async function responseBytes(response, maxBytes, signal, observeBytes = () => {}) {
+  if (Number(response.headers.get('content-length')) > maxBytes) fail('response_too_large');
+  const reader = response.body?.getReader(); if (!reader) fail('invalid_response');
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const row = await reader.read();
+      if (row.done) break;
+      bytes += row.value.byteLength;
+      observeBytes(bytes);
+      if (bytes > maxBytes) fail('response_too_large');
+      chunks.push(row.value);
+    }
+  } finally {reader.releaseLock();}
+  return Buffer.concat(chunks, bytes);
+}
 export class PromiliaClient {
   constructor({guardedFetch = fetchWithSsrFGuard, timeoutMs = 20000, maxBytes = 8 * 1024 * 1024, maxExpandedBytes = 16 * 1024 * 1024,
     clock = Date.now, observe = () => {}} = {}) {
     this.fetch = guardedFetch; this.timeoutMs = timeoutMs; this.maxBytes = maxBytes; this.maxExpanded = maxExpandedBytes;
     this.clock = clock; this.observe = observe; this.slot = semaphore(2); this.cooldown = 0;
+  }
+  open(url, headers, signal, auditContext) {
+    return this.fetch({url, init: {method: 'GET', redirect: 'error', credentials: 'omit', headers}, signal,
+      timeoutMs: this.timeoutMs, requireHttps: true, maxRedirects: 0, mode: 'trusted_env_proxy', capture: false,
+      // Exact operator-approved origin, including the host's Fake-IP proxy.
+      policy: {hostnameAllowlist: ['promilia.wiki'], allowRfc2544BenchmarkRange: true, allowIpv6UniqueLocalRange: true}, auditContext});
+  }
+  async downloadMedia(path, {maxBytes, signal} = {}) {
+    const canonical = publicMediaPath(path);
+    if (!canonical || canonical !== path) fail('invalid_input');
+    const url = ORIGIN + canonical;
+    return this.slot(signal, async () => {
+      const timeout = AbortSignal.timeout(this.timeoutMs);
+      const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      let guard;
+      try {
+        guard = await this.open(url, {Accept: 'image/*, audio/*, video/*, application/octet-stream'}, combined, 'kurumi-promilia:public-media');
+        const {response, finalUrl} = guard;
+        if ((finalUrl && finalUrl !== url) || response.redirected || (response.status >= 300 && response.status < 400)) fail('redirect_refused');
+        if (response.status !== 200) fail(response.status === 404 ? 'not_found' : 'upstream_failed');
+        return await responseBytes(response, maxBytes, combined);
+      } catch (error) {
+        if (signal?.aborted) fail('cancelled');
+        if (error instanceof PromiliaError) throw error;
+        if (error?.name === 'GuardedFetchRedirectError') fail('redirect_refused');
+        fail(timeout.aborted ? 'timeout' : 'network_failed');
+      } finally {
+        try {await guard?.response?.body?.cancel();} catch {}
+        await guard?.release();
+      }
+    });
   }
   async read(kind, params, {validators = {}, signal, trace} = {}) {
     const spec = endpoint(kind, params), url = ORIGIN + spec.path;
@@ -46,10 +95,7 @@ export class PromiliaClient {
         const headers = {Accept: spec.type === 'html' ? 'text/html' : 'application/gzip, application/json', 'User-Agent': 'kurumi-promilia/0.1 (personal read-only wiki client)'};
         if (safeHeader(validators.etag)) headers['If-None-Match'] = validators.etag;
         if (safeHeader(validators.lastModified)) headers['If-Modified-Since'] = validators.lastModified;
-        guard = await this.fetch({url, init: {method: 'GET', redirect: 'error', credentials: 'omit', headers}, signal: combined,
-          timeoutMs: this.timeoutMs, requireHttps: true, maxRedirects: 0, mode: 'trusted_env_proxy', capture: false,
-          // Exact origin controlled by the operator. Supports this host's Fake-IP proxy, not arbitrary destinations.
-          policy: {hostnameAllowlist: ['promilia.wiki'], allowRfc2544BenchmarkRange: true, allowIpv6UniqueLocalRange: true}, auditContext: 'kurumi-promilia:public-read'});
+        guard = await this.open(url, headers, combined, 'kurumi-promilia:public-read');
         if (guard.finalUrl && guard.finalUrl !== url) fail('redirect_refused');
         const response = guard.response; status = response.status;
         const meta = {url, status, etag: safeHeader(response.headers.get('etag')), lastModified: safeHeader(response.headers.get('last-modified'))};
@@ -65,18 +111,7 @@ export class PromiliaClient {
         const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (spec.type === 'html' ? mime !== 'text/html' : spec.type === 'script-data' ? !['text/javascript', 'application/javascript'].includes(mime)
           : !['application/json', 'application/gzip', 'application/x-gzip', 'application/octet-stream'].includes(mime)) fail('invalid_response');
-        if (Number(response.headers.get('content-length')) > this.maxBytes) fail('response_too_large');
-        const reader = response.body?.getReader(); if (!reader) fail('invalid_response');
-        const chunks = [];
-        try {
-          while (true) {
-            combined.throwIfAborted(); const row = await reader.read(); if (row.done) break;
-            bytes += row.value.byteLength;
-            if (bytes > this.maxBytes) {await reader.cancel(); fail('response_too_large');}
-            chunks.push(row.value);
-          }
-        } finally {reader.releaseLock();}
-        let body = Buffer.concat(chunks);
+        let body = await responseBytes(response, this.maxBytes, combined, count => {bytes = count;});
         if (body[0] === 31 && body[1] === 139) {
           try {body = gunzipSync(body, {maxOutputLength: this.maxExpanded});} catch {fail('invalid_compression');}
         }
