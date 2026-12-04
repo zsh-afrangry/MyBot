@@ -1,6 +1,7 @@
-// Shared QQ transport, document delivery and receipts. Contracts: docs/21, docs/22, docs/32.
+// Shared QQ transport, document delivery and receipts. Contracts: docs/21, docs/22, docs/32, docs/40.
 import {sendDocument as uploadDocument, sendFile as uploadPrivateFile} from './files.js';
 import {sendImage, sendImages, sendPayload} from './transport.js';
+import {sendVoice} from './voice.js';
 import {recordImageFeedback} from './image-feedback.js';
 
 export {account, CHANNEL, ownerAuthorized, ownerTarget, token} from './config.js';
@@ -22,6 +23,7 @@ export {Ledger} from './ledger.js';
 export {presentForQQ} from './presentation.js';
 export {localImage, MAX_MEDIA_PER_PAYLOAD, onebot, sendImage, sendImages, sendPayload, sendSegments} from './transport.js';
 export {IMAGE_TYPES, imageType, MAX_IMAGE_BYTES} from './image.js';
+export {MAX_VOICE_BYTES, sendVoice, VOICE_TYPES, voiceDeliveryPrefix} from './voice.js';
 export {splitForQQ} from './vendor/md-to-plain.js';
 export {findSticker, formatStickerList, loadStickerStore} from './vendor/sticker-lib.js';
 
@@ -33,6 +35,7 @@ export function createQqDelivery(cfg) {
     sendText: ({to, text, key, signal}) => sendPayload({cfg: cfg(), to, text, key, signal}),
     sendImage: options => sendImage({...options, cfg: cfg()}),
     sendImages: options => sendImages({...options, cfg: cfg()}),
+    sendVoice: options => sendVoice({...options, cfg: cfg()}),
     recordImageFeedback: options => recordImageFeedback(cfg(), options),
   };
 }

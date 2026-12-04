@@ -30,7 +30,8 @@ export async function sendSegments(cfg,to,message,id=randomUUID(),context={}){
  // Preserve legacy owner receipt keys; every member has a separate idempotency namespace.
  const subjectPrefix=subjectDeliveryPrefix(target,a.ownerId);
  id=subjectPrefix+id;
- if(!Array.isArray(message)||!message.length||message.some(x=>!['text','reply','image'].includes(x.type)))throw Error('Invalid message segments');
+ const isSingleRecord=message.length===1&&message[0]?.type==='record';
+ if(!Array.isArray(message)||!message.length||(!isSingleRecord&&message.some(x=>!['text','reply','image'].includes(x.type))))throw Error('Invalid message segments');
  context.signal?.throwIfAborted();
  const l=new Ledger(a.stateDir);
  try{
@@ -44,7 +45,7 @@ export async function sendSegments(cfg,to,message,id=randomUUID(),context={}){
    await context.onPlatformSendDispatch?.();
    context.signal?.throwIfAborted();context.assertDirectAdapterHandoff?.();
    ownerTarget(to,account(cfg));
-   const r=await onebot(a,'send_private_msg',{user_id:Number(target),message},context.signal);
+   const r=await onebot(a,'send_private_msg',{user_id:Number(target),message},context.signal,context.timeoutMs?{timeoutMs:context.timeoutMs}:undefined);
    if(!Number.isSafeInteger(r?.message_id)||r.message_id===0)throw Error('Missing message receipt');
    l.sent(id,r.message_id);return {channel:'kurumi-qq',messageId:String(r.message_id)};
   }catch(e){if(e.rejected)l.failed(id);throw e;}

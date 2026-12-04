@@ -10,10 +10,13 @@ import {
   MAX_IMAGE_BYTES,
   MAX_MEDIA_PER_PAYLOAD,
   MAX_PRIVATE_FILE_BYTES,
+  MAX_VOICE_BYTES,
   MAX_WORKSPACE_FILE_BYTES,
   resolveControlledFile,
   sendFile,
   sendImages,
+  sendSegments,
+  sendVoice,
 } from '../../packages/qq-delivery/index.js';
 
 const PNG_1X1 = Buffer.from(
@@ -321,6 +324,82 @@ test('sendFile and resolveControlledFile reject outside roots, symlink escape, b
       err => err.code === 'file_size_limit_exceeded',
     );
     assert.equal(f.calls.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('sendVoice sends standalone record segment with file:// URI, replay, quota, handoff, and boundary checks', async () => {
+  const f = await createFixture();
+  try {
+    const oggPath = path.join(f.allowedRoot, 'line.ogg');
+    fs.writeFileSync(oggPath, Buffer.from('OggS-fake-voice-payload'));
+    let handoffChecks = 0;
+
+    const delivery = createQqDelivery(() => f.cfg);
+    const req = {
+      to: OWNER,
+      filePath: oggPath,
+      contentType: 'audio/ogg',
+      key: 'promilia:voice-1',
+      allowedRoots: [f.allowedRoot],
+      assertDirectAdapterHandoff: () => { handoffChecks++; },
+    };
+
+    const first = await delivery.sendVoice(req);
+    assert.equal(first.channel, 'kurumi-qq');
+    assert.ok(first.messageId);
+    assert.equal(first.replayed, undefined);
+    assert.equal(handoffChecks, 1);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].action, 'send_private_msg');
+    assert.equal(f.calls[0].args.message.length, 1);
+    assert.equal(f.calls[0].args.message[0].type, 'record');
+    assert.ok(f.calls[0].args.message[0].data.file.startsWith('file://'));
+
+    // Replay returns cached messageId without new OneBot call
+    const second = await delivery.sendVoice(req);
+    assert.equal(second.messageId, first.messageId);
+    assert.equal(second.replayed, true);
+    assert.equal(f.calls.length, 1);
+
+    // Mixed record + text segment must be rejected by sendSegments
+    await assert.rejects(
+      () => sendSegments(f.cfg, OWNER, [
+        {type: 'text', data: {text: 'hi'}},
+        {type: 'record', data: {file: 'file:///tmp/x.ogg'}},
+      ], 'bad-mixed-record'),
+      /Invalid message segments/,
+    );
+
+    // Unsupported MIME type rejected
+    await assert.rejects(
+      () => sendVoice({
+        cfg: f.cfg,
+        to: OWNER,
+        filePath: oggPath,
+        contentType: 'video/mp4',
+        key: 'bad-voice-mime',
+        allowedRoots: [f.allowedRoot],
+      }),
+      err => err.code === 'unsupported_voice_type',
+    );
+
+    // Oversize (> 10 MiB) rejected
+    const hugeOgg = path.join(f.allowedRoot, 'huge.ogg');
+    fs.writeFileSync(hugeOgg, '');
+    fs.truncateSync(hugeOgg, MAX_VOICE_BYTES + 1);
+    await assert.rejects(
+      () => sendVoice({
+        cfg: f.cfg,
+        to: OWNER,
+        filePath: hugeOgg,
+        contentType: 'audio/ogg',
+        key: 'huge-voice',
+        allowedRoots: [f.allowedRoot],
+      }),
+      err => err.code === 'file_size_limit_exceeded',
+    );
   } finally {
     await f.close();
   }
