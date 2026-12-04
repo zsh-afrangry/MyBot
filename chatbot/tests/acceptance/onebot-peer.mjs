@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
-import {basename, join} from 'node:path';
+import {basename, extname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket, WebSocketServer} from 'ws';
@@ -64,7 +65,7 @@ export async function createOneBotPeer({token, botId, subjects, reply, methods =
       assert(allowed.has(String(args.user_id)), 'Upload targeted an unregistered fixture subject');
       const entry = {user_id: args.user_id, name: args.name, file: args.file, receivedAt: Date.now()};
       if (fileOutDir && typeof args.file === 'string' && existsSync(args.file)) {
-        const bytes = readBoundedFile(args.file, 25 * 1024 * 1024);
+        const bytes = readBoundedFile(args.file, 55 * 1024 * 1024);
         mkdirSync(fileOutDir, {recursive: true, mode: 0o700});
         const name = basename(String(args.name ?? 'file').replaceAll('\\', '/')).replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 180) || 'file';
         entry.path = join(fileOutDir, `upload-${uploads.length + 1}-${name}`);
@@ -102,13 +103,30 @@ export async function createOneBotPeer({token, botId, subjects, reply, methods =
         const entry = {...record, accepted:responseMode !== 'reject'};
         if (mediaOutDir) {
           entry.savedImages = [];
+          entry.savedRecords = [];
           for (const [index, segment] of args.message.entries()) {
-            if (segment.type !== 'image' || typeof segment.data?.file !== 'string' || !segment.data.file.startsWith('base64://')) continue;
-            const bytes = Buffer.from(segment.data.file.slice(9), 'base64'), {ext, contentType} = imageFormat(bytes);
-            mkdirSync(mediaOutDir, {recursive: true, mode: 0o700});
-            const file = join(mediaOutDir, `msg-${messageId}-${index}.${ext}`);
-            writeFileSync(file, bytes, {mode: 0o600, flag: 'wx'});
-            entry.savedImages.push({path: file, bytes: bytes.length, contentType});
+            if (segment.type === 'image' && typeof segment.data?.file === 'string' && segment.data.file.startsWith('base64://')) {
+              const bytes = Buffer.from(segment.data.file.slice(9), 'base64'), {ext, contentType} = imageFormat(bytes);
+              mkdirSync(mediaOutDir, {recursive: true, mode: 0o700});
+              const file = join(mediaOutDir, `msg-${messageId}-${index}.${ext}`);
+              writeFileSync(file, bytes, {mode: 0o600, flag: 'wx'});
+              entry.savedImages.push({path: file, bytes: bytes.length, contentType});
+            } else if (segment.type === 'record' && typeof segment.data?.file === 'string') {
+              const rawFile = segment.data.file;
+              let bytes, ext = 'bin';
+              if (rawFile.startsWith('base64://')) {
+                bytes = Buffer.from(rawFile.slice(9), 'base64');
+              } else {
+                const localPath = rawFile.startsWith('file://') ? fileURLToPath(rawFile) : rawFile;
+                if (!existsSync(localPath)) continue;
+                bytes = readBoundedFile(localPath, 12 * 1024 * 1024);
+                ext = extname(localPath).replace(/^\./, '').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+              }
+              mkdirSync(mediaOutDir, {recursive: true, mode: 0o700});
+              const file = join(mediaOutDir, `record-${messageId}-${index}.${ext}`);
+              writeFileSync(file, bytes, {mode: 0o600, flag: 'wx'});
+              entry.savedRecords.push({path: file, bytes: bytes.length, source: rawFile.startsWith('base64://') ? 'base64' : 'file'});
+            }
           }
         }
         sends.push(entry);

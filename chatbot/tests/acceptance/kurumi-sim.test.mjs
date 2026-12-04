@@ -148,6 +148,12 @@ test('OneBot saves images, bounded uploads, receipt timestamps and quote lookups
   assert.deepEqual(await api('upload_private_file', {user_id: 810001, name: '../../upload.txt', file: uploadFile}), {});
   assert.equal(peer.uploads.length, 1); assert.equal(fs.readFileSync(peer.uploads[0].path, 'utf8'), 'bounded upload');
   assert.equal(path.dirname(peer.uploads[0].path), fileOutDir);
+  const voiceFile = path.join(root, 'voice.ogg'); put(voiceFile, 'OggS-fixture-voice');
+  const voiceResult = await api('send_private_msg', {user_id: 810001, message: [{type: 'record', data: {file: 'file://' + voiceFile}}]});
+  const voiceSent = peer.sends[1];
+  assert.equal(path.basename(voiceSent.savedRecords[0].path), `record-${voiceResult.message_id}-0.ogg`);
+  assert.equal(voiceSent.savedRecords[0].source, 'file');
+  assert.equal(fs.readFileSync(voiceSent.savedRecords[0].path, 'utf8'), 'OggS-fixture-voice');
   const outbound = await api('get_msg', {message_id: result.message_id});
   assert.equal(outbound.sender.user_id, 810003); assert.equal(outbound.target_id, 810001);
   const inbound = peer.message('810001', 'inbound fixture'); await peer.send(inbound);

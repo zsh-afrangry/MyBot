@@ -365,6 +365,7 @@ export async function createSimController(options = {}) {
     const result = redact({ok: !failure, sessionId, turn: currentTurn, messageId, inboundStatus,
       latencyMs: Date.now() - turnStartMs,
       frontend: {totalMessages: messages.length, totalImages: messages.reduce((n, entry) => n + (entry.segmentCounts.image ?? 0), 0),
+        totalRecords: messages.reduce((n, entry) => n + (entry.segmentCounts.record ?? 0), 0),
         totalUploads: uploads.length, messages, uploads}, backend, reportFile, ...(failure ? {failure} : {})});
     putJson(reportFile, result, 'wx');
     // Without a terminal receipt, another turn could overlap and corrupt evidence.
