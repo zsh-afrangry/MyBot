@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 28,
+  "revision": 29,
   "subjects": [
     {
       "qq": "365999865",
@@ -23,6 +23,7 @@
         "papers.rename": true,
         "documents.read": true,
         "stickers.use": true,
+        "voice.speak": true,
         "mail.status": true,
         "mail.draft": true,
         "mail.send": true,

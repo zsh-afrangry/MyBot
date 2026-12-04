@@ -98,6 +98,7 @@
             "personal_reminder_list_manage",
             "kurumi_memory",
             "kurumi_sticker",
+            "kurumi_voice",
             "email_status",
             "email_draft",
             "email_send",
@@ -679,7 +680,12 @@
       "segmentDelayMs": 450,
       "inboundDebounceMs": 5000,
       "inboundDebounceMaxWaitMs": 15000,
-      "replyToMode": "off"
+      "replyToMode": "off",
+      "voice": {
+        "defaultVoice": "deepseek/stella",
+        "dailyLimit": 20,
+        "maxTextChars": 300
+      }
     }
   },
   "tools": {

@@ -7,6 +7,7 @@ import {account, CHANNEL, token, onebot, sendPayload} from '../../packages/qq-de
 import {reconcileQueuedText,sendQueuedText} from '../../packages/qq-delivery/cron-text-feedback.js';
 import {createOneBotInbound,handleInbound} from './src/inbound.js';
 import {registerStickerTool} from './src/stickers.js';
+import {registerVoiceTool} from './src/voice.js';
 export const plugin={
  id:CHANNEL,meta:{id:CHANNEL,label:'Kurumi QQ',selectionLabel:'Kurumi QQ (OneBot)',docsPath:'/channels/kurumi-qq',blurb:'QQ private channel with explicit identity permissions'},
  capabilities:{chatTypes:['direct'],media:true,threads:false,reactions:false},
@@ -57,6 +58,7 @@ export default {id:CHANNEL,name:'Kurumi QQ',description:'Isolated identity-scope
  const onAcceptedInbound=meta=>reportAcceptedInbound(api.config,meta);
  api.registerChannel({plugin:{...plugin,gateway:{startAccount:ctx=>plugin.gateway.startAccount(ctx,{runtime,onAcceptedInbound})}}});
  registerStickerTool(api);
+ registerVoiceTool(api);
  if(api.config.channels?.[CHANNEL]?.testIngress===true){
   registerAcceptanceTools(api);
   api.registerGatewayMethod('kurumi-qq.testInbound',async ({params,respond,hasCurrentClientAuthority})=>{

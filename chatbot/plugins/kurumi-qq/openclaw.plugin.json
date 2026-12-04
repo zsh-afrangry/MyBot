@@ -85,6 +85,25 @@
             "minimum": 1,
             "maximum": 60000
           },
+          "voice": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "defaultVoice": {
+                "type": "string"
+              },
+              "dailyLimit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "maxTextChars": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 500
+              }
+            }
+          },
           "accessControl": {
             "type": "object",
             "additionalProperties": true
@@ -96,7 +115,8 @@
   "contracts": {
     "tools": [
       "kurumi_test_wait",
-      "kurumi_sticker"
+      "kurumi_sticker",
+      "kurumi_voice"
     ],
     "trustedToolPolicies": [
       "kurumi-access-control"
@@ -107,6 +127,9 @@
       "optional": true
     },
     "kurumi_sticker": {
+      "optional": true
+    },
+    "kurumi_voice": {
       "optional": true
     }
   }

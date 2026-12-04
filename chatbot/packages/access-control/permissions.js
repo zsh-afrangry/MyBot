@@ -6,7 +6,7 @@ export const SHARED_PERMISSIONS = Object.freeze([
 ]);
 export const OWNER_PERMISSIONS = Object.freeze([
   'papers.rename', 'documents.read',
-  'commands.admin', 'access.manage', 'stickers.use', 'mail.status', 'mail.draft', 'mail.send', 'mail.history',
+  'commands.admin', 'access.manage', 'stickers.use', 'voice.speak', 'mail.status', 'mail.draft', 'mail.send', 'mail.history',
   'mail.inbox.read', 'mail.inbox.attachment', 'mail.inbox.manage',
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
   'reminders.read', 'reminders.manage', 'reminder-list.read', 'reminder-list.manage', 'reminder-list.schedule',
@@ -34,7 +34,7 @@ const DIRECT = {
   personal_reminder_change_propose: 'reminders.manage', personal_reminder_change_commit: 'reminders.manage',
   personal_reminder_cancel_propose: 'reminders.manage', personal_reminder_cancel_commit: 'reminders.manage',
   personal_reminder_list_get: 'reminder-list.read',
-  kurumi_sticker: 'stickers.use', email_status: 'mail.status', email_draft: 'mail.draft', email_send: 'mail.send',
+  kurumi_sticker: 'stickers.use', kurumi_voice: 'voice.speak', email_status: 'mail.status', email_draft: 'mail.draft', email_send: 'mail.send',
   knowledge_bills_get: 'bills.read', knowledge_bill_add: 'bills.manage', knowledge_bill_manage: 'bills.manage',
   sessions_list: 'sessions.read', sessions_history: 'sessions.read',
   kurumi_document_send: 'qq.file.reply',
