@@ -88,3 +88,8 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 1. **M1**：`qq-delivery` 实现 `sendImages`、`sendFile` 与 20 MiB 入站上限 + 完整离线单测。
 2. **M2**：按[文档 40](40_Kurumi语音条与语音合成.md) 实现 L1 `sendVoice` 通道 + 离线单测。
 3. **M3**：`kurumi-sim` 适配、全量回归与本人 QQ 实测、收尾自检与合入。
+
+### 5. 执行记录
+
+- **决策记录**：`sendVoice` 独立拆分至 `chatbot/packages/qq-delivery/voice.js` 避免与 `transport.js`/`files.js` 循环依赖；`sendFile` 伴随文本仅在 `upload_private_file` 成功后以独立子键 `file:<key>:text` 发送，避免文件上传失败时留下孤立说明文本；所有实测证据落 `test-output/qq-media-verify.json`（使用隔离临时 `stateDir`，未改生产账本）。
+- **阻塞 / 待确认**：本机无免密 `sudo`，`sudo apt install -y ffmpeg` 需由主人输入密码执行；安装完成后再补验真实 `.mp4` 视频文件客户端播放。

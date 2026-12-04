@@ -40,11 +40,11 @@ npm --prefix chatbot/plugins/kurumi-qq test
 
 ## 进行中：L1 语音条通道与 L2 TTS 待办
 
-- **L1（本次随文档 32 一并实施）**：
-  - [ ] `transport.js` 放行单段 `record` 消息段校验，新增 `sendVoice` 与 `MAX_VOICE_BYTES = 10 MiB`、`VOICE_TYPES` 白名单、`allowedRoots` 路径边界复核、独立 `voice:` 账本前缀与日配额。
-  - [ ] `createQqDelivery(cfg)` 导出 `sendVoice`。
-  - [ ] `kurumi-sim`（`onebot-peer.mjs`）支持捕获 `record` 消息段并校验音频文件/base64 载荷。
-  - [ ] 本机 SnowLuma 向主人本人 QQ 实发 1 条测试语音条核验平台受理与转码链路（客户端试听由主人验收）。
+- **L1（已完成实现与本人 QQ 平台受理实测，待主人复核与试听）**：
+  - [x] `transport.js` 放行单段 `record` 消息段校验，新增 `voice.js`（`sendVoice`、`MAX_VOICE_BYTES = 10 MiB`、`VOICE_TYPES` 白名单、`allowedRoots` 路径边界复核、独立 `voice:` 账本前缀与日配额）。
+  - [x] `createQqDelivery(cfg)` 导出 `sendVoice`。
+  - [x] `kurumi-sim`（`onebot-peer.mjs` / `sim-channel.mjs`）支持捕获 `record` 消息段并输出 `savedRecords` / `totalRecords`。
+  - [x] 本机 SnowLuma 向主人本人 QQ 实发 1 条测试语音条并取得平台受理回执（经 SnowLuma 原生 `encodeSilk` 自动转码；客户端试听由主人验收）。
 - **L2（待完成，后续单独规划）**：
   - [ ] 选定默认 TTS Provider（DeepSeek TTS / Edge TTS / 定制音色）与配额/费用边界。
   - [ ] 设计 `chatbot/packages/voice-tts/` 共享包（借鉴 `dsh-pet` 的注册表 + 串行队列 + 原子缓存）。
