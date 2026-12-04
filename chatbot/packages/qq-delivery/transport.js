@@ -73,6 +73,49 @@ export async function sendImage({cfg,to,bytes,contentType,key,text='',signal,dai
   throw error;
  }
 }
+export async function sendImages({cfg,to,images,text='',key,signal,dailyLimit=20,assertDirectAdapterHandoff,feedback}){
+ signal?.throwIfAborted();
+ if(typeof key!=='string'||!key||key.length>512)throw Error('Stable image delivery key required');
+ if(!Array.isArray(images)||images.length<1||images.length>MAX_MEDIA_PER_PAYLOAD)throw Error(`Invalid QQ image batch (1..${MAX_MEDIA_PER_PAYLOAD})`);
+ if(typeof text!=='string'||text.length>500)throw Error('Invalid QQ image caption');
+ for(const item of images){
+  const type=imageType(item?.bytes);
+  if(!type||item.bytes.length>MAX_IMAGE_BYTES||type!==item.contentType)throw Error('Invalid QQ image');
+ }
+ const a=account(cfg);
+ const segmentDelayMs=a.segmentDelayMs??450;
+ const observation=feedback&&{...feedback,imageStatus:'generated'};
+ const onReserveFirst=observation&&((db,id,peer)=>observeFeedback(observation.action,observation.log,
+  ()=>writeImageFeedback(db,{...observation,id,peer,reserved:true})));
+ const messageIds=[];
+ let allReplayed=true;
+ let prevReplayed=false;
+ try{
+  for(let i=0;i<images.length;i++){
+   if(i>0&&!prevReplayed&&segmentDelayMs>0)await pause(segmentDelayMs,undefined,{signal});
+   const segments=[];
+   if(i===0&&text)segments.push({type:'text',data:{text}});
+   segments.push({type:'image',data:{file:'base64://'+images[i].bytes.toString('base64')}});
+   const res=await sendSegments(cfg,to,segments,`${imageDeliveryPrefix}${key}:${i}`,{
+    signal,
+    assertDirectAdapterHandoff,
+    reportReplay:true,
+    quota:{prefix:imageDeliveryPrefix,limit:dailyLimit},
+    ...(i===0&&onReserveFirst?{onReserve:onReserveFirst}:{}),
+   });
+   messageIds.push(res.messageId);
+   prevReplayed=Boolean(res.replayed);
+   if(!res.replayed)allReplayed=false;
+  }
+  return {channel:'kurumi-qq',messageIds,...(allReplayed?{replayed:true}:{})};
+ }catch(error){
+  if(observation&&messageIds.length===0)observeFeedback(observation.action,observation.log,()=>{
+   assertDirectAdapterHandoff?.();
+   recordImageFeedback(cfg,{...observation,to,key:`${key}:0`});
+  });
+  throw error;
+ }
+}
 export async function sendPayload({cfg,to,text='',mediaUrl,mediaUrls,replyToId,key,deliveryQueueId,deliveryPartIndex,signal,onPlatformSendDispatch,assertDirectAdapterHandoff,onDeliveryResult,onTextPlan}){
  key??=deliveryQueueId?`delivery:${deliveryQueueId}:${deliveryPartIndex??0}`:randomUUID();
  const a=account(cfg),target=ownerTarget(to,a);

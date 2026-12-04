@@ -1,13 +1,14 @@
 // Authorized private PDF ingress/egress and owner workspace file staging. Contracts: docs/22, docs/32, docs/38.
 import {createHash} from 'node:crypto';
-import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Documents, documentRoot, MAX_PDF_BYTES, inspectPdf} from '../documents/index.js';
 import {ensureWorkspaceSubdir, isRedlineFilename, resolveSafeUserPath} from '../host-paths/index.js';
 import {account} from './config.js';
-import {onebot} from './transport.js';
+import {onebot, sendSegments} from './transport.js';
 import {Ledger} from './ledger.js';
+import {subjectDeliveryPrefix} from './image-feedback.js';
 import {createTraceSink} from '../observability/index.js';
 import {isIP} from 'node:net';
 import https from 'node:https';
@@ -15,7 +16,32 @@ import {Readable} from 'node:stream';
 import {activeSubject, targetSubject} from '../access-control/index.js';
 
 export const OWNER_WORKSPACE_FILE_TYPES = Object.freeze(['xlsx', 'csv', 'tsv', 'docx', 'txt', 'md', 'json']);
-export const MAX_WORKSPACE_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_WORKSPACE_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_PRIVATE_FILE_BYTES = 50 * 1024 * 1024;
+export const PRIVATE_FILE_KINDS = Object.freeze({
+  audio: Object.freeze({
+    exts: Object.freeze(['.mp3', '.wav', '.ogg', '.m4a']),
+    mimes: Object.freeze(['audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mp4', 'audio/x-m4a']),
+  }),
+  video: Object.freeze({
+    exts: Object.freeze(['.mp4']),
+    mimes: Object.freeze(['video/mp4']),
+  }),
+  document: Object.freeze({
+    exts: Object.freeze(['.json', '.pdf', '.txt', '.md', '.csv', '.tsv', '.xlsx', '.docx']),
+    mimes: Object.freeze([
+      'application/json',
+      'application/pdf',
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+      'text/tab-separated-values',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ]),
+  }),
+});
+const privateFileDeliveryPrefix = 'file:';
 
 export function traceFile(cfg, event) {
   try { createTraceSink(documentRoot(cfg) + '/events.jsonl').emit({source: 'papers', ...event}); } catch {}
@@ -304,4 +330,187 @@ export async function sendDocument({cfg, to, documentId, key, signal, apiCall = 
       throw e;
     }
   } finally { ledger.close(); }
+}
+
+function fileSha256(filePath) {
+  const hash = createHash('sha256');
+  const fd = openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let bytesRead;
+    while ((bytesRead = readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+export function resolveControlledFile(filePath, allowedRoots, maxBytes = MAX_PRIVATE_FILE_BYTES) {
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) {
+    throw Object.assign(Error('Invalid controlled file path'), {code: 'invalid_file_path'});
+  }
+  if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) {
+    throw Object.assign(Error('Allowed file roots required'), {code: 'missing_allowed_roots'});
+  }
+  const roots = [];
+  for (const root of allowedRoots) {
+    if (typeof root !== 'string' || !root.trim() || root.includes('\0')) {
+      throw Object.assign(Error('Invalid allowed file root'), {code: 'invalid_allowed_root'});
+    }
+    if (!existsSync(root)) continue;
+    const resolvedRoot = realpathSync(root);
+    if (statSync(resolvedRoot).isDirectory()) roots.push(resolvedRoot);
+  }
+  if (!roots.length) {
+    throw Object.assign(Error('No existing allowed file root'), {code: 'file_outside_allowed_roots'});
+  }
+  let canonicalPath;
+  try {
+    canonicalPath = realpathSync(filePath);
+  } catch {
+    throw Object.assign(Error('Controlled file not found'), {code: 'file_not_found'});
+  }
+  const inside = roots.some(root => canonicalPath.startsWith(root + path.sep));
+  if (!inside) {
+    throw Object.assign(Error('File outside allowed roots'), {code: 'file_outside_allowed_roots'});
+  }
+  const stat = statSync(canonicalPath);
+  if (!stat.isFile()) {
+    throw Object.assign(Error('Controlled path is not a regular file'), {code: 'invalid_file_path'});
+  }
+  if (stat.size <= 0) {
+    throw Object.assign(Error('Controlled file is empty'), {code: 'empty_file'});
+  }
+  if (stat.size > maxBytes) {
+    throw Object.assign(Error(`File exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB limit`), {code: 'file_size_limit_exceeded'});
+  }
+  return {canonicalPath, sizeBytes: stat.size, sha256: fileSha256(canonicalPath)};
+}
+
+function sanitizeUploadFileName(fileName, allowedExts) {
+  if (typeof fileName !== 'string' || !fileName.trim() || /[\x00-\x1f]/.test(fileName)) {
+    throw Object.assign(Error('Invalid QQ upload file name'), {code: 'invalid_file_name'});
+  }
+  const base = fileName.replaceAll('\\', '/').split('/').at(-1).normalize('NFC').trim();
+  const ext = path.extname(base).toLowerCase();
+  if (!ext || !allowedExts.includes(ext)) {
+    throw Object.assign(Error(`Unsupported upload file extension: ${ext || '(none)'}`), {code: 'unsupported_file_type'});
+  }
+  const stem = base.slice(0, -ext.length).replace(/^\.+/u, '_').trim() || 'file';
+  const safeStem = Array.from(stem).slice(0, 160).join('');
+  return `${safeStem}${ext}`;
+}
+
+export async function sendFile({
+  cfg,
+  to,
+  filePath,
+  fileName,
+  contentType,
+  kind,
+  text = '',
+  key,
+  signal,
+  dailyLimit = 20,
+  assertDirectAdapterHandoff,
+  allowedRoots,
+  apiCall = onebot,
+}) {
+  signal?.throwIfAborted();
+  if (typeof key !== 'string' || !key || key.length > 512) {
+    throw Object.assign(Error('Stable file delivery key required'), {code: 'invalid_delivery_key'});
+  }
+  const spec = Object.hasOwn(PRIVATE_FILE_KINDS, kind) ? PRIVATE_FILE_KINDS[kind] : null;
+  if (!spec) {
+    throw Object.assign(Error(`Unsupported QQ file kind: ${String(kind)}`), {code: 'unsupported_file_kind'});
+  }
+  if (typeof contentType !== 'string' || !spec.mimes.includes(contentType)) {
+    throw Object.assign(Error(`Unsupported contentType for ${kind}: ${String(contentType)}`), {code: 'unsupported_content_type'});
+  }
+  if (typeof text !== 'string' || text.length > 500) {
+    throw Object.assign(Error('Invalid QQ file caption'), {code: 'invalid_file_caption'});
+  }
+  const safeName = sanitizeUploadFileName(fileName, spec.exts);
+  const {canonicalPath, sizeBytes, sha256} = resolveControlledFile(filePath, allowedRoots, MAX_PRIVATE_FILE_BYTES);
+  const a = account(cfg);
+  const target = targetSubject(to, cfg, 'qq.file.reply').qq;
+  const subjectPrefix = subjectDeliveryPrefix(target, a.ownerId);
+  const deliveryKey = subjectPrefix + privateFileDeliveryPrefix + key;
+  const quotaPrefix = subjectPrefix + privateFileDeliveryPrefix;
+
+  let receipt;
+  let replayed = false;
+  const ledger = new Ledger(a.stateDir);
+  try {
+    const prior = ledger.reserve(
+      deliveryKey,
+      a.sendLimit,
+      a.dailySendLimit ?? 120,
+      {prefix: quotaPrefix, limit: dailyLimit},
+      JSON.stringify({sha256, kind, fileName: safeName, sizeBytes}),
+    );
+    if (prior) {
+      let parsed;
+      try { parsed = JSON.parse(prior.message_id); } catch {}
+      if (parsed?.sha256 && parsed.sha256 !== sha256) {
+        throw Object.assign(Error('File delivery key reused with a different file'), {code: 'delivery_key_conflict'});
+      }
+      if (prior.status === 'sent' && parsed?.sha256 === sha256) {
+        receipt = parsed;
+        replayed = true;
+      } else {
+        throw Object.assign(Error('Previous QQ file delivery unresolved/failed; manual reconciliation required'), {code: 'qq_receipt_unresolved'});
+      }
+    } else {
+      try {
+        signal?.throwIfAborted();
+        assertDirectAdapterHandoff?.();
+        targetSubject(to, cfg, 'qq.file.reply');
+        const r = await apiCall(
+          a,
+          'upload_private_file',
+          {user_id: Number(target), file: canonicalPath, name: safeName},
+          signal,
+          {timeoutMs: 180000},
+        );
+        receipt = {
+          channel: 'kurumi-qq',
+          status: 'platform_accepted',
+          kind,
+          fileName: safeName,
+          sizeBytes,
+          sha256,
+          fileId: r?.file_id ?? null,
+        };
+        ledger.sent(deliveryKey, JSON.stringify(receipt));
+      } catch (e) {
+        if (e.rejected) ledger.failed(deliveryKey);
+        throw e;
+      }
+    }
+  } finally {
+    ledger.close();
+  }
+
+  let messageId;
+  if (text) {
+    const textResult = await sendSegments(
+      cfg,
+      to,
+      [{type: 'text', data: {text}}],
+      `${privateFileDeliveryPrefix}${key}:text`,
+      {signal, assertDirectAdapterHandoff, reportReplay: true},
+    );
+    messageId = textResult.messageId;
+    if (!textResult.replayed) replayed = false;
+  }
+
+  return {
+    channel: 'kurumi-qq',
+    ...(messageId ? {messageId} : {}),
+    fileId: receipt.fileId ?? null,
+    ...(replayed ? {replayed: true} : {}),
+  };
 }
