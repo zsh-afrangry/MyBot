@@ -45,7 +45,16 @@ npm --prefix chatbot/plugins/kurumi-qq test
   - [x] `createQqDelivery(cfg)` 导出 `sendVoice`。
   - [x] `kurumi-sim`（`onebot-peer.mjs` / `sim-channel.mjs`）支持捕获 `record` 消息段并输出 `savedRecords` / `totalRecords`。
   - [x] 本机 SnowLuma 向主人本人 QQ 实发测试语音条（经原生 `encodeSilk` 转码），主人已在手机 QQ 客户端确认时长与播放正常。
-- **L2（待完成，后续单独规划）**：
-  - [ ] 选定默认 TTS Provider（DeepSeek TTS / Edge TTS / 定制音色）与配额/费用边界。
-  - [ ] 设计 `chatbot/packages/voice-tts/` 共享包（借鉴 `dsh-pet` 的注册表 + 串行队列 + 原子缓存）。
-  - [ ] 设计 Kurumi 语音工具、权限登记（`permissions.js`）与“何时发语音 vs 发文字”人设策略。
+- **L2（长任务自主模式执行中，分支 `codex/kurumi-voice-tts`）**：
+  - **需求与不做范围**：
+    - 在共享包 `chatbot/packages/voice-tts/` 实现可插拔 `VoiceProvider` 注册表（`providerId/voiceId` 限定音色）、串行队列（最多排队 3 条，超时丢弃）、受控磁盘原子缓存（`<stateDir>/voice-cache/`，`.part` 原子写盘与自动淘汰，单次文本上限 300 字，日志只记字数/音色/耗时不记正文），并内置 **DeepSeek 官方 TTS**（`deepseek/stella`、`deepseek/tide`，默认 `deepseek/stella`，复用 `DEEPSEEK_API_KEY`，输出 `.wav`）与 **Edge TTS**（`edge/zh-CN-XiaoyiNeural`、`edge/zh-CN-XiaoxiaoNeural`、`edge/zh-CN-YunxiNeural`、`edge/zh-CN-YunjianNeural`，输出 `.mp3`）。
+    - 在 `chatbot/plugins/kurumi-qq/src/voice.js` 注册 owner-only 工具 `kurumi_voice`（动作 `list` / `speak`），与 `kurumi_sticker` 同级，复用 `qq-delivery.sendVoice` 发送 QQ 语音条；在 `permissions.js` 与 `config/access-control.json` 登记 owner-only 权限 `voice.speak`；在 `config/runtime.config.json` 的 `main` 工具白名单放行 `kurumi_voice`（成员与 `researcher` 及原生 `tts` 保持禁用）。
+    - 在 `scripts/fusion/templates/AGENTS.md` 补充一行使用约束：主人明确要求时发语音，闲聊/问候等短句场景可自然轻量使用，严肃任务、长回复或含代码/链接/数据表时只发文字。
+  - **验收标准与授权**：
+    - 离线单测覆盖注册表、DeepSeek/Edge Provider（桩）、串行排队与超时丢弃、原子缓存与淘汰、300 字上限、权限隔离（成员拒绝）、`kurumi_voice` 工具闭环。（层级：离线单测）
+    - `kurumi-sim`（模拟模型 + 真实模型）与 `log-query.mjs --turn-audit` 验证工具调用、语音条 `savedRecords`/`totalRecords` 捕获与 0 错误/0 越权。（层级：`kurumi-sim`）
+    - 四项收尾自检（`health`、`verify-dependencies`、`sync-config`、`sync-persona`）与重启 `kurumi-fusion.service` 通过；本机真实调用 DeepSeek TTS 向主人本人 QQ 发送 1 条试听语音条。（层级：生产自检 + 真人 QQ）
+  - **里程碑**：
+    - [ ] **M1**：`chatbot/packages/voice-tts/` 共享包实现与离线单测。
+    - [ ] **M2**：`kurumi_voice` 工具、权限、`runtime.config.json`、`access-control.json`、`AGENTS.md` 模板与离线单测。
+    - [ ] **M3**：`kurumi-sim` 模拟与真实模型验证、`log-query --turn-audit`、合入 `main`、同步重启、四项自检与本人 QQ 试听语音发送。
