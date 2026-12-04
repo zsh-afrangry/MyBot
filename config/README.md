@@ -54,7 +54,7 @@
 
 ## 主模型与人格切换
 
-- 主模型由 `runtime.config.json` 的 `models`、`agents.defaults.model` 与 `agents.defaults.models` 管理；当前主模型为官方 `deepseek/deepseek-flash`，并按序配置备用链 `cortex/gpt-6.1-sol`（`params.thinking: "max"`，Responses API，`CORTEX_API_KEY`）→ `cortex-gemini/gemini-4-neon`（`reasoning: false`，Chat Completions，`CORTEX_GEMINI_API_KEY`）。主聊天不经过DSH或NAICCC，成员与未单独指定模型的后台agent继承默认配置；继承配置不等于每个后台任务均已重验。
+- 主模型由 `runtime.config.json` 的 `models`、`agents.defaults.model` 与 `agents.defaults.models` 管理；当前主模型为 `cortex-high/gpt-6.1-sol`（`params.thinking: "high"`），备用链依次为官方 `deepseek/deepseek-flash` → `cortex/gpt-6.1-sol`（`params.thinking: "max"`）→ `cortex-gemini/gemini-4-neon`（`reasoning: false`，Chat Completions，`CORTEX_GEMINI_API_KEY`）。两个 GPT 引用均使用 Responses API 和 `CORTEX_API_KEY`，独立 provider 引用用于分别保存 high/MAX；MAX 引用的 `compat.supportedReasoningEfforts` 只声明 `max`，使回退时继承的 high 被传输层归一为 max。它们共用同一上游与凭据，不能互相隔离上游故障或余额耗尽。主聊天不经过DSH或NAICCC，成员与未单独指定模型的后台agent继承默认配置；继承配置不等于每个后台任务均已重验。
 - `agents.defaults.subagents` 与 main 的 `subagents` 仍配置强模型 `cortex/gpt-6.1-sol`、`thinking: "max"`。会话用 `/model` 固定模型时不走默认回退链；`401/402/404` 或长 `Retry-After` 会立即切换下一个备选模型，而临时 `503`/短 `429` 会先退避重试最多约 90 秒后再切。调整主模型或备选顺序后须走隔离故障回退与真实模型验收。
 - 换模型或加备用模型不改变任何工具权限。改完先验证普通 QQ 文本，再验证受影响的业务工具；异常时改回上一个可用模型，不删业务数据库、不放宽工具权限。验证故障回退时用可回滚的临时 provider 或临时错误 Key，不拿生产密钥制造故障。
 - 人格与主人技能从 `persona.json`、`roles/`、受管模板和 `skills/kurumi-*` 投影，使用 `sync-persona.mjs --diff` → `--apply`。当前角色及本人/成员关系、记忆与 `/new` 的业务规则由[文档25](../docs/25_人格、记忆与会话连续性.md)维护；不将角色名当作权限依据。

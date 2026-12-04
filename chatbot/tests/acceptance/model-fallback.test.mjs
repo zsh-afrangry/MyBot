@@ -80,15 +80,27 @@ async function gatewayFixture(t, root, providers, modelSpec, modelsAllowlist) {
   }};
 }
 
-test('runtime config defines ordered fallbacks, per-model thinking on gpt-6.1-sol, and member inheritance', () => {
+test('runtime config separates high primary from max fallback, preserves ordered fallbacks and member inheritance', () => {
   const cfg = readJson(path.join(REPO, 'config/runtime.config.json'));
   const access = readJson(path.join(REPO, 'config/access-control.json'));
-  const expectedChain = ['cortex/gpt-6.1-sol', 'cortex-gemini/gemini-4-neon'];
-  assert.equal(cfg.agents.defaults.model.primary, 'deepseek/deepseek-flash');
+  const primary = 'cortex-high/gpt-6.1-sol';
+  const expectedChain = ['deepseek/deepseek-flash', 'cortex/gpt-6.1-sol', 'cortex-gemini/gemini-4-neon'];
+  assert.equal(cfg.agents.defaults.model.primary, primary);
   assert.deepEqual(cfg.agents.defaults.model.fallbacks, expectedChain);
   assert.deepEqual(cfg.agents.entries.main.model, cfg.agents.defaults.model);
+  assert.equal(cfg.agents.defaults.models[primary]?.params?.thinking, 'high');
   assert.equal(cfg.agents.defaults.models['cortex/gpt-6.1-sol']?.params?.thinking, 'max');
-  for (const key of ['deepseek/deepseek-flash', ...expectedChain]) {
+  for (const key of ['baseUrl', 'api', 'apiKey']) {
+    assert.deepEqual(cfg.models.providers['cortex-high'][key], cfg.models.providers.cortex[key]);
+  }
+  assert.equal(cfg.models.providers['cortex-high'].models[0].id, 'gpt-6.1-sol');
+  assert(cfg.models.providers['cortex-high'].models[0].compat.supportedReasoningEfforts.includes('high'));
+  assert.deepEqual(cfg.models.providers.cortex.models[0].compat.supportedReasoningEfforts, ['max']);
+  for (const agent of [cfg.agents.defaults, cfg.agents.entries.main]) {
+    assert.equal(agent.subagents.model, 'cortex/gpt-6.1-sol');
+    assert.equal(agent.subagents.thinking, 'max');
+  }
+  for (const key of [primary, ...expectedChain]) {
     assert(Object.hasOwn(cfg.agents.defaults.models, key), `missing allowlist entry: ${key}`);
   }
   const gemini = cfg.models.providers['cortex-gemini'];
@@ -130,16 +142,19 @@ test('isolated gateway fails over from non-retryable primary error (402) to fall
   assert(sentTexts.some(text => text.includes('Synthetic reply from fallback 1')));
 });
 
-test('isolated gateway cascades across 402 primary -> 429 (long Retry-After) responses fallback 1 -> 200 completions fallback 2', {timeout: 120000}, async t => {
+test('isolated gateway keeps distinct high/max routes for the same model and cascades across 402 -> long 429 -> completions fallback', {timeout: 120000}, async t => {
   const root = tempRoot(t);
   let pHits = 0, fb1Hits = 0, fb2Hits = 0;
+  const attempts = [];
   const pUrl = await startStubServer(t, async (req, res) => {
-    await readFixtureJson(req);
+    const body = await readFixtureJson(req);
+    attempts.push({provider: 'p', model: body.model, effort: body.reasoning?.effort});
     pHits++;
     res.writeHead(402, {'content-type': 'application/json'}).end(JSON.stringify({error: {message: 'primary billing exhausted', type: 'insufficient_quota'}}));
   });
   const fb1Url = await startStubServer(t, async (req, res) => {
-    await readFixtureJson(req);
+    const body = await readFixtureJson(req);
+    attempts.push({provider: 'fb1', model: body.model, effort: body.reasoning?.effort});
     fb1Hits++;
     res.writeHead(429, {'content-type': 'application/json', 'retry-after': '120'}).end(JSON.stringify({error: {message: 'rate limit on responses', type: 'rate_limit_error'}}));
   });
@@ -149,16 +164,24 @@ test('isolated gateway cascades across 402 primary -> 429 (long Retry-After) res
     sendCompletion(req, res, body, 'fb2-chat', 'Synthetic reply from fallback 2');
   });
   const fix = await gatewayFixture(t, root, {
-    p: {baseUrl: pUrl, apiKey: 'sk-p', api: 'openai-completions', models: [{id: 'p-chat', name: 'P', reasoning: false, input: ['text'], contextWindow: 64000, maxTokens: 1024}]},
-    fb1: {baseUrl: fb1Url, apiKey: 'sk-f1', api: 'openai-responses', models: [{id: 'fb1-resp', name: 'FB1', reasoning: true, input: ['text'], contextWindow: 64000, maxTokens: 1024}]},
+    p: {baseUrl: pUrl, apiKey: 'sk-p', api: 'openai-responses', models: [{id: 'gpt-6.1-sol', name: 'P', reasoning: true, input: ['text'], contextWindow: 64000, maxTokens: 1024, compat: {supportsReasoningEffort: true, supportedReasoningEfforts: ['high', 'max']}}]},
+    fb1: {baseUrl: fb1Url, apiKey: 'sk-f1', api: 'openai-responses', models: [{id: 'gpt-6.1-sol', name: 'FB1', reasoning: true, input: ['text'], contextWindow: 64000, maxTokens: 1024, compat: {supportsReasoningEffort: true, supportedReasoningEfforts: ['max']}}]},
     fb2: {baseUrl: fb2Url, apiKey: 'sk-f2', api: 'openai-completions', models: [{id: 'fb2-chat', name: 'FB2', reasoning: false, input: ['text'], contextWindow: 64000, maxTokens: 1024}]},
-  }, {primary: 'p/p-chat', fallbacks: ['fb1/fb1-resp', 'fb2/fb2-chat']}, {'p/p-chat': {}, 'fb1/fb1-resp': {params: {thinking: 'max'}}, 'fb2/fb2-chat': {}});
+  }, {primary: 'p/gpt-6.1-sol', fallbacks: ['fb1/gpt-6.1-sol', 'fb2/fb2-chat']}, {
+    'p/gpt-6.1-sol': {params: {thinking: 'high'}},
+    'fb1/gpt-6.1-sol': {params: {thinking: 'max'}},
+    'fb2/fb2-chat': {},
+  });
   await fix.ready();
   const key = await fix.peer.send(fix.peer.message(fix.owner, 'Synthetic cascade ping'));
   const receipts = await waitForOneBotTurn(path.join(root, 'channel'), [key], {timeoutMs: 45000, status: ['completed', 'failed'], check: fix.peer.check});
   assert.equal(receipts[0].status, 'completed');
   assert(pHits >= 1 && fb1Hits >= 1, `expected attempts on p and fb1, got p=${pHits}, fb1=${fb1Hits}`);
   assert.equal(fb2Hits, 1);
+  assert.deepEqual(attempts, [
+    {provider: 'p', model: 'gpt-6.1-sol', effort: 'high'},
+    {provider: 'fb1', model: 'gpt-6.1-sol', effort: 'max'},
+  ]);
   const sentTexts = fix.peer.sends.flatMap(entry => entry.message.filter(seg => seg.type === 'text').map(seg => seg.data.text));
   assert(sentTexts.some(text => text.includes('Synthetic reply from fallback 2')));
 });
