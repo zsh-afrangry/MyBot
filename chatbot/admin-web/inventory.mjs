@@ -194,7 +194,6 @@ export async function serviceStatus({sourceRoot, runtimeRoot, port}) {
     {id: 'fusion', name: 'Fusion / OpenClaw', detail: '会话、模型与插件宿主', port: portOf(c?.gateway?.port), unit: 'kurumi-fusion'},
     {id: 'snowluma', name: 'SnowLuma', detail: 'QQ 平台与 OneBot', port: 3082, unit: 'snowluma', url: link(3082)},
     {id: 'onebot', name: 'QQ 客户端', detail: 'OneBot HTTP / WS', port: onebot, wsPort: loopbackPort(qq?.wsUrl, 'ws:'), unit: 'snowluma-qq'},
-    {id: 'dsh', name: 'DeepSeek Harness', detail: '独立网页与编码后端', port: 3080, unit: 'dsh-web', system: true, url: link(3080)},
     {id: 'km', name: 'KnowledgeMap', detail: '共享事项、账单与天气 API', port: km, unit: 'knowledgemap-assistant'},
     {id: 'web', name: 'Fusion 管理台', detail: '本机管理入口', port, unit: 'kurumi-admin-web', url: link(port)},
   ];

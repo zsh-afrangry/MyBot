@@ -40,6 +40,5 @@ if(sharedList?.dataSource==='knowledgemap'){
 }
 r.services={};for(const name of ['kurumi-fusion','qq-bridge','openclaw-gateway','snowluma','snowluma-qq',...(sharedList?.dataSource==='knowledgemap'?['knowledgemap-assistant']:[])]){const p=spawnSync('systemctl',['--user','show',name+'.service','-p','ActiveState','-p','UnitFileState'],{encoding:'utf8',timeout:3000});r.services[name]=Object.fromEntries((p.stdout??'').trim().split('\n').filter(x=>x.includes('=')).map(x=>x.split('=')));}
 if(r.services['qq-bridge'].ActiveState==='active')issue('Old bridge is active: duplicate consumer risk');
-const legacy=spawnSync('systemctl',['show','dsh-web.service','-p','ActiveState','-p','UnitFileState'],{encoding:'utf8',timeout:3000});r.services['dsh-web']=Object.fromEntries((legacy.stdout??'').trim().split('\n').filter(x=>x.includes('=')).map(x=>x.split('=')));
 if(!acceptance){if(r.services['kurumi-fusion'].ActiveState!=='active'||r.services['kurumi-fusion'].UnitFileState!=='enabled')issue('Fusion default service is not active and enabled');for(const name of ['openclaw-gateway'])if(r.services[name].ActiveState==='active')issue('Legacy assistant still active: '+name);}
 console.log(JSON.stringify(r,null,2));if(!r.ok)process.exitCode=1;

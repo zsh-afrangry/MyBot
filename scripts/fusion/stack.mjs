@@ -5,7 +5,7 @@
 // 边界（重要）：
 //   - start 只做“收敛”，不是 restart-all。健康组件只检查不重启；只有单元已退出/失败才拉起；
 //     运行中但探针异常只报告，默认不重启（--repair 才允许重启运行中的异常组件）。
-//   - stop 默认只停 UI/会话层（管理台、Fusion、DSH），保留 QQ/SnowLuma/KnowledgeMap 让消息排队；
+//   - stop 默认只停 UI/会话层（管理台、Fusion），保留 QQ/SnowLuma/KnowledgeMap 让消息排队；
 //     --all 才停整套（MySQL 属外部依赖，永远不碰）。
 //   - 不直接 kill 进程；只通过 systemd 单元操作。端口被未知进程占用时拒绝启动，避免双实例。
 //   - 需要 sudo 的操作在无终端时不会尝试，转为“待授权步骤”输出，不会卡住。
@@ -28,9 +28,7 @@ const GUI_PATH = path.join(BIN_DIR, 'kurumi-stack-gui');
 const DESKTOP_DIR = path.join(HOME, '桌面');
 const DESKTOP_PATH = path.join(DESKTOP_DIR, 'kurumi-stack.desktop');
 const APPS_PATH = path.join(HOME, '.local/share/applications/kurumi-stack.desktop');
-const DSH_DEPLOY = '/opt/deepseek-harness';
 const KM_DESKTOP_COPY = path.join(HOME, '桌面/KnowledgeMap');
-const LAUNCHER_NAMES = ['Start-DSH.sh', 'Stop-DSH.sh'];
 
 const tty = Boolean(process.stdout.isTTY);
 const color = (code, text) => (tty ? `\u001b[${code}m${text}\u001b[0m` : text);
@@ -408,27 +406,8 @@ function runHealth() {
   }
 }
 
-function dshAuthUrl() {
-  const result = run('journalctl', ['-u', 'dsh-web.service', '-n', '200', '--no-pager', '-o', 'cat'], {timeout: 10000});
-  const matches = String(result.stdout ?? '').split('\n')
-    .map(line => line.startsWith('dsh web: ') ? line.slice('dsh web: '.length).trim() : '')
-    .filter(Boolean);
-  return matches.at(-1) ?? '';
-}
-
-function trustedHost() {
-  const result = run('systemctl', ['show', 'dsh-web.service', '-p', 'ExecStart', '--value']);
-  return /--trusted-host\s+([^\s;]+)/.exec(result.stdout ?? '')?.[1] ?? '';
-}
-
 function printUrls() {
   if (!tty) return;
-  const auth = dshAuthUrl();
-  if (auth.startsWith('http://127.0.0.1:3080/')) {
-    console.log(`  DSH 本地入口：${auth}`);
-    const host = trustedHost();
-    if (/^[A-Za-z0-9.-]+\.ts\.net$/.test(host)) console.log(`  DSH Tailscale 入口：https://${host}${auth.slice('http://127.0.0.1:3080'.length)}`);
-  }
   const km = componentMap(loadManifest()).get('km-web');
   const state = km ? launcherState(km) : null;
   if (state?.access_key && state?.tailnet_authority) {
@@ -779,6 +758,12 @@ function cmdLogs(argv) {
 
 // ---------------------------------------------------------------- doctor
 
+export function tailscaleProxyIssues(tailscale) {
+  const handlers = Object.entries(tailscale.Web ?? {});
+  const target = handlers.find(([authority]) => authority.endsWith(':8443'))?.[1]?.Handlers?.['/']?.Proxy;
+  return target === 'http://127.0.0.1:8020' ? [] : [`8443 → ${target ?? '未配置'}（应为 8020）`];
+}
+
 function shortTail(text, lines = 3) {
   return String(text ?? '').trim().split('\n').slice(-lines).join('\n');
 }
@@ -786,10 +771,6 @@ function shortTail(text, lines = 3) {
 function driftSummary(text) {
   const line = String(text ?? '').split('\n').find(item => /config DRIFT|persona .*drift|DRIFT:/i.test(item));
   return line ? line.trim() : shortTail(text, 2);
-}
-
-function stripComments(text) {
-  return String(text).split('\n').filter(line => !line.trim().startsWith('#')).join('\n').trim();
 }
 
 function adminWebHash() {
@@ -862,7 +843,7 @@ async function cmdDoctor(argv) {
     if (state.unit.exists && state.unit.unitFileState !== 'enabled') bootFailures.push(`${component.id}(${state.unit.unitFileState})`);
   }
   if (manifest.bootPolicy === 'auto' && bootFailures.length) {
-    add('fail', '开机策略 A（全自动）', `未启用：${bootFailures.join('、')}`, 'kurumi-stack install（含 sudo 步骤）');
+    add('fail', '开机策略 A（全自动）', `未启用：${bootFailures.join('、')}`, 'kurumi-stack install');
   } else {
     add('ok', '开机策略 A（全自动）');
   }
@@ -881,12 +862,6 @@ async function cmdDoctor(argv) {
 
   // 部署一致性
   const deployDrift = [];
-  for (const name of LAUNCHER_NAMES) {
-    const source = path.join(REPO, 'scripts/fusion/launchers', name);
-    const target = path.join(DSH_DEPLOY, name);
-    if (!fs.existsSync(target)) deployDrift.push(`${name} 未部署`);
-    else if (stripComments(fs.readFileSync(source, 'utf8')) !== stripComments(fs.readFileSync(target, 'utf8'))) deployDrift.push(`${name} 与仓库源不一致`);
-  }
   for (const name of ['kurumi-stack-gui']) {
     if (!fs.existsSync(path.join(BIN_DIR, name))) deployDrift.push(`${name} 未安装`);
   }
@@ -898,7 +873,7 @@ async function cmdDoctor(argv) {
     deployDrift.push('kurumi-stack 命令未安装');
   }
   if (!fs.existsSync(DESKTOP_PATH)) deployDrift.push('桌面快捷方式未安装');
-  add(deployDrift.length ? 'fail' : 'ok', '入口安装一致性', deployDrift.join('；'), 'kurumi-stack install（含 sudo 步骤）');
+  add(deployDrift.length ? 'fail' : 'ok', '入口安装一致性', deployDrift.join('；'), 'kurumi-stack install');
 
   const expectedHash = adminWebHash();
   const installedHash = installedAdminWebRelease();
@@ -932,11 +907,7 @@ async function cmdDoctor(argv) {
   if (!tailscale) {
     add('warn', 'Tailscale Serve 转发', '无法读取 tailscale serve 状态', '检查 tailscale 登录状态');
   } else {
-    const handlers = Object.entries(tailscale.Web ?? {});
-    const proxy = port => handlers.find(([authority]) => authority.endsWith(`:${port}`))?.[1]?.Handlers?.['/']?.Proxy;
-    const problems = [];
-    if (proxy(443) !== 'http://127.0.0.1:3080') problems.push(`443 → ${proxy(443) ?? '未配置'}（应为 3080）`);
-    if (proxy(8443) !== 'http://127.0.0.1:8020') problems.push(`8443 → ${proxy(8443) ?? '未配置'}（应为 8020）`);
+    const problems = tailscaleProxyIssues(tailscale);
     add(problems.length ? 'fail' : 'ok', 'Tailscale Serve 转发', problems.join('；'), 'tailscale serve --bg --https=8443 http://127.0.0.1:8020');
   }
 
@@ -1044,17 +1015,8 @@ async function cmdInstall(argv) {
     if (pending.length) console.log(dimText(`  待生成单元：${pending.join('、')}（先运行 kurumi-stack start）`));
   });
 
-  const pendingSudo = [];
-  const privilegedCommands = () => [
-    ['sudo', 'systemctl', 'enable', 'dsh-web.service'],
-    ['sudo', 'install', '-o', 'dsh', '-g', 'dsh', '-m', '755', path.join(REPO, 'scripts/fusion/launchers/Start-DSH.sh'), path.join(DSH_DEPLOY, 'Start-DSH.sh')],
-    ['sudo', 'install', '-o', 'dsh', '-g', 'dsh', '-m', '755', path.join(REPO, 'scripts/fusion/launchers/Stop-DSH.sh'), path.join(DSH_DEPLOY, 'Stop-DSH.sh')],
-  ];
-
   if (options.dryRun) {
     for (const step of plan) console.log(`将执行：${step.label}`);
-    console.log('将执行（需要 sudo）：');
-    for (const command of privilegedCommands()) console.log(`  ${command.join(' ')}`);
     return 0;
   }
   for (const step of plan) {
@@ -1065,22 +1027,6 @@ async function cmdInstall(argv) {
       console.log(badText(`✗ ${step.label}：${error.message}`));
       return 1;
     }
-  }
-  // 只有在真实终端里才尝试 sudo；无终端或 --no-sudo 时只打印待执行命令，不制造失败噪音。
-  if (options.noSudo || !process.stdin.isTTY) {
-    for (const command of privilegedCommands()) pendingSudo.push(command.join(' '));
-  } else {
-    for (const command of privilegedCommands()) {
-      const result = run(command[0], command.slice(1), {stdio: 'inherit', timeout: 60000});
-      if (result.status !== 0) pendingSudo.push(command.join(' '));
-    }
-  }
-  if (pendingSudo.length) {
-    console.log('');
-    console.log(warnText('以下系统级步骤需要你在终端执行一次（sudo 密码不经过本工具保存）：'));
-    for (const command of pendingSudo) console.log(`  ${command}`);
-  } else {
-    console.log(okText('系统级步骤已完成（DSH 已设为开机自启，/opt 启动器已更新）。'));
   }
   console.log('');
   console.log('下一步：kurumi-stack start（只拉起异常退出的组件，健康组件不会重启）');
@@ -1097,7 +1043,7 @@ function parseOptions(argv) {
     else if (arg === '--all') options.all = true;
     else if (arg === '--repair') options.repair = true;
     else if (arg === '--dry-run') options.dryRun = true;
-    else if (arg === '--no-sudo') options.noSudo = true;
+    else if (arg === '--no-sudo') options.noSudo = true; // 兼容旧调用；install 当前只有用户级步骤。
     else if (arg === '--verbose') options.verbose = true;
     else if (arg === '--follow' || arg === '-f') options.follow = true;
     else if (arg.startsWith('--only=')) options.only = arg.slice('--only='.length).split(',').map(value => value.trim()).filter(Boolean);
@@ -1113,12 +1059,12 @@ function usage() {
 
 命令：
   start [--repair] [--dry-run] [--only=a,b]   收敛整套：健康组件只检查；异常退出/未运行的才拉起
-  stop [--all] [--dry-run]                     默认停 UI/会话层（管理台、Fusion、DSH）；--all 停整套
+  stop [--all] [--dry-run]                     默认停 UI/会话层（管理台、Fusion）；--all 停整套
   status [--json]                             查看服务、端口、自启、语义健康
   doctor [--json]                             只读诊断：单元、开机策略、部署漂移、转发、端口冲突
   restart <组件>                               显式重启单个组件
   logs <组件> [-f] [--lines=100]              查看组件日志
-  install [--no-sudo] [--dry-run]             安装命令、桌面快捷方式、自启（系统级步骤需要 sudo）
+  install [--no-sudo] [--dry-run]             安装命令、桌面快捷方式、用户单元自启（无需 sudo）
 
 组件：${loadManifest().components.map(component => component.id).join(', ')}
 边界：start 不重启健康组件；运行中但探针异常只报告，--repair 才重启。`);

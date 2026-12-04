@@ -56,7 +56,7 @@
 
 - 任何远端写入：`git push`、改远端分支或标签。
 - 停写快照与备份恢复：`backup-state.mjs --quiesce`、`restore-verify.mjs`。
-- 整套启停：`kurumi-stack start`、`kurumi-stack stop`（默认停管理台/Fusion/DSH，保留 QQ/SnowLuma/KnowledgeMap）、`stop --all`、`restart <组件>`（会操作 `dsh-web.service`，需要 sudo 密码；桌面点击或旧 `Start-DSH.sh`/`Stop-DSH.sh` 等价）。安装/部署：`kurumi-stack install`（含 sudo 步骤）。
+- 整套启停：`kurumi-stack start`、`kurumi-stack stop`（默认停管理台/Fusion，保留 QQ/SnowLuma/KnowledgeMap）、`stop --all`、`restart <组件>`（桌面点击等价于 `start`）。安装/部署：`kurumi-stack install`（仅用户级步骤）。
 - 真实外发：`scripts/fusion/test-*.mjs` 会真实发本人 QQ、创建任务或重启服务；`testIngress` 保持关闭。
 - 清理或删除：运行目录的数据库与账本是投递对账证据，不删除、不重建。
 

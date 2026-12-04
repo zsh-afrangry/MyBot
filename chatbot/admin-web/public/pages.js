@@ -7,7 +7,7 @@ const routeOf = (name, params = {}) => {
 };
 const auditLabel = {member: 'QQ 白名单', mail: '邮件收件人', mail_sender: '邮件发件人', persona: '人格素材'};
 const operationLabel = {add: '新增', edit: '更新', remove: '移除'};
-const serviceIcons = {fusion: 'layers', snowluma: 'link', onebot: 'user', dsh: 'command', km: 'bank', web: 'home'};
+const serviceIcons = {fusion: 'layers', snowluma: 'link', onebot: 'user', km: 'bank', web: 'home'};
 const sourceLabels = {on: ['已配置启用', 'green'], off: ['停用', 'neutral'], unconfigured: ['未配置', 'neutral'],
   unknown: ['不可核对', 'amber'], planned: ['需求', 'blue'], read: ['可查看', 'neutral']};
 const sourceState = value => chip(...(sourceLabels[value] ?? sourceLabels.unknown));

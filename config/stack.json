@@ -1,9 +1,9 @@
 {
   "version": 1,
   "name": "kurumi-stack",
-  "description": "统一管理本机 DSH / Fusion(OpenClaw) / 管理台 / SnowLuma+QQ / KnowledgeMap 的清单。启动顺序按 order 升序，停止按降序。",
+  "description": "统一管理本机 Fusion(OpenClaw) / 管理台 / SnowLuma+QQ / KnowledgeMap 的清单。启动顺序按 order 升序，停止按降序。",
   "bootPolicy": "auto",
-  "defaultStop": ["admin-web", "fusion", "dsh"],
+  "defaultStop": ["admin-web", "fusion"],
   "components": [
     {
       "id": "mysql",
@@ -66,20 +66,6 @@
       },
       "startTimeoutSec": 180,
       "graceSec": 20
-    },
-    {
-      "id": "dsh",
-      "label": "DeepSeek Harness Web",
-      "kind": "system",
-      "unit": "dsh-web.service",
-      "order": 50,
-      "ports": [3080],
-      "probes": [{"type": "http", "url": "http://127.0.0.1:3080/", "expect": [401, 404]}],
-      "sudo": true,
-      "boot": {"enabled": true, "managed": true},
-      "log": {"scope": "system", "unit": "dsh-web.service"},
-      "startTimeoutSec": 45,
-      "graceSec": 15
     },
     {
       "id": "snowluma",

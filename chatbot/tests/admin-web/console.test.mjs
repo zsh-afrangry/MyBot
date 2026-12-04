@@ -29,6 +29,18 @@ async function commit(api, id) {
   return r.body;
 }
 
+test('service API and overview retain Kurumi services without DSH', async t => {
+  const f = await setup(t), api = await f.session();
+  assert.equal((await f.call('/api/services')).status, 401);
+  const result = await api('/services');
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.services.map(service => service.id), ['fusion', 'snowluma', 'onebot', 'km', 'web']);
+  assert.ok(result.body.services.every(service => service.port !== 3080 && service.unit !== 'dsh-web'));
+  const overview = await api('/overview');
+  assert.equal(overview.status, 200);
+  assert.deepEqual(overview.body.services.services.map(service => service.id), ['fusion', 'snowluma', 'onebot', 'km', 'web']);
+});
+
 test('loopback, Host/Origin, authenticated private routes and logout', async t => {
   const f = await setup(t);
   const home = await fetch(f.base + '/');
