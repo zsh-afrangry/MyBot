@@ -63,7 +63,7 @@ const POLICIES = {
     permissions: ['promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage'],
   },
   kurumi_media: actions({'media.read': ['read', 'discover', 'discussion', 'frames', 'notifications']}),
-  kurumi_pdf: actions({'documents.read': ['open', 'extract', 'status', 'search', 'pages']}),
+  kurumi_pdf: actions({'documents.read': ['open', 'extract', 'ocr', 'status', 'search', 'pages']}),
   kurumi_media_interaction: actions({'media.interact': ['propose', 'commit']}),
   email_outbox: actions({'mail.history': [undefined, null, 'list', 'audit', 'receipt', 'cancel']}),
   email_inbox: actions({

@@ -1,5 +1,5 @@
-// Public PDF bytes only. SSRF guard pins every hop; no credentials, arbitrary
-// ports, proxy bypass, private networks or cross-origin auth forwarding.
+// Public HTTPS PDF bytes only. Every hop validates the URL; the SDK selects
+// pinned DNS or an explicitly trusted environment proxy.
 import fs from 'node:fs';
 import path from 'node:path';
 import {isIP} from 'node:net';
@@ -8,6 +8,7 @@ import {validateHostPathsConfig, buildRedlineSet, resolveSafeUserPath} from '../
 import {MAX_PDF_BYTES, sha256} from './index.js';
 
 const fail = code => {throw Object.assign(Error(code), {code});};
+export const PUBLIC_PDF_FETCH_MODES = Object.freeze(['strict', 'trusted_env_proxy']);
 export function publicPdfUrl(input) {
   if (typeof input !== 'string' || input.length > 2000) fail('invalid_public_pdf_url');
   let url;
@@ -15,17 +16,23 @@ export function publicPdfUrl(input) {
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || !url.hostname.includes('.')
       || isIP(url.hostname.replace(/^\[|\]$/g, '')) || /(?:^|\.)(?:localhost|local|internal|home|test|invalid)$/iu.test(url.hostname)
       || input.length > 2000) fail('invalid_public_pdf_url');
+  if (url.hostname === 'arxiv.org' || url.hostname === 'export.arxiv.org') {
+    const match = /^\/abs\/(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z-]+)?\/\d{7}(?:v\d+)?)\/?$/iu.exec(url.pathname);
+    if (match) return `https://arxiv.org/pdf/${match[1]}`;
+  }
   return url.href;
 }
-export async function importPublicPdf(documents, url, {signal, verify = () => {}, guard = fetchWithSsrFGuard} = {}) {
+export async function importPublicPdf(documents, url, {signal, verify = () => {}, guard = fetchWithSsrFGuard, fetchMode = 'strict'} = {}) {
+  if (typeof fetchMode !== 'string' || !PUBLIC_PDF_FETCH_MODES.includes(fetchMode)) fail('invalid_public_pdf_fetch_mode');
   signal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(45000)]);
   const original = publicPdfUrl(url);
   signal.throwIfAborted(); verify();
   // The SDK owns redirect handling even for init.redirect=manual. Its resolver
   // runs before DNS/dispatch on every hop; validate the URL without overriding
-  // its strict pinned-DNS transport or cross-origin header stripping.
+  // its transport or cross-origin header stripping. Return undefined so the
+  // resolver does not disable the trusted environment proxy.
   const result = await guard({url: original, init: {method: 'GET', headers: {Accept: 'application/pdf'}},
-    requireHttps: true, maxRedirects: 3, timeoutMs: 45000, signal, mode: 'strict', beforeRequest: verify,
+    requireHttps: true, maxRedirects: 3, timeoutMs: 45000, signal, mode: fetchMode, beforeRequest: verify,
     resolveDispatcherPolicy: next => {publicPdfUrl(next.href);}, auditContext: 'kurumi-pdf-public-source'});
   try {
     const {response} = result;

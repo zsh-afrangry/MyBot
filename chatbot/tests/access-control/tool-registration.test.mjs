@@ -18,7 +18,7 @@ const mappingInputs = new Map([
   ['kurumi_host_admin', [{action: 'list'}]],
   ['office_read', [{}]],
   ['kurumi_document', [{action: 'list'}]],
-  ['kurumi_pdf', ['open', 'extract', 'status', 'search', 'pages'].map(action => ({action}))],
+  ['kurumi_pdf', ['open', 'extract', 'ocr', 'status', 'search', 'pages'].map(action => ({action}))],
   ['kurumi_media', ['read', 'discover', 'discussion', 'frames', 'notifications'].map(action => ({action}))],
   ['kurumi_media_interaction', [{action: 'propose'}, {action: 'commit'}]],
   ['kurumi_memory', [{action: 'list'}]],
