@@ -52,6 +52,8 @@
         "promilia.calculate": true,
         "promilia.plans.read": true,
         "promilia.plans.manage": true,
+        "promilia.account.read": true,
+        "promilia.account.manage": true,
         "flights.read": true,
         "flights.track": true,
         "media.read": true,

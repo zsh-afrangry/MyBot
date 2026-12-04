@@ -12,6 +12,7 @@ import {damageSequence, ELEMENTS} from './damage.js';
 import {resetCalendar} from './calendar.js';
 import {canonical, digest} from './store.js';
 import {MODEL_VERSION, fail, object, keysOnly, validateJSON} from './policy.js';
+import {ACCOUNT_OPERATIONS, accountGrounding} from './account-grounding.js';
 
 const empty = value => value ?? {};
 const unique = values => {if (new Set(values).size !== values.length) fail('duplicate_selection');};
@@ -72,6 +73,9 @@ export async function calculate(service, args, options = {}) {
   if (!Array.isArray(raw) || !raw.length || raw.length > 20) fail('invalid_input');
   // Heavy sequence impacts are quadratic; bound the whole call, not just each candidate.
   if (args.operation === 'battle' && raw.length > 5 || args.operation === 'progression' && raw.length > 10) fail('batch_too_large');
+  if (args.useAccount && !options.account) fail('account_not_found');
+  if (args.useAccount && !ACCOUNT_OPERATIONS.includes(args.operation)) fail('account_operation_unsupported');
+  const grounding = args.useAccount ? accountGrounding(options.account) : null;
   const snapshots = new Map(), references = new Map();
   const resolve = (value, depth = 0) => {
     if (depth > 24) fail('input_too_large');
@@ -101,9 +105,19 @@ export async function calculate(service, args, options = {}) {
     return {detail, panel: heroStats(detail.numeric, model, empty(config)), model};
   };
   const items = [];
-  for (const candidate of raw) {
+  for (const [index, candidate] of raw.entries()) {
     options.signal?.throwIfAborted();
-    const input = validateShape(contract.input, resolve(candidate)); let output, normalizedInput = input;
+    const prefix = args.batch ? '/items/' + index + '/input' : '/input';
+    const resolved = resolve(candidate);
+    let schema = contract.input;
+    if (grounding && args.operation === 'progression') {
+      const inventory = schema.properties.inventory;
+      if (resolved?.inventory !== undefined) validateShape(inventory, resolved.inventory);
+      schema = {...schema, properties: {...schema.properties, inventory: {...inventory, max: 1000000}}};
+    }
+    const grounded = grounding ? await grounding.apply(args.operation, resolved, prefix, {take, resource, contract: schema}) : resolved;
+    const input = validateShape(schema, grounded); let output, normalizedInput = input;
+    if (!grounding && args.operation === 'pet_stats' && input.petGuid !== undefined) fail('invalid_input');
     if (args.operation === 'reset') {
       normalizedInput = {period: 'daily', firstMonthSkip: false, ...input}; output = resetCalendar(await resource('reset-calendar'), normalizedInput);
     } else if (args.operation === 'hero_stats') {
@@ -147,6 +161,7 @@ export async function calculate(service, args, options = {}) {
         });
         normalizedInput.targets = targets.map(row => row.input);
         const costs = mergeCosts(targets.map(row => row.costs)); output = {targets, costs, budget: sourceBudget(model, costs, normalizedInput.inventory, normalizedInput.choices, config)};
+        grounding?.noteUnknownInventory(prefix, output.budget, input.inventory, model);
       } else {
         normalizedInput = {config: {}, playerLevel: 1, ...input}; validateNeeds(input.needs);
         validateWork(args.operation === 'ranch' ? model.ranch : model.homeCollection, normalizedInput.config, args.operation);
@@ -210,7 +225,8 @@ export async function calculate(service, args, options = {}) {
     const current = sources.filter(row => old.sourceKey ? row.sourceKey === old.sourceKey : row.resourceUrl === old.resourceUrl);
     if (current.some(row => row.resourceUrl !== old.resourceUrl || row.sha256 !== old.sha256 || old.rawSha256 && row.rawSha256 !== old.rawSha256)) fail('result_source_changed');
   }
-  const result = {modelVersion: MODEL_VERSION, operation: args.operation, sources, references: [...references.values()], nature: 'hypothetical-private-calculation',
+  const result = {modelVersion: MODEL_VERSION, operation: args.operation, sources, references: [...references.values()],
+    ...(grounding ? {nature: 'account-grounded-calculation', accountSnapshot: grounding.snapshot} : {nature: 'hypothetical-private-calculation'}),
     inputHash: digest(canonical(items.map(row => row.input))), dataHash: digest(sources.map(row => [row.sourceKey, row.resourceUrl, row.sha256, row.rawSha256]).sort()),
     ...(args.batch ? {items} : items[0])};
   validateJSON(result, {maxBytes: 16 * 1024 * 1024, maxNodes: 1000000});

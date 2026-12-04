@@ -39,7 +39,7 @@ export const OPERATIONS = {
   hero_stats: operation('角色配装面板、黑绿字、词条与套装', o({heroId: id, config: HERO_CONFIG}, ['heroId']),
     'rows属性原始单位（ratio属性100=1%）；raw、skills、sets、config与warnings', ['hero-loadout', 'hero详情/numeric'], '默认Lv1/临阶1/定弦0/无装备；临阶最低等级不满足返回显式试算警告。'),
   equipment_stats: operation('单件装备等级／品质／职业匹配面板', o({equipmentId: id, level: i(0), quality: i(1, 20), profession: s()}, ['equipmentId']), 'main[]原始属性值', ['hero-loadout'], '默认等级0、品质1、无职业匹配。星级技能在hero_stats计算。'),
-  pet_stats: operation('奇波战斗／竞技场面板、资质与牵绊继承', o({petId: id, config: PET_CONFIG}, ['petId']), 'attributes、qualification、crown、inherited、config', ['pet-attribute-model', 'pet详情'], '默认战斗Lv1、潜能3、无因子／源脉／继承；竞技场仅本地预览；因子最多8个且不重复（同版面板8槽，非完整遗传合法性判定）。'),
+  pet_stats: operation('奇波战斗／竞技场面板、资质与牵绊继承', o({petId: id, petGuid: id, config: PET_CONFIG}, ['petId']), 'attributes、qualification、crown、inherited、config', ['pet-attribute-model', 'pet详情'], '默认战斗Lv1、潜能3、无因子／源脉／继承；竞技场仅本地预览；因子最多8个且不重复（同版面板8槽，非完整遗传合法性判定）。useAccount=true 时可用 petGuid 选择个体。'),
   enemy_stats: operation('敌人等级、预设与多人修正', o({enemyId: id, level: i(1, 110), presetId: s(), players: i(1, 3)}, ['enemyId']), 'attack/defense/hp/weaknessPoint、correctionRaw', ['enemy详情/enemyStats'], '默认Lv1、单人、无预设；等级不得超过该敌人的maxLevel，只使用该详情presets中已联接的完整预设ID（含冒号）。'),
   break: operation('破韧扣槽与剩余槽预览', o({breakPercent: n(0, 1e6), breakValue: n(), tagBonusPercent: n(-100, 1e6), targetWeaknessPercent: n(0, 1e6), targetElementWeaknessPercent: n(0, 1e6), suppressionEnabled: b,
     levelDeficit: i(0, 110), minClamp: n(-1), maxClamp: n(-1), currentRemainingStance: nullable(n())}), 'rawDeduction、estimatedDeduction、remainingStancePreview', ['break-rules'], '百分数为100=100%；默认0基础、目标倍率100%、无压制、无夹取；按同版round-to-even，服务器剩余槽为准。'),

@@ -42,8 +42,9 @@ export const RESOURCES = Object.freeze({
     sha256: '7fba7e73a79da54a207d6491086f9ac0918efa13aedb32c6661583ca9f1c053c', keys: ['ig', 'Rh', 'T4', 'zH'], purpose: '星结原始配置与默认模拟未核作用顺序'},
 });
 export const PAGES = Object.freeze({site: '/', events: '/events', market: '/market', changelog: '/changelog'});
-export const DEFERRED = Object.freeze(['个人账号导出／导入与个性化', '浏览器数据库互通', '图片、音频、语音、视频', '地图与点位']);
-export const ACTIONS = Object.freeze(['discover', 'schema', 'search', 'read', 'calculate', 'result', 'plan_list', 'plan_get', 'plan_save', 'plan_compare']);
+export const DEFERRED = Object.freeze(['浏览器数据库互通', '图片、音频、语音、视频', '地图与点位']);
+export const ACTIONS = Object.freeze(['discover', 'schema', 'search', 'read', 'calculate', 'result', 'plan_list', 'plan_get', 'plan_save', 'plan_compare',
+  'account_import_preview', 'account_import', 'account_summary', 'account_query', 'account_export', 'account_clear']);
 export class PromiliaError extends Error {
   constructor(code, detail) { super(code); this.code = code; this.detail = detail; }
 }

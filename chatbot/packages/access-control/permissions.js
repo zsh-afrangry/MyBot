@@ -14,6 +14,7 @@ export const OWNER_PERMISSIONS = Object.freeze([
   'automations.read', 'automations.manage', 'sessions.read', 'e7.read', 'e7.image', 'flights.read', 'flights.track', 'host.exec', 'host.fs', 'host.process', 'host.subagent', 'host.browser', 'host.plugin', 'host.sudo.read', 'host.sudo.manage', 'logs.read',
   'proactive.read', 'proactive.manage', 'proactive.use', 'proactive.notify', 'media.read', 'media.interact',
   'promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage',
+  'promilia.account.read', 'promilia.account.manage',
 ]);
 export const PERMISSIONS = Object.freeze([...SHARED_PERMISSIONS, ...OWNER_PERMISSIONS]);
 export const MEMBER_TOOLS = Object.freeze(['session_status', 'web_search', 'web_fetch', 'kurumi_document', 'kurumi_translate', 'kurumi_document_send']);
@@ -45,6 +46,7 @@ const CONFIRMATION = {
   access: ['access.manage', 'access.manage'], host_sudo: ['host.sudo.read', 'host.sudo.manage'],
   bills_import: ['bills.read', 'bills.manage'], mail_inbox: ['mail.inbox.read', 'mail.inbox.manage'],
   media_interaction: ['media.interact', 'media.interact'],
+  promilia_account: ['promilia.account.read', 'promilia.account.manage'],
 };
 
 function actions(groups, fallback) {
@@ -55,12 +57,18 @@ function actions(groups, fallback) {
   };
 }
 
+const promilia = actions({
+  'promilia.read': ['discover', 'schema', 'search', 'read'],
+  'promilia.calculate': ['calculate', 'result'],
+  'promilia.plans.read': ['plan_list', 'plan_get', 'plan_compare'],
+  'promilia.plans.manage': ['plan_save'],
+  'promilia.account.read': ['account_summary', 'account_query', 'account_export'],
+  'promilia.account.manage': ['account_import_preview', 'account_import', 'account_clear'],
+});
 const POLICIES = {
   kurumi_promilia: {
-    resolve: args => args.action === 'schema' && args.resultId ? 'promilia.calculate'
-      : actions({'promilia.read': ['discover', 'schema', 'search', 'read'], 'promilia.calculate': ['calculate', 'result'],
-        'promilia.plans.read': ['plan_list', 'plan_get', 'plan_compare'], 'promilia.plans.manage': ['plan_save']}).resolve(args),
-    permissions: ['promilia.read', 'promilia.calculate', 'promilia.plans.read', 'promilia.plans.manage'],
+    ...promilia,
+    resolve: args => args.action === 'schema' && args.resultId ? 'promilia.calculate' : promilia.resolve(args),
   },
   kurumi_media: actions({'media.read': ['read', 'discover', 'discussion', 'frames', 'notifications']}),
   kurumi_pdf: actions({'documents.read': ['open', 'extract', 'ocr', 'status', 'search', 'pages']}),

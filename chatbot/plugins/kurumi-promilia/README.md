@@ -1,10 +1,10 @@
 # 星原 Wiki 领域插件
 
-公开资料来自 <https://promilia.wiki/>。`kurumi_promilia` 由可信宿主取得当前请求者，仅向已获 `promilia.*` 权限的主人开放；工具参数不能指定身份、文件、网址或执行代码。生产启用与验收状态见[文档39](../../../docs/39_星原Wiki领域系统与AI技能.md)。
+公开资料来自 <https://promilia.wiki/>。`kurumi_promilia` 由可信宿主取得当前请求者，仅向已获 `promilia.*` 权限的主人开放。档案导入只接受部署者配置的收件目录中的 JSON 文件。生产启用与验收状态见[文档39](../../../docs/39_星原Wiki领域系统与AI技能.md)。
 
 ## 给 AI 的使用手册
 
-1. `discover` 看模块和计算目录；`discover topic=usage|query|plans` 按需学规则，`discover operation=<名称>` 看该计算输入结构、单位、默认值与限制。
+1. `discover` 看模块和计算目录；`discover topic=usage|query|plans|account` 按需学规则，`discover operation=<名称>` 看该计算输入结构、单位、默认值与限制。
 2. `search query=<关键词>` 查跨模块索引，已知模块可加 `module` 查目录，解析真实 ID，歧义读候选再澄清。`schema target={module,id}` 查看结构，`read` 用同一 target 与 JSON Pointer 的 `path/fields` 只取必要数据。
 3. 形成目标、约束、假设和少量有理由的候选；先排除不合法状态，再试算、比较并据收益调整。不穷举全配装，不把启发式候选称为全局最优。
 4. `calculate` 的 `input` 与 `batch` 二选一。普通 batch 最多20个同类候选；battle最多5、progression最多10。模型与来源哈希、规范化输入及完整输出保存在私有结果中。回答或保存前逐项核对规范化输入是否符合原请求，不符先纠正重算；布尔true是该字段所命名功能开启，false是关闭，字段含否定语义时也不倒置。
@@ -57,7 +57,7 @@
 - 同一意图重试使用相同requestKey及相同参数；新意图新key。冲突重读，不猜版本。
 - 新会话先 `plan_list`，再get；ID逐字使用返回值，未找到先重新列表核对，不反复重试错ID或重建仍在列表的方案。`plan_compare` 必填fields，按JSON Pointer对比2–8份不同方案。保存回执失败不声称已保存。
 - 方案摘要是模型填写的领域状态；核对或续算时按结果引用读取原始input/output，不能只信名字或摘要中的数值。`plan_get`的`continuation.results`给出本身份已存结果的`readInput`和`inspectOutput`请求参数，可直接调用后再按字段读取输出；最多展示8个，不自动核对或替模型重算。
-- 私有方案和结果存于独立SQLite，支持重启续接；不访问浏览器IndexedDB，不导入账号文件。个人数据、媒体和地图属于二次开发范围。
+- 私有方案和普通试算结果存于 `plans.sqlite`，支持重启续接。账号档案和引用账号实况的试算结果存于 `accounts.sqlite`。通过 `discover topic=account` 查看档案操作与实况试算契约。
 
 ## 适配与维护手册
 
@@ -66,7 +66,7 @@
 - `calculation-contracts.js` 的结构同时驱动按需说明和输入校验；未知键、隐式类型转换、无效范围和过量批次被拒绝。增加计算时同时登记契约、执行器和独立基准；内部操作不新增宿主权限action。
 - 每次改变数值口径须更新 `MODEL_VERSION`，防止旧私有结果作为新模型输入。来源的 `sha256` 是解析／提取后的数据哈希，`rawSha256` 是HTTP响应解压后字节哈希（注入夹具可为null）；后者保留已审脚本原始版本，不用格式化脚本的哈希替代。
 - 公式独立表达，不提交无许可证的站点源码整包。开发验收的 `oracle.mjs` 用已审哈希、AST提取和无网络VM调用原始函数；它和acorn都是开发用途，不进入运行期插件依赖。
-- 公开缓存可重建；私有方案／结果是用户状态，按仓库备份契约保留，不能为了测试删除生产库。配置键为 `cacheRoot/planRoot/timeoutMs/ttlMinutes/liveTtlMinutes/maxOutputBytes`，只由部署者设置。
+- 公开缓存可重建。私有档案、方案和结果按仓库备份契约保留。部署配置支持 `cacheRoot/planRoot/timeoutMs/ttlMinutes/liveTtlMinutes/maxOutputBytes`，以及可选的 `importRoot` 与 `exportRoot`。导出目录默认是 `planRoot/exports`。
 
 ## 验证
 

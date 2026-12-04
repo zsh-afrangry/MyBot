@@ -620,6 +620,7 @@
         "config": {
           "cacheRoot": "/home/afrangry/.openclaw-fusion/state/kurumi-promilia/public",
           "planRoot": "/home/afrangry/.openclaw-fusion/state/kurumi-promilia/private",
+          "importRoot": "/home/afrangry/kurumi-space/qq-inbox",
           "ttlMinutes": 360,
           "liveTtlMinutes": 10,
           "timeoutMs": 20000,

@@ -1,17 +1,21 @@
 // Bounded progressive queries. Public resource cache and private plans/results never share a namespace.
 import path from 'node:path';
 import {PromiliaClient, endpoint} from './client.js';
-import {PlanStore, PublicCache, canonical, digest} from './store.js';
+import {AccountStore, PlanStore, PublicCache, canonical, digest} from './store.js';
 import {citations, describe, flightProps, literalResource, matchWhere, pageText, pointer, publicTextData, readSelection, validateContent} from './content.js';
 import {ACTIONS, SEARCH_SCHEMA, DEFERRED, MODEL_VERSION, MODULES, ORIGIN, PAGES, RESOURCES, PromiliaError, fail, identifier, integer, keysOnly, normalize, object, validateJSON} from './policy.js';
-import {OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
+import {ACCOUNT_GUIDE, OPERATIONS, PLAN_GUIDE, QUERY_GUIDE, USAGE, operationContract} from './contracts.js';
 import {calculate} from './calculator.js';
+import {queryAccount, requireArchive} from './account.js';
 
 const SELECT = ['path', 'fields', 'where', 'query', 'limit', 'cursor'];
 const ARGS = {
   discover: ['topic', 'operation'], schema: ['target', 'path', 'resultId', 'limit', 'cursor'], search: ['module', 'query', 'where', 'limit', 'cursor'],
-  read: ['target', ...SELECT], calculate: ['operation', 'input', 'batch', 'fields'], result: ['resultId', ...SELECT],
+  read: ['target', ...SELECT], calculate: ['operation', 'input', 'batch', 'fields', 'useAccount'], result: ['resultId', ...SELECT],
   plan_list: ['query', 'limit', 'cursor'], plan_get: ['planId', ...SELECT], plan_save: ['plan'], plan_compare: ['planIds', 'fields'],
+  account_import_preview: ['importFile', 'revealUid'], account_import: ['importFile', 'proposalId', 'requestKey', 'revealUid'],
+  account_summary: ['revealUid'], account_query: ['section', ...SELECT, 'revealUid'],
+  account_export: ['revealUid'], account_clear: ['proposalId'],
 };
 function waitFor(promise, signal) {
   if (!signal) return promise;
@@ -45,19 +49,22 @@ function decodeCursor(cursor, fingerprint, hash) {
 const nextCursor = (offset, fingerprint, hash) => offset === null || offset === undefined ? null : Buffer.from(JSON.stringify({offset, q: fingerprint, hash})).toString('base64url');
 export class PromiliaService {
   constructor(config = {}, {client, cache, plans, clock = Date.now, observe = () => {}, calculator} = {}) {
-    keysOnly(config, ['cacheRoot', 'planRoot', 'timeoutMs', 'ttlMinutes', 'liveTtlMinutes', 'maxOutputBytes'], ['cacheRoot', 'planRoot']);
-    for (const key of ['cacheRoot', 'planRoot']) if (typeof config[key] !== 'string' || !path.isAbsolute(config[key])) fail('invalid_config');
-    this.config = {timeoutMs: 20000, ttlMinutes: 360, liveTtlMinutes: 10, maxOutputBytes: 20000, ...config};
+    keysOnly(config, ['cacheRoot', 'planRoot', 'importRoot', 'exportRoot', 'timeoutMs', 'ttlMinutes', 'liveTtlMinutes', 'maxOutputBytes'], ['cacheRoot', 'planRoot']);
+    for (const key of ['cacheRoot', 'planRoot', ...['importRoot', 'exportRoot'].filter(key => Object.hasOwn(config, key))]) {
+      if (typeof config[key] !== 'string' || !path.isAbsolute(config[key]) || config[key].includes('\0')) fail('invalid_config');
+    }
+    this.config = {timeoutMs: 20000, ttlMinutes: 360, liveTtlMinutes: 10, maxOutputBytes: 20000, exportRoot: path.join(config.planRoot, 'exports'), ...config};
     integer(this.config.timeoutMs, 100, 60000); integer(this.config.ttlMinutes, 1, 1440); integer(this.config.liveTtlMinutes, 1, 60); integer(this.config.maxOutputBytes, 4096, 24000);
     this.clock = clock; this.observe = observe; this.calculator = calculator ?? calculate;
     this.client = client ?? new PromiliaClient({timeoutMs: this.config.timeoutMs, clock, observe});
     this.cache = cache ?? new PublicCache(config.cacheRoot, {clock}); this.plans = plans ?? new PlanStore(config.planRoot, {clock});
+    this.accounts = new AccountStore(config.planRoot, {clock});
     this.flights = new Map(); this.controller = new AbortController(); this.closed = false;
   }
   start() {if (this.closed) fail('service_stopped');} // Demand-only, no crawler or startup traffic.
   async stop() {
     if (this.closed) return;
-    this.closed = true; this.controller.abort(); await Promise.allSettled(this.flights.values()); this.cache.close(); this.plans.close();
+    this.closed = true; this.controller.abort(); await Promise.allSettled(this.flights.values()); this.cache.close(); this.plans.close(); this.accounts.close();
   }
   validate(kind, params, body) {
     if (kind === 'catalog' || kind === 'detail') return validateContent(body, {...params, catalog: kind === 'catalog'});
@@ -121,13 +128,22 @@ export class PromiliaService {
     }
     return this.resource(spec.kind, spec.params, options);
   }
-  planContinuation(owner, plan) {
+  privateResult(owner, id, assertAccountRead, {allowAccount = true} = {}) {
+    try {return this.plans.getResult(owner, id);}
+    catch (error) {if (error.code !== 'result_not_found') throw error;}
+    const record = this.accounts.getResult(owner, id);
+    assertAccountRead();
+    if (!allowAccount) fail('account_result_requires_opt_in');
+    return record;
+  }
+  planContinuation(plan, getResult) {
     const results = [], seen = new Set();
     const visit = (value, at) => {
       if (results.length >= 8) return;
       if (typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value) && !seen.has(value)) {
         seen.add(value); let record;
-        try {record = this.plans.getResult(owner, value);} catch (error) {if (error.code === 'result_not_found') return; throw error;}
+        try {record = getResult(value);}
+        catch (error) {if (['result_not_found', 'capability_not_allowed'].includes(error.code)) return; throw error;}
         const batch = Array.isArray(record.items);
         const link = {resultId: value, payloadPath: at, operation: record.operation,
           readInput: {action: 'result', resultId: value, path: batch ? '/items' : '/input', ...(batch ? {fields: ['/input']} : {})},
@@ -153,28 +169,30 @@ export class PromiliaService {
         notice: '选择结果超过单次输出边界，未返回或默默丢弃字段。选择更深path/fields；长字符串用此path按cursor读取。'};
     }
   }
-  async query(args, {actor, assertCurrent = () => {}, signal, trace} = {}) {
+  async query(args, {actor, assertCurrent = () => {}, assertAccountRead = () => {}, signal, trace, scope} = {}) {
     validateJSON(args); if (!ACTIONS.includes(args?.action)) fail('unknown_action');
     keysOnly(args, ['action', ...ARGS[args.action]], ['action']);
     if (this.closed) fail('service_stopped'); signal?.throwIfAborted(); assertCurrent();
     const opts = {signal, trace}, privateKey = () => {if (!actor?.owner || typeof actor.key !== 'string') fail('access_denied'); return actor.key;};
+    const privateResult = id => this.privateResult(privateKey(), id, assertAccountRead);
     const sources = snapshot => ({sources: [{...citations(snapshot), stale: snapshot.stale, ...(snapshot.warning ? {warning: snapshot.warning} : {})}]});
     let result;
     if (args.action === 'discover') {
       if (args.operation) result = operationContract(args.operation);
       else if (args.topic === 'query') result = QUERY_GUIDE;
       else if (args.topic === 'plans') result = PLAN_GUIDE;
+      else if (args.topic === 'account') result = ACCOUNT_GUIDE;
       else if (args.topic === 'usage') result = {instructions: USAGE};
       else if (args.topic && Object.hasOwn(MODULES, args.topic)) result = {...MODULES[args.topic], target: {module: args.topic}, next: 'schema target目录；search/query解析实体ID，详情schema加id。'};
       else if (args.topic && Object.hasOwn(RESOURCES, args.topic)) result = {resource: args.topic, ...RESOURCES[args.topic], target: {resource: args.topic}, next: 'schema target，再按path读所需字段。'};
       else if (args.topic && args.topic !== 'operations') fail('unknown_topic');
       else result = {modules: Object.values(MODULES).map(({id, title}) => ({id, title})), resources: Object.entries(RESOURCES).map(([id, row]) => ({id, purpose: row.purpose})),
-        pages: PAGES, operations: Object.entries(OPERATIONS).map(([id, row]) => ({id, purpose: row.purpose})), topics: ['usage', 'query', 'plans', 'operations'], deferred: DEFERRED,
+        pages: PAGES, operations: Object.entries(OPERATIONS).map(([id, row]) => ({id, purpose: row.purpose})), topics: ['usage', 'query', 'plans', 'account', 'operations'], deferred: DEFERRED,
         next: '目录→schema→read；参数契约discover topic=query；使用策略topic=usage；计算契约discover operation=<id>。'};
     } else if (args.action === 'schema') {
       if (Boolean(args.target) === Boolean(args.resultId)) fail('invalid_input');
       const snapshot = args.resultId ? null : await this.target(args.target, opts);
-      const data = snapshot ? publicTextData(snapshot.data) : this.plans.getResult(privateKey(), args.resultId), structure = describe(data, args.path);
+      const data = snapshot ? publicTextData(snapshot.data) : privateResult(args.resultId), structure = describe(data, args.path);
       if (structure.fields) {
         const page = this.select(structure.fields, {limit: args.limit ?? 24, ...(args.cursor ? {cursor: args.cursor} : {})}, digest(data), ['schema', args.target ?? args.resultId, args.path ?? '']);
         result = {structure: {...structure, fields: page.items, fieldCount: page.total}, nextCursor: page.nextCursor};
@@ -204,9 +222,9 @@ export class PromiliaService {
       result = this.select(all, {limit: args.limit ?? 8, ...(args.cursor ? {cursor: args.cursor} : {})}, digest(all), ['plans', args.query ?? ''],
         {notice: 'planId须逐字使用items返回的id，不猜写；plan_not_found先重新列表核对完整ID，不重复同一失败参数或要求重建仍在列表的方案。get后按结果引用读取原始input/output再续算。'});
     } else if (args.action === 'plan_get' || args.action === 'result') {
-      const owner = privateKey(), data = args.action === 'result' ? this.plans.getResult(owner, args.resultId) : this.plans.get(owner, args.planId);
+      const data = args.action === 'result' ? privateResult(args.resultId) : this.plans.get(privateKey(), args.planId);
       const selected = Object.fromEntries(SELECT.filter(key => args[key] !== undefined).map(key => [key, args[key]]));
-      result = this.select(data, selected, digest(data), [args.action, args.planId ?? args.resultId], args.action === 'plan_get' ? {continuation: this.planContinuation(owner, data)} : {});
+      result = this.select(data, selected, digest(data), [args.action, args.planId ?? args.resultId], args.action === 'plan_get' ? {continuation: this.planContinuation(data, privateResult)} : {});
     } else if (args.action === 'plan_save') {
       const owner = privateKey(); assertCurrent(); signal?.throwIfAborted();
       result = this.plans.save(owner, args.plan);
@@ -214,12 +232,22 @@ export class PromiliaService {
     } else if (args.action === 'plan_compare') {
       result = this.plans.compare(privateKey(), args.planIds, args.fields);
       if (Buffer.byteLength(JSON.stringify(result)) > this.config.maxOutputBytes) fail('projection_too_large');
+    } else if (args.action.startsWith('account_')) {
+      result = queryAccount(this, args, privateKey(), scope);
     } else if (args.action === 'calculate') {
       operationContract(args.operation);
       if (!this.calculator) fail('calculation_not_ready');
       const owner = privateKey();
-      result = await this.calculator(this, args, {...opts, getResult: id => {assertCurrent(); return this.plans.getResult(owner, id);}}); assertCurrent(); signal?.throwIfAborted();
-      const resultId = this.plans.putResult(owner, {modelVersion: MODEL_VERSION, operation: args.operation, ...result});
+      if (args.useAccount !== undefined && typeof args.useAccount !== 'boolean') fail('invalid_input');
+      let account;
+      if (args.useAccount) {assertAccountRead(); account = requireArchive(this.accounts, owner).doc;}
+      result = await this.calculator(this, args, {...opts, account, getResult: id => {
+        assertCurrent();
+        return this.privateResult(owner, id, assertAccountRead, {allowAccount: args.useAccount === true});
+      }});
+      assertCurrent(); signal?.throwIfAborted();
+      if (account) assertAccountRead();
+      const resultId = (account ? this.accounts : this.plans).putResult(owner, {modelVersion: MODEL_VERSION, operation: args.operation, ...result});
       result = this.select(result, {fields: args.fields}, digest(result), ['calculation', resultId], {resultId});
     }
     assertCurrent(); signal?.throwIfAborted();

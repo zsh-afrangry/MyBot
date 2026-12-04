@@ -99,8 +99,11 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario promil
   3. **图片/语音/视频发现与缓存**：全站公开图片、角色语音台词/音频与 352 条视频元数据可准确检索定位（含按关联任务/资料页定位剧情视频）；任意模型自造 URL 被拒绝；单轮多图 ≤ 4、视频 ≤ 50 MiB、默认适中清晰度、`.mp3`/`.mp4` 转码与 `voice_channel_not_ready` 降级提示均符合契约。（层级：离线单测 + 隔离宿主场景 + `kurumi-sim` 真实模型）
   4. **QQ 真实投递闭环（M3，待外部依赖就绪）**：接线 `qq-delivery` 多图/文件发送与「Kurumi 语音条」后，通过 `kurumi-sim` 实收多图/音频/视频与 `--turn-audit`，再由主人真人 QQ 抽验。（层级：`kurumi-sim` + 真人 QQ）
 
-### 4. 里程碑拆分
+### 4. 里程碑拆分与进展
 
-1. **M1：个人账号档案子系统与计算闭环**（独立交付、独立验收；不依赖真实 `data.json` 即可先用官方 Schema 合成样本验证，拿到真实文件后补验）。
-2. **M2：Wiki 全站媒体/视频索引、转码缓存与抽象投递适配器**（独立交付、独立验收；依赖 `ffmpeg` 安装授权）。
-3. **M3：对接 QQ 侧多图/文件投递与 Kurumi 语音条通道**（待 QQ 侧两项外部依赖完成后合拢验收与收口）。
+1. **M1：个人账号档案子系统与计算闭环（代码与离线/真实样本验收已完成，待配置同步与服务重启生效）**：
+   - 已实现 `account.js`、`account-grounding.js`、`AccountStore`（独立 `accounts.sqlite`）、`promilia_account` 自然语言确认后端、`promilia.account.read`/`manage` 权限映射，以及 `config/access-control.json` 和 `config/runtime.config.json`（`importRoot=/home/afrangry/kurumi-space/qq-inbox`）。
+   - 验证：离线单测 108/108 通过（含 9 项新增账号生命周期/确认门/8 类计算闭环测试），并使用真实 6.01 MiB `data.json`（`export_revision: 3`，`resource_version: 3292500`）在隔离沙盒完成 preview → import → summary → query（含桌面扩展分区）→ export（7 个扩展键无损）→ 同 UID 更新 → 切换 UID/清空确认门 → 真实 Wiki `hero_stats`/`progression` 闭环验真。
+2. **M2：Wiki 全站媒体/视频索引、转码缓存与抽象投递适配器（待开工）**：
+   - 已与 QQ 侧初步对齐 `PromiliaDeliveryAdapter` 端口草稿（`sendImages` / `sendFile` / `sendVoice?`，统一走受控 `filePath`、`Ledger` 幂等键与 `assertDirectAdapterHandoff`）；依赖 `ffmpeg` 安装授权。
+3. **M3：对接 QQ 侧多图/文件投递与 Kurumi 语音条通道（待 QQ 侧两项外部依赖完成后合拢验收与收口）**。
