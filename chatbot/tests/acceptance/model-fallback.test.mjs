@@ -90,9 +90,11 @@ test('runtime config separates high primary from max fallback, preserves ordered
   assert.deepEqual(cfg.agents.entries.main.model, cfg.agents.defaults.model);
   assert.equal(cfg.agents.defaults.models[primary]?.params?.thinking, 'high');
   assert.equal(cfg.agents.defaults.models['cortex/gpt-6.1-sol']?.params?.thinking, 'max');
-  for (const key of ['baseUrl', 'api', 'apiKey']) {
+  for (const key of ['baseUrl', 'api']) {
     assert.deepEqual(cfg.models.providers['cortex-high'][key], cfg.models.providers.cortex[key]);
   }
+  assert.deepEqual(cfg.models.providers['cortex-high'].apiKey, {source: 'env', provider: 'default', id: 'CORTEX_API_KEY_2'});
+  assert.deepEqual(cfg.models.providers.cortex.apiKey, {source: 'env', provider: 'default', id: 'CORTEX_API_KEY'});
   assert.equal(cfg.models.providers['cortex-high'].models[0].id, 'gpt-6.1-sol');
   assert(cfg.models.providers['cortex-high'].models[0].compat.supportedReasoningEfforts.includes('high'));
   assert.deepEqual(cfg.models.providers.cortex.models[0].compat.supportedReasoningEfforts, ['max']);

@@ -221,7 +221,7 @@
         "apiKey": {
           "source": "env",
           "provider": "default",
-          "id": "CORTEX_API_KEY"
+          "id": "CORTEX_API_KEY_2"
         },
         "api": "openai-responses",
         "models": [
