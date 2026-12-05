@@ -33,7 +33,9 @@ test('only successful visible assistant text can accompany business facts; reaso
 test('list notice preserves all immutable fields, is claimed once and does not expose routing in runner input',async t=>{
  const f=fixture(t);seedList(f.root,OWNER,f.now);f.due();let calls=0;
  registerDigestNotice(f.api,{root:f.root,ownerId:OWNER,openStore:opts=>new ListStore(opts)},{now:f.now,composeNotice:async input=>{
-  calls++;input.check();assert.equal(input.request.sessionKey,'agent:main:kurumi-qq:direct:'+OWNER);return{text:'模型自然提醒'};
+  calls++;input.check();assert.equal(input.deliveryKind,'periodic');
+  assert.deepEqual(input.request,{subjectId:OWNER,agentId:'main',sessionKey:'agent:main:kurumi-qq:direct:'+OWNER,accountId:'default',to:'user:'+OWNER});
+  return{text:'模型自然提醒'};
  }});
  const r=await f.run({slot:'20:00'});assert(r.ok);for(const part of ['模型自然提醒','合成事项','明细不能丢','越快越好','未设 DDL'])assert(r.result.text.includes(part));
  assert.deepEqual((await f.run({slot:'20:00'})).result,{});assert.equal(calls,1);

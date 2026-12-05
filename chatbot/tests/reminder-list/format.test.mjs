@@ -316,6 +316,8 @@ for (const source of ['sqlite', 'knowledgemap']) {
     const opening = '到时间了，按自己的节奏看看吧。\n\n慢慢来。';
     f.register(async input => {
       calls++; input.check();
+      assert.equal(input.deliveryKind, 'periodic');
+      assert.deepEqual(input.request, {subjectId: OWNER, agentId: 'main', sessionKey, accountId: 'default', to: 'user:' + OWNER});
       assert.deepEqual(input.facts, {kind: 'scheduled_reminder_list_opening', at: AT - 5000, timezone: 'Asia/Shanghai', count: 3});
       assert.doesNotMatch(JSON.stringify(input), /合成较早事项|较晚完整内容|无期备注条件/);
       return {text: opening};

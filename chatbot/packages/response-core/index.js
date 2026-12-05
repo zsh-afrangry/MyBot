@@ -39,12 +39,19 @@ export async function requestAssistantNotice(method, params, {env = process.env,
   const {callGatewayFromCli} = await import('openclaw/plugin-sdk/gateway-runtime');
   return callGatewayFromCli(method, {url:'ws://127.0.0.1:'+port,token,timeout:'65000',json:true}, params);
 }
+export function periodicSessionKey(agentId, subjectId) {
+  if ([agentId,subjectId].some(value => typeof value !== 'string' || !value.trim())) throw fail('assistant_notice_invalid_periodic_session');
+  return `agent:${agentId}:kurumi-periodic:${subjectId}`;
+}
 export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
-  return async ({facts, request, sourceTool, instructions, required = [], check = () => {}, signal}) => {
+  return async ({facts, request, sourceTool, instructions, deliveryKind = 'interactive', required = [], check = () => {}, signal}) => {
+    if (!['interactive','periodic'].includes(deliveryKind)) throw fail('assistant_notice_invalid_delivery_kind');
     const verify = () => {signal?.throwIfAborted();check();};
     verify();
     const agent = runtime?.agent;
     if (!agent?.runEmbeddedAgent || !agent.session?.runWithWorkAdmission) throw fail('assistant_notice_unavailable');
+    const periodic = deliveryKind === 'periodic';
+    const sessionKey = periodic ? periodicSessionKey(request.agentId,request.subjectId) : request.sessionKey;
     const cfg = config(), storePath = agent.session.resolveStorePath(cfg.session?.store, {agentId:request.agentId});
     const modelSignal = signal ? AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const runId = randomUUID();
@@ -52,12 +59,14 @@ export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
     try {
       const result = await agent.session.runWithWorkAdmission({storePath,sessionKey:request.sessionKey,signal:modelSignal}, async abortSignal => {
         verify();abortSignal.throwIfAborted();
-        const entry = await agent.session.getSessionEntryAsync({storePath,sessionKey:request.sessionKey,readConsistency:'latest'});
-        if (!entry?.sessionId) throw fail('assistant_notice_session_missing');
-        sessionId = entry.sessionId;
+        // Admission stays on the interactive route; periodic transcripts use a
+        // separate namespace and a fresh session for every run.
+        const mainEntry = await agent.session.getSessionEntryAsync({storePath,sessionKey:request.sessionKey,readConsistency:'latest'});
+        if (!periodic && !mainEntry?.sessionId) throw fail('assistant_notice_session_missing');
+        sessionId = periodic ? randomUUID() : mainEntry.sessionId;
         const selected = cfg.agents?.entries?.[request.agentId]?.model ?? cfg.agents?.defaults?.model;
         const primary = typeof selected === 'string' ? selected : selected?.primary;
-        const ref = entry.modelOverride ? (entry.modelOverride.includes('/') ? entry.modelOverride : entry.providerOverride ? entry.providerOverride+'/'+entry.modelOverride : undefined) : primary;
+        const ref = mainEntry?.modelOverride ? (mainEntry.modelOverride.includes('/') ? mainEntry.modelOverride : mainEntry.providerOverride ? mainEntry.providerOverride+'/'+mainEntry.modelOverride : undefined) : primary;
         const slash = ref?.indexOf('/');
         if (!(slash > 0)) throw fail('assistant_notice_model_missing');
         // Keep the complete current instruction in the persisted input too. A warm
@@ -66,13 +75,13 @@ export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
         const noticeConfig={...cfg,tools:{...cfg.tools,allow:[],deny:['*'],toolSearch:false,codeMode:false},
           agents:{...cfg.agents,entries:{...cfg.agents?.entries,[request.agentId]:{...cfg.agents?.entries?.[request.agentId],
             tools:{allow:[],deny:['*']}}}}};
-        return agent.runEmbeddedAgent({config:noticeConfig,agentId:request.agentId,sessionKey:request.sessionKey,sessionId:entry.sessionId,
+        return agent.runEmbeddedAgent({config:noticeConfig,agentId:request.agentId,sessionKey,sessionId,
           workspaceDir:agent.resolveAgentWorkspaceDir(cfg,request.agentId),agentDir:agent.resolveAgentDir(cfg,request.agentId),
           provider:ref.slice(0,slash),model:ref.slice(slash+1),runId,timeoutMs,abortSignal,
           disableTools:true,toolsAllow:[],toolExecutionAllow:[],disableMessageTool:true,disableToolSearch:true,codeModeOverride:false,
           extraSystemPrompt:'本回合仅生成后台通知，不调用任何工具。当前通知要求：'+instructions,
           trigger:'manual',messageChannel:'kurumi-qq',messageTo:request.to,agentAccountId:request.accountId,
-          inputProvenance:{kind:'internal_system',sourceTool},transcriptPrompt:prompt,prompt,
+          inputProvenance:{kind:periodic?'periodic_broadcast':'internal_system',sourceTool},transcriptPrompt:prompt,prompt,
         });
       });
       verify();return {text:assistantText(result,{required}),runId,sessionId};

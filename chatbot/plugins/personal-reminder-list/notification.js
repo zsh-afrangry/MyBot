@@ -22,7 +22,7 @@ export function registerDigestNotice(api,options,{loadItems,composeNotice,now=Da
       const facts=digestFacts(digest.items,digest.at,settings.format);
       stage='generation';
       const reply=await compose({request:{subjectId:owner.qq,agentId:'main',sessionKey:sessionFor(owner),accountId:'default',to:'user:'+owner.qq},
-        check,sourceTool:'personal_reminder_list_digest',facts:{kind:'scheduled_reminder_list_opening',at:digest.at,timezone:'Asia/Shanghai',count:digest.count},
+        deliveryKind:'periodic',check,sourceTool:'personal_reminder_list_digest',facts:{kind:'scheduled_reminder_list_opening',at:digest.at,timezone:'Asia/Shanghai',count:digest.count},
         instructions:'这是已设置的定时待办播报。只写一小段自然开场，沿用人格和当前关系，可提未完成数量；本轮完整清单由宿主紧接开场呈现一次。不要列举或概括任何具体事项，不从历史搬出标题、ID、DDL、内容或备注，不生成列表，不追问确认，不声称已经发出或更改状态。'});
       check();
       generation={runId:reply.runId,sessionId:reply.sessionId};stage='opening_validation';
