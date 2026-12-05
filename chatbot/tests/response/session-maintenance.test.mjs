@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {zstdCompressSync} from 'node:zlib';
-import {DEFAULT_COMPACTION_POLICY, evaluateCompactionDecision, inspectRuntimeMainSession,
+import {DEFAULT_COMPACTION_POLICY, evaluateCompactionDecision, evaluateIdleOrganizeDecision, inspectRuntimeMainSession,
   runSilentCompaction} from '../../packages/session-maintenance/index.js';
 import {sessionFor} from '../../packages/access-control/index.js';
 import {ownerPolicy} from '../access-control/fixtures.mjs';
-import {runSessionCompactCli} from '../../../scripts/fusion/session-compact.mjs';
+import {hasPendingMemoryRaw, runSessionCompactCli} from '../../../scripts/fusion/session-compact.mjs';
+import {SCHEMA_V3} from '../../plugins/kurumi-memory/system/policy.js';
 
 const minute = 60_000;
 const daytime = Date.parse('2026-12-05T12:00:00+08:00');
@@ -87,6 +88,29 @@ test('foreground work takes precedence even over missing tokens; invalid token e
   assert.equal(evaluateCompactionDecision({...eligible, nowMs: daytime, foregroundActive: true}).shouldCompact, false);
 });
 
+test('idle organization prioritizes foreground work and pending raw, with an inclusive 120 minute boundary', () => {
+  for (const [foregroundActive, hasPendingRaw, idleMs, shouldOrganize, reason] of [
+    [true, true, 120 * minute, false, 'foreground_active'],
+    [true, false, 120 * minute, false, 'foreground_active'],
+    [false, false, 120 * minute, false, 'no_pending_raw'],
+    [false, true, 120 * minute - 1, false, 'not_idle_enough'],
+    [false, true, 120 * minute, true, 'idle_organize'],
+    [false, true, 150 * minute, true, 'idle_organize'],
+  ]) {
+    assert.deepEqual(evaluateIdleOrganizeDecision({foregroundActive, hasPendingRaw,
+      lastUserMessageAtMs: daytime - idleMs, nowMs: daytime}), {shouldOrganize, reason, idleMs, hasPendingRaw});
+  }
+  assert.equal(evaluateIdleOrganizeDecision({nowMs: daytime}).reason, 'no_pending_raw');
+  for (const lastUserMessageAtMs of [null, undefined]) {
+    assert.deepEqual(evaluateIdleOrganizeDecision({lastUserMessageAtMs, hasPendingRaw: true, nowMs: daytime}),
+      {shouldOrganize: true, reason: 'idle_organize', idleMs: Infinity, hasPendingRaw: true});
+  }
+  const future = evaluateIdleOrganizeDecision({lastUserMessageAtMs: daytime + 1, hasPendingRaw: true, nowMs: daytime});
+  assert.equal(future.idleMs, 0); assert.equal(future.shouldOrganize, false);
+  assert.equal(evaluateIdleOrganizeDecision({lastUserMessageAtMs: daytime - minute, hasPendingRaw: true,
+    nowMs: daytime, policy: {...DEFAULT_COMPACTION_POLICY, idleMinMs: minute}}).shouldOrganize, true);
+});
+
 test('dry-run and ineligible sessions never call the hook or compactor and emit only trace metadata', async () => {
   for (const [inspection, dryRun] of [[eligible, true], [{...eligible, foregroundActive: true}, false], [{...eligible, estimatedTokens: 0}, false]]) {
     const traces = [];
@@ -102,6 +126,79 @@ test('dry-run and ineligible sessions never call the hook or compactor and emit 
     assert(!JSON.stringify(traces).includes(chat));
     assert(!JSON.stringify(traces).includes(secret));
     assert(!JSON.stringify(traces).includes('estimatedTokens'));
+  }
+});
+
+test('idle sessions below the compaction threshold await organization and emit only idle metadata', async () => {
+  for (const [estimatedTokens, nowMs] of [[59_999, daytime], [100_000, daytime], [59_999, nightly]]) {
+    const traces = [], order = [];
+    const result = await runSilentCompaction({sessionKey, now: () => nowMs,
+      inspectSession: () => ({...eligible, estimatedTokens, lastUserMessageAtMs: nowMs - 120 * minute, content: chat, token: secret}),
+      hasPendingRaw: async () => {order.push('pending'); return true;},
+      beforeCompact: () => assert.fail('idle organization must not run beforeCompact'),
+      compactSession: () => assert.fail('idle organization must not compact'),
+      onIdleOrganize: async input => {
+        assert.equal(input.sessionKey, sessionKey); assert.equal(input.sessionId, eligible.sessionId);
+        assert.equal(input.decision.shouldCompact, false); assert.equal(input.idleOrganizeDecision.reason, 'idle_organize');
+        order.push('organize-start'); await Promise.resolve(); order.push('organize-end');
+        return {summary: chat, token: secret};
+      }, onTrace: trace => {order.push('trace'); traces.push(trace);},
+    });
+    assert.equal(result.compacted, false); assert.equal(result.organized, true); assert.equal(result.dryRun, false);
+    assert.deepEqual(order, ['pending', 'organize-start', 'organize-end', 'trace']);
+    assert.deepEqual(traces, [{source: 'session-maintenance', kind: 'session.idle_organize',
+      correlation: {sessionKey, sessionId: eligible.sessionId},
+      data: {organized: true, dryRun: false, reason: 'idle_organize', idleMs: 120 * minute}}]);
+    assert(!JSON.stringify(result).includes(chat)); assert(!JSON.stringify(traces).includes(secret));
+  }
+});
+
+test('idle organization fails open without leaking exception content, paths or credentials', async () => {
+  const traces = [];
+  const result = await runSilentCompaction({sessionKey, now: () => daytime,
+    inspectSession: () => ({...eligible, sessionId: null, estimatedTokens: 30_000, lastUserMessageAtMs: null}), hasPendingRaw: true,
+    compactSession: () => assert.fail('organizer failure must not trigger compaction'),
+    onIdleOrganize: () => {throw Error(chat + secret + '/private/synthetic/path');}, onTrace: trace => traces.push(trace),
+  });
+  assert.equal(result.compacted, false); assert.equal(result.organized, false); assert.equal(result.dryRun, false);
+  assert.equal(result.reason, result.decision.reason); assert.equal(result.idleOrganizeDecision.shouldOrganize, true);
+  assert.deepEqual(traces, [{source: 'session-maintenance', kind: 'session.idle_organize', correlation: {sessionKey},
+    data: {organized: false, dryRun: false, reason: 'organize_failed', idleMs: null}}]);
+  for (const privateText of [chat, secret, '/private/synthetic/path']) {
+    assert(!JSON.stringify(traces).includes(privateText)); assert(!JSON.stringify(result).includes(privateText));
+  }
+});
+
+test('idle organization skips busy, recent and fully organized sessions and never writes in dry-run', async () => {
+  for (const [fields, hasPendingRaw, dryRun, reason] of [
+    [{foregroundActive: true}, true, false, 'foreground_active'],
+    [{}, false, false, 'no_pending_raw'],
+    [{lastUserMessageAtMs: daytime - 120 * minute + 1}, true, false, 'not_idle_enough'],
+    [{}, true, true, 'idle_organize'],
+  ]) {
+    const traces = [];
+    const result = await runSilentCompaction({sessionKey, now: () => daytime, dryRun, hasPendingRaw,
+      inspectSession: () => ({...eligible, estimatedTokens: 30_000, ...fields}),
+      beforeCompact: () => assert.fail('skip hook'), compactSession: () => assert.fail('skip compact'),
+      onIdleOrganize: () => assert.fail('skip organizer'), onTrace: trace => traces.push(trace),
+    });
+    assert.equal(result.compacted, false); assert.equal(result.organized, false); assert.equal(result.dryRun, dryRun);
+    assert.equal(result.idleOrganizeDecision.reason, reason);
+    assert.equal(traces.length, 1); assert.equal(traces[0].kind, 'session.silent_compact');
+  }
+});
+
+test('compaction handles organization only in beforeCompact and never even probes the idle backlog', async () => {
+  for (const dryRun of [false, true]) {
+    const order = [];
+    const result = await runSilentCompaction({sessionKey, dryRun, now: () => daytime, inspectSession: () => eligible,
+      beforeCompact: () => {order.push('beforeCompact');},
+      compactSession: () => {order.push('compact'); return {compacted: true};},
+      hasPendingRaw: () => assert.fail('compaction must not evaluate idle organization'),
+      onIdleOrganize: () => assert.fail('compaction must not double-run organization'),
+    });
+    assert.equal(result.compacted, !dryRun); assert.equal(result.idleOrganizeDecision, undefined);
+    assert.deepEqual(order, dryRun ? [] : ['beforeCompact', 'compact']);
   }
 });
 
@@ -162,6 +259,20 @@ test('new activity or a reset during beforeCompact yields before the Gateway cal
       beforeCompact: async () => {current = {...current, ...changed};},
       compactSession: () => assert.fail('foreground/reset must win before compaction')});
     assert.equal(result.compacted, false); assert.equal(result.yielded, true);
+  }
+});
+
+test('a retained writer guard changing during beforeCompact yields even when the session stays idle', async () => {
+  for (const [initialWriter, currentWriter] of [['writer-a', 'writer-b'], [undefined, 'writer-b'], ['writer-a', undefined]]) {
+    let current = {...eligible, lifecycleRevision: 1, activeWriterRunId: initialWriter};
+    const traces = [];
+    const result = await runSilentCompaction({sessionKey, now: () => daytime, inspectSession: () => current,
+      beforeCompact: () => {current = {...current, activeWriterRunId: currentWriter};},
+      compactSession: () => assert.fail('a new writer must win before compaction'), onTrace: trace => traces.push(trace),
+    });
+    assert.equal(result.compacted, false); assert.equal(result.yielded, true); assert.equal(result.reason, 'session_changed');
+    assert.equal(traces[0].data.reason, 'session_changed');
+    assert(!JSON.stringify(traces).includes('writer-'));
   }
 });
 
@@ -305,6 +416,30 @@ test('persisted foreground writers, lifecycle runs and queued inputs block compa
   assert.deepEqual(snapshot(root), before);
 });
 
+test('terminal writer guards stay visible for concurrency checks without reporting foreground activity', t => {
+  for (const storage of ['legacy', 'sqlite']) {
+    for (const [status, foregroundActive] of [
+      ['done', false], ['idle', false], ['completed', false], ['error', false], ['aborted', false],
+      [undefined, true], ['running', true], ['queued', true], ['unknown', true],
+    ]) {
+      const root = fixture(t), entry = {...persistedEligible, status, activeWriterRunId: 'retained-writer'};
+      if (storage === 'sqlite') nativeDatabase(root, entry).db.close();
+      else writeSessions(root, {[sessionKey]: entry});
+      const before = snapshot(root), info = inspectRuntimeMainSession(root, {sessionKey});
+      assert.equal(info.foregroundActive, foregroundActive, storage + ':' + status);
+      assert.equal(info.activeWriterRunId, 'retained-writer'); assert.deepEqual(snapshot(root), before);
+    }
+  }
+  for (const fields of [{foregroundActive: true}, {lifecycleRunId: 'active-lifecycle'}]) {
+    const root = fixture(t);
+    nativeDatabase(root, {...persistedEligible, status: 'done', activeWriterRunId: 'retained-writer', ...fields}).db.close();
+    assert.equal(inspectRuntimeMainSession(root, {sessionKey}).foregroundActive, true);
+  }
+  const root = fixture(t), {db} = nativeDatabase(root, {...persistedEligible, status: 'done', activeWriterRunId: 'retained-writer'});
+  db.prepare('INSERT INTO session_pending_inputs VALUES(?,?,?,?)').run(sessionKey, eligible.sessionId, 'queued', daytime);
+  db.close(); assert.equal(inspectRuntimeMainSession(root, {sessionKey}).foregroundActive, true);
+});
+
 test('missing/deleted sessions stay empty, and a malformed stale JSON cannot shadow canonical SQLite', t => {
   const missingRoot = path.join(fixture(t), 'missing');
   assert.deepEqual(inspectRuntimeMainSession(missingRoot, {sessionKey}), {
@@ -340,6 +475,103 @@ function cliFixture(t) {
   writeSessions(runtimeRoot, {[sessionFor(policy.subjects[0])]: persistedEligible});
   return {root, repoRoot, runtimeRoot, config};
 }
+
+function memoryDatabase(root, workspace = path.join(root, 'workspace')) {
+  const file = path.join(workspace, '.kurumi-memory/state.sqlite');
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  const db = new DatabaseSync(file); db.exec(SCHEMA_V3);
+  return {db, file};
+}
+function insertMemoryRaw(db, seq, eventSeq = null, sessionId = eligible.sessionId) {
+  db.prepare(`INSERT INTO memory_raw(seq,id,session_id,event_seq,origin,text,body_json,at)
+    VALUES(?,?,?,?,?,?,?,?)`).run(seq, 'raw-' + seq, sessionId, eventSeq, 'external', chat, '{}', new Date(daytime).toISOString());
+}
+function assertPendingReadOnly(root, cfg, expected) {
+  const before = snapshot(root);
+  assert.equal(hasPendingMemoryRaw(root, cfg), expected);
+  assert.deepEqual(snapshot(root), before);
+}
+
+test('pending raw probing uses the main organizer cursor, defaults to zero and never changes the memory database', t => {
+  const root = fixture(t), {db, file} = memoryDatabase(root);
+  assertPendingReadOnly(root, {}, false);
+  insertMemoryRaw(db, 10);
+  db.prepare('INSERT INTO memory_cursors VALUES(?,?,?)').run('other', 10, 1);
+  assertPendingReadOnly(root, {}, true);
+  db.prepare('INSERT INTO memory_cursors VALUES(?,?,?)').run('main', 10, 1);
+  assertPendingReadOnly(root, {}, false);
+  insertMemoryRaw(db, 11);
+  db.close(); fs.chmodSync(file, 0o400);
+  assertPendingReadOnly(root, {}, true);
+});
+
+test('pending host probing compares event_seq within the canonical current session and ignores tools and other sessions', t => {
+  const f = cliFixture(t), memory = memoryDatabase(f.runtimeRoot);
+  const host = nativeDatabase(f.runtimeRoot, {...persistedEligible, status: 'done', activeWriterRunId: 'retained-writer'});
+  insertMemoryRaw(memory.db, 500, 5);
+  insertMemoryRaw(memory.db, 501, 9_999, 'other-session');
+  insertMemoryRaw(memory.db, 502); // Trusted ingress rows have no host sequence.
+  memory.db.prepare('INSERT INTO memory_cursors VALUES(?,?,?)').run('main', 502, 1);
+  memory.db.close(); fs.chmodSync(memory.file, 0o400);
+  writeSessions(f.runtimeRoot, {[sessionKey]: {sessionId: 'stale-session'}});
+  insertMessage(host.db, eligible.sessionId, 5, 'user', eligible.lastUserMessageAtMs, {cold: true});
+  insertMessage(host.db, eligible.sessionId, 600, 'tool', daytime, {cold: true});
+  insertMessage(host.db, 'other-session', 10_000, 'assistant', daytime, {cold: true});
+  assertPendingReadOnly(f.runtimeRoot, f.config, false);
+  insertMessage(host.db, eligible.sessionId, 6, 'assistant', daytime, {cold: true});
+  assertPendingReadOnly(f.runtimeRoot, f.config, true);
+  host.db.prepare('UPDATE session_nodes SET current_session_id=? WHERE session_key=?').run('new-session', sessionKey);
+  insertMessage(host.db, 'new-session', 1, 'user', eligible.lastUserMessageAtMs, {cold: true});
+  host.db.close(); fs.chmodSync(host.file, 0o400);
+  assertPendingReadOnly(f.runtimeRoot, f.config, true);
+});
+
+test('pending raw probing respects configured workspace and host database paths', t => {
+  const f = cliFixture(t), workspace = path.join(f.root, 'configured-workspace');
+  memoryDatabase(f.runtimeRoot, workspace).db.close();
+  const host = nativeDatabase(f.runtimeRoot);
+  insertMessage(host.db, eligible.sessionId, 1, 'assistant', daytime, {cold: true}); host.db.close();
+  const hostDatabase = path.join(f.root, 'configured-host.sqlite');
+  fs.renameSync(host.file, hostDatabase);
+  const cfg = {...f.config, agents: {entries: {main: {workspace}}},
+    plugins: {entries: {'kurumi-memory': {config: {system: {hostDatabase}}}}}};
+  const before = snapshot(f.root);
+  assert.equal(hasPendingMemoryRaw(f.runtimeRoot, cfg), true);
+  assert.deepEqual(snapshot(f.root), before);
+});
+
+test('pending host probing supports a legacy current session without canonical session_nodes', t => {
+  const f = cliFixture(t), host = nativeDatabase(f.runtimeRoot, persistedEligible, {canonical: false});
+  memoryDatabase(f.runtimeRoot).db.close();
+  insertMessage(host.db, eligible.sessionId, 1, 'user', eligible.lastUserMessageAtMs, {cold: true}); host.db.close();
+  assertPendingReadOnly(f.runtimeRoot, f.config, true);
+});
+
+test('missing, unmigrated, malformed and unreadable-schema pending databases fail closed without creating or changing files', t => {
+  for (const kind of ['missing', 'corrupt-memory', 'p2', 'memory-schema', 'corrupt-host', 'host-schema', 'deleted-session']) {
+    const f = cliFixture(t), memoryFile = path.join(f.runtimeRoot, 'workspace/.kurumi-memory/state.sqlite');
+    if (kind === 'corrupt-memory' || kind === 'memory-schema') {
+      fs.mkdirSync(path.dirname(memoryFile), {recursive: true});
+      if (kind === 'corrupt-memory') fs.writeFileSync(memoryFile, chat);
+      else {const db = new DatabaseSync(memoryFile); db.exec('PRAGMA user_version=3'); db.close();}
+    } else if (kind !== 'missing') {
+      const memory = memoryDatabase(f.runtimeRoot);
+      if (kind === 'p2') {insertMemoryRaw(memory.db, 1); memory.db.exec('PRAGMA user_version=2');}
+      memory.db.close();
+      if (kind === 'deleted-session') {
+        const host = nativeDatabase(f.runtimeRoot);
+        insertMessage(host.db, eligible.sessionId, 1, 'user', daytime, {cold: true});
+        host.db.prepare('DELETE FROM session_nodes').run(); host.db.close();
+      } else if (kind === 'corrupt-host' || kind === 'host-schema') {
+        const hostFile = path.join(f.runtimeRoot, 'agents/main/agent/openclaw-agent.sqlite');
+        fs.mkdirSync(path.dirname(hostFile), {recursive: true});
+        if (kind === 'corrupt-host') fs.writeFileSync(hostFile, secret);
+        else {const db = new DatabaseSync(hostFile); db.exec('CREATE TABLE unrelated(id INTEGER)'); db.close();}
+      }
+    }
+    assertPendingReadOnly(f.runtimeRoot, f.config, false);
+  }
+});
 
 test('CLI defaults to dry-run and explicit dry-run reads no credentials, calls no Gateway and writes no trace', async t => {
   const f = cliFixture(t);
@@ -439,6 +671,7 @@ test('CLI runs pre-compaction organizer when v3 memory is enabled and fails open
   writeJson(cfgPath, cfg);
   const okRes = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], {
     repoRoot: f.repoRoot, now: () => daytime, stdout: () => {},
+    checkPendingRaw: () => assert.fail('pre-compaction organizer must not probe the idle backlog'),
     organize: async input => {order.push('organize:' + input.runtimeRoot); return {ok: true};},
     request: async () => {order.push('compact'); return {ok: true, compacted: true};},
   });
@@ -454,4 +687,104 @@ test('CLI runs pre-compaction organizer when v3 memory is enabled and fails open
   const traces = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8');
   assert(traces.includes('memory.organizer_before_compact_failed'));
   assert(!traces.includes(chat));
+});
+
+test('CLI idle organization supports an injected async pending probe and needs no Gateway credentials', async t => {
+  const f = cliFixture(t), order = [], output = [];
+  f.config.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: true}}}}};
+  writeJson(path.join(f.runtimeRoot, 'openclaw.json'), f.config);
+  writeSessions(f.runtimeRoot, {[sessionKey]: {...persistedEligible, totalTokens: 30_000, status: 'done', activeWriterRunId: 'retained-writer'}});
+  fs.writeFileSync(path.join(f.runtimeRoot, 'runtime-env.json'), 'credentials must not be read');
+  const result = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], {
+    repoRoot: f.repoRoot, now: () => daytime, stdout: text => output.push(text),
+    checkPendingRaw: async (root, cfg) => {
+      assert.equal(root, f.runtimeRoot); assert.deepEqual(cfg, f.config); order.push('probe'); return true;
+    },
+    organize: async input => {
+      assert.deepEqual(input, {runtimeRoot: f.runtimeRoot, apply: true, batchLimit: 50, maxBatches: 10});
+      order.push('organize'); return {summary: chat, token: secret};
+    },
+  });
+  assert.deepEqual(order, ['probe', 'organize']); assert.deepEqual(JSON.parse(output.join('')), result);
+  assert.equal(result.organized, true); assert.equal(result.compacted, false); assert.equal(result.dryRun, false);
+  assert.equal(result.yielded, false); assert.equal(result.reason, result.decision.reason);
+  assert.equal(result.idleOrganize.reason, 'idle_organize');
+  const raw = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8');
+  assert.equal(JSON.parse(raw).kind, 'session.idle_organize');
+  for (const privateText of [chat, secret, 'retained-writer', f.runtimeRoot]) {
+    assert(!raw.includes(privateText)); assert(!output.join('').includes(privateText));
+  }
+});
+
+test('CLI v3 SQLite idle path detects uningested host messages, organizes once and then skips a caught-up cursor', async t => {
+  const f = cliFixture(t), memory = memoryDatabase(f.runtimeRoot), host = nativeDatabase(f.runtimeRoot,
+    {...persistedEligible, totalTokens: 30_000, status: 'done', activeWriterRunId: 'retained-writer'});
+  f.config.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: true}}}}};
+  writeJson(path.join(f.runtimeRoot, 'openclaw.json'), f.config);
+  insertMemoryRaw(memory.db, 500, 2);
+  memory.db.prepare('INSERT INTO memory_cursors VALUES(?,?,?)').run('main', 500, 1);
+  insertMessage(host.db, eligible.sessionId, 1, 'user', eligible.lastUserMessageAtMs, {cold: true});
+  insertMessage(host.db, eligible.sessionId, 2, 'assistant', eligible.lastUserMessageAtMs, {cold: true});
+  insertMessage(host.db, eligible.sessionId, 3, 'assistant', eligible.lastUserMessageAtMs, {cold: true}); host.db.close();
+  let organizeCalls = 0;
+  const options = {repoRoot: f.repoRoot, now: () => daytime, stdout: () => {},
+    request: () => assert.fail('idle organizer must not call Gateway'), organize: async () => {
+      organizeCalls++; insertMemoryRaw(memory.db, 501, 3);
+      memory.db.prepare("UPDATE memory_cursors SET after_seq=501,version=2 WHERE name='main'").run();
+    }};
+  const first = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], options);
+  const second = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], options);
+  memory.db.close();
+  assert.equal(first.compacted, false); assert.equal(first.organized, true); assert.equal(first.idleOrganize.reason, 'idle_organize');
+  assert.equal(second.compacted, false); assert.equal(second.organized, false); assert.equal(second.idleOrganize.reason, 'no_pending_raw');
+  assert.equal(organizeCalls, 1);
+  const traces = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(traces.map(trace => trace.kind), ['session.idle_organize', 'session.silent_compact']);
+});
+
+test('CLI idle dry-run reports pending organization but never calls the organizer or writes files', async t => {
+  const f = cliFixture(t);
+  f.config.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: true}}}}};
+  writeJson(path.join(f.runtimeRoot, 'openclaw.json'), f.config);
+  writeSessions(f.runtimeRoot, {[sessionKey]: {...persistedEligible, totalTokens: 30_000}});
+  const before = snapshot(f.root);
+  const result = await runSessionCompactCli(['--dry-run', '--runtime-root', f.runtimeRoot, '--json'], {
+    repoRoot: f.repoRoot, now: () => daytime, stdout: () => {}, checkPendingRaw: async () => true,
+    organize: () => assert.fail('dry-run must not organize'), request: () => assert.fail('dry-run must not compact'),
+  });
+  assert.equal(result.compacted, false); assert.equal(result.organized, false); assert.equal(result.dryRun, true);
+  assert.equal(result.idleOrganize.shouldOrganize, true); assert.deepEqual(snapshot(f.root), before);
+});
+
+test('CLI idle organizer errors fail open with metadata only', async t => {
+  const f = cliFixture(t), output = [];
+  f.config.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: true}}}}};
+  writeJson(path.join(f.runtimeRoot, 'openclaw.json'), f.config);
+  writeSessions(f.runtimeRoot, {[sessionKey]: {...persistedEligible, totalTokens: 30_000}});
+  const result = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], {
+    repoRoot: f.repoRoot, now: () => daytime, stdout: text => output.push(text), checkPendingRaw: () => true,
+    organize: () => {throw Error(chat + secret + f.root);}, request: () => assert.fail('organizer failure must not compact'),
+  });
+  assert.equal(result.organized, false); assert.equal(result.reason, result.decision.reason);
+  const raw = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8');
+  assert.equal(JSON.parse(raw).data.reason, 'organize_failed');
+  for (const privateText of [chat, secret, f.root]) {
+    assert(!raw.includes(privateText)); assert(!output.join('').includes(privateText));
+  }
+});
+
+test('CLI gates idle organization on v3, skip-organize and the organizer callback', async t => {
+  for (const kind of ['disabled', 'skip', 'no-organizer']) {
+    const f = cliFixture(t);
+    f.config.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: kind !== 'disabled'}}}}};
+    writeJson(path.join(f.runtimeRoot, 'openclaw.json'), f.config);
+    writeSessions(f.runtimeRoot, {[sessionKey]: {...persistedEligible, totalTokens: 30_000}});
+    const result = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json', ...(kind === 'skip' ? ['--skip-organize'] : [])], {
+      repoRoot: f.repoRoot, now: () => daytime, stdout: () => {},
+      checkPendingRaw: () => assert.fail('disabled organizer must not probe'),
+      organize: kind === 'no-organizer' ? null : () => assert.fail('disabled organizer must not run'),
+      request: () => assert.fail('below threshold must not compact'),
+    });
+    assert.equal(result.compacted, false); assert.equal(result.organized, false); assert.equal(result.idleOrganize, null);
+  }
 });

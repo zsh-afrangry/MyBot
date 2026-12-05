@@ -13,6 +13,7 @@ export const DEFAULT_COMPACTION_POLICY = Object.freeze({
   nightlyHourEnd: 5,
   timeZone: 'Asia/Shanghai',
 });
+const IDLE_STATUSES = new Set(['done', 'idle', 'completed', 'error', 'aborted']);
 
 export function evaluateCompactionDecision({estimatedTokens, lastUserMessageAtMs, foregroundActive = false,
   nowMs = Date.now(), mode = 'auto', policy = DEFAULT_COMPACTION_POLICY}) {
@@ -36,13 +37,23 @@ export function evaluateCompactionDecision({estimatedTokens, lastUserMessageAtMs
   return decision(false, estimatedTokens <= policy.nightlyTokenThreshold ? 'below_threshold' : 'not_idle_enough');
 }
 
+export function evaluateIdleOrganizeDecision({lastUserMessageAtMs, foregroundActive = false, hasPendingRaw = false,
+  nowMs = Date.now(), policy = DEFAULT_COMPACTION_POLICY}) {
+  const idleMs = lastUserMessageAtMs != null ? Math.max(0, nowMs - lastUserMessageAtMs) : Infinity;
+  const decision = (shouldOrganize, reason) => ({shouldOrganize, reason, idleMs, hasPendingRaw});
+  if (foregroundActive) return decision(false, 'foreground_active');
+  if (!hasPendingRaw) return decision(false, 'no_pending_raw');
+  if (idleMs >= policy.idleMinMs) return decision(true, 'idle_organize');
+  return decision(false, 'not_idle_enough');
+}
+
 function isForegroundRace(error) {
   return ['SESSION_LIFECYCLE_CHANGED', 'FOREGROUND_ACTIVE', 'SESSION_ACTIVE'].includes(error?.code)
     || error?.details?.reason === 'session-changed'
     || /SESSION_LIFECYCLE_CHANGED|Session .* changed before compaction|Session .* has an active run|foreground[_ ]active/iu.test(error?.message ?? '');
 }
 
-export async function runSilentCompaction({sessionKey, inspectSession, compactSession, beforeCompact, onTrace,
+export async function runSilentCompaction({sessionKey, inspectSession, compactSession, beforeCompact, onIdleOrganize, hasPendingRaw, onTrace,
   now = Date.now, mode = 'auto', dryRun = false, policy = DEFAULT_COMPACTION_POLICY}) {
   const initial = await inspectSession(sessionKey);
   let decision = evaluateCompactionDecision({...initial, nowMs: now(), mode, policy});
@@ -55,12 +66,31 @@ export async function runSilentCompaction({sessionKey, inspectSession, compactSe
         mode, shanghaiHour: decision.shanghaiHour, idleMs: Number.isFinite(decision.idleMs) ? decision.idleMs : null}});
     return outcome;
   };
+  if (!decision.shouldCompact && (hasPendingRaw !== undefined || onIdleOrganize !== undefined)) {
+    const pending = typeof hasPendingRaw === 'function' ? await hasPendingRaw() : hasPendingRaw ?? false;
+    const idleOrganizeDecision = evaluateIdleOrganizeDecision({...initial, hasPendingRaw: pending, nowMs: now(), policy});
+    if (!idleOrganizeDecision.shouldOrganize || dryRun) {
+      return finish({compacted: false, organized: false, dryRun, decision, idleOrganizeDecision});
+    }
+    let organized = true;
+    try {
+      await onIdleOrganize?.({sessionKey, sessionId: initial.sessionId, decision, idleOrganizeDecision});
+    } catch {
+      organized = false;
+    }
+    await onTrace?.({source: 'session-maintenance', kind: 'session.idle_organize',
+      correlation: {sessionKey, ...(initial.sessionId ? {sessionId: initial.sessionId} : {})},
+      data: {organized, dryRun: false, reason: organized ? 'idle_organize' : 'organize_failed',
+        idleMs: Number.isFinite(idleOrganizeDecision.idleMs) ? idleOrganizeDecision.idleMs : null}});
+    return {compacted: false, organized, dryRun: false, ...(!organized ? {reason: decision.reason} : {}), decision, idleOrganizeDecision};
+  }
   if (!decision.shouldCompact || dryRun) return finish({compacted: false, dryRun, decision});
   try {
     await beforeCompact?.({sessionKey, sessionId: initial.sessionId, decision});
     // A hook can take time. Recheck even without a hook: never use an earlier idle snapshot to preempt chat.
     const current = await inspectSession(sessionKey);
-    if (current.sessionId !== initial.sessionId || current.lifecycleRevision !== initial.lifecycleRevision) {
+    if (current.sessionId !== initial.sessionId || current.lifecycleRevision !== initial.lifecycleRevision
+      || current.activeWriterRunId !== initial.activeWriterRunId) {
       return finish({compacted: false, yielded: true, reason: 'session_changed', decision});
     }
     decision = evaluateCompactionDecision({...current, nowMs: now(), mode, policy});
@@ -90,11 +120,13 @@ const parseJson = (text, code) => {
 function metadata(entry, transcript = {}) {
   const estimatedTokens = [entry.totalTokens, entry.contextTokens]
     .find(value => Number.isFinite(value) && value >= 0) ?? Math.ceil((transcript.bytes ?? 0) / 4);
+  const writerActive = Boolean(entry.activeWriterRunId) && !IDLE_STATUSES.has(entry.status);
   return {sessionId: entry.sessionId ?? null, estimatedTokens,
     lastUserMessageAtMs: latest(entry.lastUserMessageAtMs, entry.lastUserMessageAt, entry.lastInteractionAt, transcript.lastUserMessageAtMs),
-    foregroundActive: Boolean(entry.foregroundActive || entry.lifecycleRunId || entry.activeWriterRunId
+    foregroundActive: Boolean(entry.foregroundActive || entry.lifecycleRunId || writerActive
       || ['running', 'queued'].includes(entry.status) || transcript.foregroundActive),
-    ...(entry.lifecycleRevision !== undefined ? {lifecycleRevision: entry.lifecycleRevision} : {})};
+    ...(entry.lifecycleRevision !== undefined ? {lifecycleRevision: entry.lifecycleRevision} : {}),
+    ...(entry.activeWriterRunId !== undefined ? {activeWriterRunId: entry.activeWriterRunId} : {})};
 }
 
 function inspectDatabase(file, sessionKey, readLegacyEntry) {
