@@ -15,6 +15,7 @@ import {readDeliveryRows,replyFeedbackData} from '../qq-delivery/private-text-fe
 import {readImageFeedback} from '../qq-delivery/image-feedback.js';
 import {readHostRecords} from '../session-records/index.js';
 import {sanitizeMemoryRecall,sanitizeMemoryChange} from '../observability/memory-trace.js';
+import {sanitizeProactiveEvent} from './proactive-stats.js';
 import {
   correlationFrom,
   epochMs,
@@ -575,6 +576,10 @@ function readTraceFile(file, from, to, options = {}) {
   return linesOf(file).flatMap((line, index) => {
     try {
       let value = JSON.parse(line);
+      if (value.source === 'proactive' || String(value.kind).startsWith('proactive.')) {
+        value = sanitizeProactiveEvent(value);
+        if (!value) { options.onIssue?.(); return []; }
+      }
       if (['memory.context_recalled','memory.record_changed'].includes(value.kind)) {
         // Even full-content queries get only this event's metadata contract.
         value={at:value.at??value.timestamp,epochMs:value.epochMs,eventId:value.eventId,source:'kurumi-memory',kind:value.kind,

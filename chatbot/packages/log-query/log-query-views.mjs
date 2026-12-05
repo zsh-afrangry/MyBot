@@ -214,6 +214,8 @@ export function eventError(item, {fullContent = false} = {}) {
   const data = item.data ?? {};
   if (item.kind === 'qq.silent_drop_suspected') return {type: 'host_warning', code: 'qq_silent_drop_suspected'};
   if(item.source==='proactive'&&item.kind==='proactive.delivery'&&data.status==='unknown')return {type:'business_error',code:'wake_delivery_unknown'};
+  if(item.source==='proactive'&&item.kind==='proactive.writeback'&&data.status==='failed')return {type:'business_error',code:'wake_writeback_failed'};
+  if(item.source==='proactive'&&item.kind==='proactive.writeback'&&data.status==='fallback')return {type:'host_warning',code:'wake_writeback_fallback'};
   if (item.kind === 'agent.model_error') return {type: 'model_error', code: `model_${data.stopReason ?? 'error'}`};
   if (item.kind === 'agent.prompt_error') return {type: 'model_error', code: 'prompt_error'};
   if (item.kind === 'agent.turn_aborted') return {type: 'turn_aborted', code: 'turn_aborted'};

@@ -1,12 +1,58 @@
 // Execution relationships are evidence, never guesses based on timestamps or prose.
 import {traceId,readExecutionDetail,EVIDENCE_STORE} from '../observability/execution.js';
 import {eventReference} from './log-query-privacy.mjs';
-import {pairCalls} from './log-query-views.mjs';
+import {pairCalls,eventError} from './log-query-views.mjs';
+import {sanitizeProactiveEvent} from './proactive-stats.js';
 
 const terminal=new Set(['succeeded','failed','cancelled','interrupted','completed','error','denied','platform_accepted','not_requested']);
 const nodeKey=(execution,span)=>'node:'+traceId(execution,span);
 const callKey=c=>JSON.stringify([c.sessionId??c.sessionKey??'',c.toolCallId]);
 const countKeys=['inputTokens','outputTokens','reasoningTokens','cacheReadTokens','cacheWriteTokens'];
+
+function proactiveNodes(events, add) {
+  const runs = new Map(), assigned = new Set();
+  for (const raw of events) {
+    if (raw.source !== 'proactive') continue;
+    const event = sanitizeProactiveEvent(raw), runId = event?.correlation.runId;
+    if (!runId) continue;
+    if (!runs.has(runId)) runs.set(runId, []);
+    runs.get(runId).push({event, ref:eventReference(raw)}); assigned.add(raw);
+  }
+  for (const [runId, members] of runs) {
+    members.sort((a,b) => a.event.epochMs-b.event.epochMs);
+    const seen = new Set();
+    const exec = 'proactive:' + runId, rootId = nodeKey(exec,'root');
+    const root = add(rootId, {executionId:exec,spanId:'root',parentId:null,business:'proactive',type:'execution',
+      name:runId,runId,status:'observed',relationship:'run_id',correlation:{runId},startedAtMs:members[0].event.epochMs,
+      metadata:{queries:0,bilibiliReads:0,notifies:0,delivered:0,usageTokens:0}});
+    for (const {event,ref} of members) {
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      const d = event.data, error = eventError(event);
+      const node = add(nodeKey(exec,ref), {executionId:exec,spanId:ref,parentId:rootId,business:'proactive',
+        type:event.kind.slice(10),name:event.kind,status:d.status ?? 'observed',relationship:'run_id',correlation:{runId},
+        startedAtMs:event.epochMs-(d.durationMs ?? 0),finishedAtMs:event.epochMs,metadata:d});
+      node.references.push(ref); root.references.push(ref);
+      root.startedAtMs = Math.min(root.startedAtMs,node.startedAtMs);
+      if (error) { node.issues.push(error.code); root.issues.push(error.code); }
+      if (event.kind === 'proactive.run') {
+        root.status = d.status ?? root.status; root.metadata.reason = d.reason ?? null;
+        if (d.triggerKind) root.metadata.triggerKind = d.triggerKind;
+        root.finishedAtMs = event.epochMs;
+      }
+      if (event.kind === 'proactive.query') root.metadata.queries++;
+      if (event.kind === 'proactive.bilibili' && ['read','metadata_only'].includes(d.status)) root.metadata.bilibiliReads++;
+      if (event.kind === 'proactive.delivery') { root.metadata.notifies++; if (d.status === 'delivered') root.metadata.delivered++; }
+      if (event.kind === 'proactive.writeback') root.metadata.writebackStatus = d.status;
+      if (event.kind === 'proactive.model') {
+        const usage = d.usage ?? {};
+        root.metadata.usageTokens += usage.total ?? usage.totalTokens ?? ((usage.input ?? usage.inputTokens ?? 0)+(usage.output ?? usage.outputTokens ?? 0));
+      }
+    }
+    root.issues = [...new Set(root.issues)];
+  }
+  return assigned;
+}
 
 export function executionTree(events,{nodeId,executionId,detail,offset=0,limit=50,now=Date.now()}={}) {
   const nodes=new Map(),latest=new Map(),calls=new Map();
@@ -29,6 +75,7 @@ export function executionTree(events,{nodeId,executionId,detail,offset=0,limit=5
     latest.set(id,event);
     if(node.type==='tool'&&c.toolCallId)calls.set(callKey(c),node);
   }
+  const proactiveAssigned = proactiveNodes(events,add);
   // Host records supply generic tool input/output. Explicit domain trees take precedence.
   const sessions=new Map();
   for(const e of events){const c=e.correlation??{};if(c.toolCallId&&e.kind.startsWith('agent.tool_')){
@@ -106,7 +153,7 @@ export function executionTree(events,{nodeId,executionId,detail,offset=0,limit=5
   }
   const selected=rows.slice(offset,offset+limit).map(node=>node.type==='business'?node:summary(node));
   return{view:'tree',coverage:'captured_nodes_only',total:nodes.size,totalRows:rows.length,shown:selected.length,offset,nextOffset:offset+limit<rows.length?offset+limit:null,truncated:offset+limit<rows.length,
-    ...(parent?{node:parent}:{}),nodes:selected,unassignedEvents:events.filter(e=>e.kind!=='execution.node'&&!e.kind.startsWith('agent.tool_')).length};
+    ...(parent?{node:parent}:{}),nodes:selected,unassignedEvents:events.filter(e=>e.kind!=='execution.node'&&!e.kind.startsWith('agent.tool_')&&!proactiveAssigned.has(e)).length};
 }
 
 export function backgroundUsage(events) {

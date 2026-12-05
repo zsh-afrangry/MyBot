@@ -49,7 +49,9 @@ import {qqEvidence} from './qq-evidence.js';
 import {dailyFeedbackQuery} from './daily-feedback-query.js';
 import {readDailyFeedback} from './daily-feedback.js';
 import {buildTurnAudit,formatTurnAudit} from './turn-audit.js';
+import {readProactiveStats,readProactiveRunAudit} from './proactive-stats.js';
 export {buildTurnAudit} from './turn-audit.js';
+export {readProactiveStats,readProactiveRunAudit} from './proactive-stats.js';
 /** Spread-free append: `push(...list)` overflows the call stack once a source yields ~100k rows. */
 function append(target, items) {
   for (const item of items) target.push(item);
@@ -200,6 +202,8 @@ function usage() {
   --interactions-for <本人QQ>  只查其他账号的 Fusion 私聊文本，最新在前；可用 --peer / --direction / --expand
   --snapshot <类型>   memory/reminders/reminder-list/documents/cron，只读当前状态
   --stats             当前筛选范围的来源/工具失败率、耗时和模型用量
+  --proactive-stats   主动唤醒统计、回复率、忽略连串和每日用量（仅元数据）
+  --proactive-run <ID> 单次唤醒的数据库与留存追踪审计（完整留存范围，仅元数据）
   --format <格式>     text/table/markdown；表格只显示技术字段
   --fields <列,...>   time,source,kind,tool,outcome,durationMs,runId,messageId
   --offset <N>        固定时间窗内按行分页，nextOffset为后续页
@@ -250,9 +254,9 @@ function usage() {
 `;
 }
 
-const VALUE_FLAGS = ['--from', '--to', '--contains', '--message-id', '--proposal-id', '--run-id', '--session-key', '--reminder-id', '--source', '--exclude-source', '--kind', '--exclude-kind', '--runtime-root', '--snowluma-root', '--limit', '--since', '--peer', '--last-turns', '--snapshot', '--format', '--fields', '--offset', '--interval','--keyword','--keyword-mode','--level','--context-before','--context-after','--output-bytes','--content-offset','--content-hash','--output-chars','--code','--event-key','--cron-job-id','--event-ref','--node-id','--execution-id','--detail','--interactions-for','--direction','--daily-feedback','--scheduled-at','--tool'];
+const VALUE_FLAGS = ['--from', '--to', '--contains', '--message-id', '--proposal-id', '--run-id', '--session-key', '--reminder-id', '--source', '--exclude-source', '--kind', '--exclude-kind', '--runtime-root', '--snowluma-root', '--limit', '--since', '--peer', '--last-turns', '--snapshot', '--format', '--fields', '--offset', '--interval','--keyword','--keyword-mode','--level','--context-before','--context-after','--output-bytes','--content-offset','--content-hash','--output-chars','--code','--event-key','--cron-job-id','--event-ref','--node-id','--execution-id','--detail','--interactions-for','--direction','--daily-feedback','--scheduled-at','--tool','--proactive-run'];
 const LIST_FLAGS = {'--source': 'sources', '--exclude-source': 'excludeSources', '--kind': 'kinds', '--exclude-kind': 'excludeKinds','--keyword':'keywords','--level':'levels','--tool':'tools'};
-const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--turn-audit':'turnAudit', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence','--business-only':'businessOnly'};
+const BOOLEAN_FLAGS = {'--no-text': 'noText', '--json': 'json', '--raw': 'raw', '--expand': 'expand', '--full': 'expand', '--turns': 'turns', '--turn-audit':'turnAudit', '--errors': 'errors', '--audit': 'audit', '--stats':'stats','--overview':'overview','--tree':'tree', '--follow':'follow', '--show-known':'showKnown','--full-content':'fullContent','--qq-messages':'qqMessages','--qq-evidence':'qqEvidence','--business-only':'businessOnly','--proactive-stats':'proactiveStats'};
 
 function parseArgs(argv) {
   const result = {sources: [], excludeSources: [], kinds: [], excludeKinds: [], keywords:[], levels:[], tools:[]};
@@ -282,7 +286,13 @@ function parseArgs(argv) {
     const allowed = ['qqEvidence','peer','messageId','eventRef','from','to','since','limit','offset','contentOffset','contentHash','outputBytes','outputChars','runtimeRoot','json'];
     if (Object.entries(result).some(([key,value]) => !allowed.includes(key) && (!Array.isArray(value) || value.length))) throw Error('Invalid QQ evidence query');
   } else if (result.direction !== undefined) throw Error('Direction requires --interactions-for or --qq-messages');
-  if (['turns', 'turnAudit', 'errors', 'audit', 'stats', 'overview', 'tree', 'snapshot'].filter((name) => result[name]).length > 1) throw new Error('只能选择一个查询视图');
+  if (['turns', 'turnAudit', 'errors', 'audit', 'stats', 'overview', 'tree', 'snapshot','proactiveStats','proactiveRun'].filter((name) => result[name] !== undefined && result[name] !== false).length > 1) throw new Error('只能选择一个查询视图');
+  if (result.proactiveStats || result.proactiveRun !== undefined) {
+    const allowed = ['proactiveStats','proactiveRun','runtimeRoot','from','to','since','json','format','noText','expand','fullContent'];
+    if (Object.entries(result).some(([key,value]) => !allowed.includes(key) && (!Array.isArray(value) || value.length))) throw new Error('Invalid proactive query');
+    if (result.format && result.format !== 'text') throw new Error('Proactive queries support text or JSON');
+    if (result.proactiveRun !== undefined && !result.proactiveRun.trim()) throw new Error('Invalid proactive run ID');
+  }
   if ((result.tools.length || result.businessOnly) && !result.errors) throw Error('Tool and business filters require --errors');
   if (result.tools.some(tool => !/^[a-zA-Z0-9_.:-]{1,128}$/u.test(tool))) throw Error('Invalid tool name');
   if(result.format&&!['text','table','markdown'].includes(result.format))throw Error('Invalid format');
@@ -308,6 +318,11 @@ export function runCli(argv = process.argv.slice(2), now = Date.now()) {
   const duration=args.since && args.since!=='all'?parseDuration(args.since):60*60*1000;
   const from = parseQueryInstant(args.from, args.since==='all'?0:now - duration),to = parseQueryInstant(args.to, now);
   if ((args.from&&!Number.isFinite(parseQueryInstant(args.from,NaN)))||(args.to&&!Number.isFinite(parseQueryInstant(args.to,NaN)))||!Number.isFinite(from)||!Number.isFinite(to)||from>to)throw Error('时间范围无效');
+  if (args.proactiveStats || args.proactiveRun !== undefined) {
+    const report = args.proactiveStats ? readProactiveStats(runtimeRoot,{fromMs:from,toMs:to,nowMs:now}) : readProactiveRunAudit(runtimeRoot,args.proactiveRun);
+    console.log(args.json ? JSON.stringify(report,null,2) : formatProactiveReport(report,args.proactiveStats).join('\n'));
+    return 0;
+  }
   if (args.interactionsFor !== undefined) {
     const result = privateInteractions({...args,runtimeRoot,from,to,ownerId:args.interactionsFor,
       limit:Number(args.limit??10),offset:Number(args.offset??0)});
@@ -331,6 +346,24 @@ export function runCli(argv = process.argv.slice(2), now = Date.now()) {
     return followQueries({from,read,emit:(events,start,end)=>emit(events,start,end,true),intervalMs:Number(args.interval??1000),signal:controller.signal}).finally(()=>{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);});
   }
   emit(read(from,to),from,to);return 0;
+}
+
+function formatProactiveReport(report, stats) {
+  if (stats) {
+    if (!report.available) return ['主动唤醒统计：数据库不可用'];
+    const s = report.summary, rate = s.replyRate === null ? '无已送达样本' : (s.replyRate*100).toFixed(1)+'%';
+    return [`主动唤醒 ${s.totalWakes} 次；通知 ${s.totalNotifies}，送达 ${s.deliveredNotifies}，回复 ${s.repliedNotifies}（${rate}）；连续忽略 ${s.ignoredStreak}`,
+      `Token ${s.totalTokens}；B站阅读 ${s.bilibiliReads}；暂停 ${report.control.paused}${report.control.pausedUntil === null ? '' : ' 至 '+new Date(report.control.pausedUntil).toISOString()}`,
+      '唤醒状态 '+JSON.stringify(s.wakesByStatus)+'；触发 '+JSON.stringify(s.wakesByTrigger),
+      '回写 '+JSON.stringify(s.writebackByStatus)+'；通知由头 '+JSON.stringify(s.notifyByReason),
+      ...report.daily.map(day => `${day.dayKey} 唤醒 ${day.wakes}；通知 ${day.notifies}；送达/回复 ${day.delivered}/${day.replied}；Token ${day.tokens}；B站 ${day.bilibiliReads}`)];
+  }
+  const run = report.run;
+  return [`主动唤醒审计 ${run?.runId ?? '未找到'}：${report.verdict.status}${report.verdict.reasons.length ? '（'+report.verdict.reasons.join(', ')+ '）' : ''}`,
+    ...(run ? [`触发 ${run.triggerKind ?? 'unknown'}；状态 ${run.status}；耗时 ${run.durationMs ?? 'unknown'} ms；Token ${run.usageTokens}；由头 ${run.reason ?? '-'}`] : []),
+    `通知 ${report.messages.length}；B站阅读 ${report.bilibiliReads.length}；追踪事件 ${report.events.length}`,
+    ...report.messages.map(message => `${message.messageKey}：${message.status}；由头 ${message.reason ?? '-'}；回写 ${message.writebackStatus}`),
+    ...report.events.map(event => `${event.at} ${event.kind} ${JSON.stringify(event.data)}`)];
 }
 export function parseDuration(value){
  const match=/^([1-9]\d*)(s|m|h|d)$/.exec(value??'');if(!match)throw Error('Invalid since duration');
