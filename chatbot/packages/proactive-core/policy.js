@@ -18,11 +18,12 @@ export const DEFAULT_RESTRAINT_POLICY = Object.freeze({
   minNotifyIntervalMs:4*60*60*1000, broadcastBufferMinutes:60, broadcastSlots:Object.freeze(['12:00','18:00','00:00']),
   ignoredWindowMs:2*60*60*1000, maxIgnoredStreak:2, lowReplyRateWindowMs:3*24*60*60*1000,
   lowReplyRateThreshold:0.3, lowReplyRateMinSamples:2, dailyTokenBudget:8_000_000,
+  maxBilibiliPerWake:3, maxBilibiliPerDay:6,
 });
 export function restraintPolicy(value={}) {
   if (!plainObject(value) || Object.keys(value).some(k=>!Object.hasOwn(DEFAULT_RESTRAINT_POLICY,k))) throw error('invalid_restraint_policy');
   const result={...DEFAULT_RESTRAINT_POLICY,...value};
-  const nonnegative=['maxWakesPerDay','maxNotifiesPerDay','minNotifyIntervalMs','broadcastBufferMinutes'];
+  const nonnegative=['maxWakesPerDay','maxNotifiesPerDay','minNotifyIntervalMs','broadcastBufferMinutes','maxBilibiliPerWake','maxBilibiliPerDay'];
   for (const key of Object.keys(DEFAULT_RESTRAINT_POLICY).filter(k=>!['broadcastSlots','lowReplyRateThreshold'].includes(k))) {
     if (!Number.isSafeInteger(result[key]) || result[key]<(nonnegative.includes(key)?0:1)) throw error('invalid_restraint_policy');
   }
@@ -32,6 +33,20 @@ export function restraintPolicy(value={}) {
     || new Set(result.broadcastSlots).size!==result.broadcastSlots.length
     || !Array.from(result.broadcastSlots).every(s=>typeof s==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s))) throw error('invalid_restraint_policy');
   return {...result,broadcastSlots:[...result.broadcastSlots]};
+}
+export function validateBilibiliParams(params) {
+  if (!plainObject(params) || !['discover','read'].includes(params.mode)) throw error('invalid_wake_bilibili_params');
+  const allowed=params.mode==='read'?['mode','videoId']:['mode','source','keyword'];
+  if (Reflect.ownKeys(params).some(key=>!allowed.includes(key))) throw error('invalid_wake_bilibili_params');
+  if (params.mode==='read') {
+    if (typeof params.videoId!=='string' || !/^BV[0-9A-Za-z]{10}$/u.test(params.videoId)) throw error('invalid_wake_bilibili_params');
+    return {mode:'read',videoId:params.videoId};
+  }
+  const source=params.source===undefined?'feed':params.source;
+  if (!['feed','popular','search'].includes(source)
+    || params.keyword!==undefined && (typeof params.keyword!=='string' || Array.from(params.keyword).length>80)
+    || source==='search' && !params.keyword?.trim()) throw error('invalid_wake_bilibili_params');
+  return {mode:'discover',source,...(params.keyword===undefined?{}:{keyword:params.keyword.trim()})};
 }
 function localParts(nowMs,timeZone) {
   time(nowMs);

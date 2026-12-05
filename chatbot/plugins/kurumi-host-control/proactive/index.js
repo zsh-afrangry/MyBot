@@ -16,6 +16,8 @@ import {createHostAdapter,validateBackgroundModels} from './host.js';
 const json=result=>({content:[{type:'text',text:JSON.stringify(result)}],details:result});
 const properties={action:{type:'string',enum:['status','records','pause','resume','record_put','record_remove','query','remember','forget','notify','sources']},
   kind:{type:'string',enum:capabilityCatalog.map(c=>c.kind)},text:{type:'string',minLength:1,maxLength:2000},
+  params:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{type:'string',enum:['discover','read']},
+    source:{type:'string',enum:['feed','popular','search']},keyword:{type:'string',maxLength:80},videoId:{type:'string',pattern:'^BV[0-9A-Za-z]{10}$'}}},
   id:{type:'string'},expectedVersion:{type:'integer',minimum:1},
   offset:{type:'integer',minimum:0},
   reason:{type:'string',enum:NOTIFY_REASONS},sourceCard:{type:'object',maxProperties:8,additionalProperties:{type:['string','number']}},
@@ -89,7 +91,7 @@ export function createProactiveComponent(dependencies={}) {
         const gate=shouldWake({force});if(!gate.allow)return {status:'skipped',reason:gate.reason};
         return await host.admitted(s=>{
         const fresh=shouldWake({force});
-        return fresh.allow?engine.wake({eventKey,triggerKind:fresh.triggerKind,timeoutMs:settings.timeoutMs,signal:s}):{status:'skipped',reason:fresh.reason};
+        return fresh.allow?engine.wake({eventKey,triggerKind:fresh.triggerKind,timeoutMs:settings.timeoutMs,signal:s,writebackSignal:combined}):{status:'skipped',reason:fresh.reason};
         },{signal:combined});
       }
       catch(e){return combined.aborted?{status:'cancelled',reason:'wake_aborted'}
@@ -137,6 +139,7 @@ export function createProactiveComponent(dependencies={}) {
         const sink=dependencies.emit??((kind,data,runId)=>createTraceSink(path.join(root,'trace.jsonl'),{maxBytes:4*1024*1024}).emit({source:'proactive',kind,correlation:{runId},data}));
         emitEvent=(...args)=>{try{sink(...args);}catch{}};
         engine=createProactiveEngine({store,scope,authorize,getMemory:adapters.memory,getRecentMainTurns:adapters.recentMainTurns,recent,runHost:host.model,query:adapters.query,sendText:adapters.send,
+          injectMainSession:adapters.injectMainSession,fallbackBroadcast:adapters.fallbackRecordBroadcast,writeBackRetryDelaysMs:dependencies.writeBackRetryDelaysMs,
           catalog:capabilityCatalog.map(c=>({...c,available:settings.reads.includes(c.kind)})),emit:sink,now});
         lifecycle=createWakeLifecycle({authority:engine.authority,ownerId,activityMaxAgeMs:settings.night.activityMaxAgeMs,ignoredWindowMs:settings.restraint.ignoredWindowMs,now});
         accepting=true;

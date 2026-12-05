@@ -48,7 +48,8 @@
                 "planning",
                 "reminders",
                 "reminder_list",
-                "logs"
+                "logs",
+                "bilibili"
               ]
             }
           },
@@ -124,6 +125,16 @@
                 "type": "integer",
                 "minimum": 0,
                 "default": 2
+              },
+              "maxBilibiliPerWake": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 3
+              },
+              "maxBilibiliPerDay": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 6
               },
               "minNotifyIntervalMs": {
                 "type": "integer",

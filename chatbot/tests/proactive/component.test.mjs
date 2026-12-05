@@ -9,7 +9,7 @@ import {createProactiveComponent} from '../../plugins/kurumi-host-control/proact
 import {ownerPolicy,context as ownerContext} from '../access-control/fixtures.mjs';
 const owner='100001',scope='qq:user:'+owner,key='agent:main:kurumi-qq:direct:'+owner,hour=3600000;
 const instant=(clock,date='2026-12-06')=>Date.parse(`${date}T${clock}:00+08:00`);
-function fixture(t,{noModelSettings=false}={}) {
+function fixture(t,{noModelSettings=false,adapterOverrides={},retryDelays,abortOnAdmissionRelease=false}={}) {
   const root=fs.mkdtempSync(os.tmpdir()+'/kurumi-proactive-component-'),settings={...JSON.parse(fs.readFileSync(new URL('../../../config/proactive.example.json',import.meta.url))),enabled:true,notifyEnabled:true,publicSearch:false};
   if(noModelSettings){delete settings.model;delete settings.fallbackModels;delete settings.timeoutMs;}
   const cfg={channels:{'kurumi-qq':{ownerId:owner,accessControl:ownerPolicy(owner)}},agents:{defaults:{model:'cortex-high/default'},entries:{main:{workspace:root,model:'cortex-high/foreground',tools:{alsoAllow:['kurumi_proactive']}}}},
@@ -18,13 +18,17 @@ function fixture(t,{noModelSettings=false}={}) {
   let runModel=async()=>({payloads:[{text:'{"kind":"silent"}'}],meta:{agentMeta:{usage:{total:20}}}});
   const api={config:cfg,pluginConfig:{proactive:settings},runtime:{agent:{
     resolveAgentWorkspaceDir:()=>root,resolveAgentDir:()=>root,runEmbeddedAgent:async request=>{calls.push(request);return runModel(request);},
-    session:{resolveStorePath:()=>root+'/unused-sessions.json',runWithWorkAdmission:async(options,work)=>work(options.signal),
+    session:{resolveStorePath:()=>root+'/unused-sessions.json',async runWithWorkAdmission(options,work){
+      if(!abortOnAdmissionRelease)return work(options.signal);
+      const released=new AbortController(),signal=options.signal?AbortSignal.any([options.signal,released.signal]):released.signal;
+      try{return await work(signal);}finally{released.abort();}
+    },
       upsertSessionEntry:async({sessionKey,entry})=>entries.set(sessionKey,entry),getSessionEntryAsync:async({sessionKey})=>entries.get(sessionKey)}}},
     on(name,callback){if(!hooks.has(name))hooks.set(name,[]);hooks.get(name).push(callback);},registerService:s=>service=s,registerTool:f=>toolFactory=f,
     registerGatewayMethod(name,handler){rpc.set(name,handler);}};
   const adapters={memory:()=>({revision:1,generation:0,facts:[],recentSummaries:[],topicImpressions:[]}),recentMainTurns:()=>[{role:'user',text:'synthetic continuation',at:now}],
-    query:async()=>({}),send:async()=>{throw Error('no sends expected');}};
-  const provider=createProactiveComponent({stateRoot:root,getConfig:()=>cfg,adapters,now:()=>now,emit:(...args)=>traces.push(args)}).register(api);
+    query:async()=>({}),send:async()=>{throw Error('no sends expected');},...adapterOverrides};
+  const provider=createProactiveComponent({stateRoot:root,getConfig:()=>cfg,adapters,writeBackRetryDelaysMs:retryDelays,now:()=>now,emit:(...args)=>traces.push(args)}).register(api);
   const clock={version:1,now:()=>now,signal:new AbortController().signal,schedule(job){jobs.push(job);return {async stop(){}};}};
   service.start({scheduler:clock});db=new DatabaseSync(root+'/state/proactive/proactive.sqlite',{readOnly:true});
   t.after(async()=>{await service.stop();db.close();fs.rmSync(root,{recursive:true,force:true});});
@@ -106,4 +110,31 @@ test('owner can pause, inspect control and resume even if the memory reader beco
   assert.equal((await f.tool({action:'pause',until:'morning'})).paused,1);
   assert.equal((await f.tool({action:'status'})).control.paused,1);
   assert.equal((await f.tool({action:'resume'})).paused,0);assert.equal(f.control().paused_until,null);
+});
+test('component wires Bilibili params and write-back ports; releasing host admissions preserves background retries',async t=>{
+  let sends=0,injections=0;const queries=[],finished=Promise.withResolvers();
+  const f=fixture(t,{retryDelays:[10,20,30],abortOnAdmissionRelease:true,adapterOverrides:{
+    query:async(kind,{params,verify})=>{verify();queries.push({kind,params});return {status:'read',video:{id:params.videoId},evidence:[]};},
+    send:async request=>{request.assertCurrent();sends++;return {status:'sent',messageId:'synthetic-qq'};},
+    injectMainSession:async request=>{
+      request.signal.throwIfAborted();injections++;assert.equal(request.sessionKey,key);
+      assert.equal(request.sourceCard.bvid,'BV0000000001');
+      if(injections===1)throw Error('synthetic busy');finished.resolve();return {ok:true};
+    },fallbackRecordBroadcast:()=>assert.fail('successful retry should not fall back'),
+  }});
+  f.model(async request=>{
+    const context={agentId:'main',sessionKey:request.sessionKey,sessionId:request.sessionId,runId:request.runId,abortSignal:request.abortSignal,assertInvocationCurrent(){}};
+    const result=await f.tool({action:'query',kind:'bilibili',params:{mode:'read',videoId:'BV0000000001'}},context);
+    assert.equal(result.remainingThisWake,2);
+    assert.equal((await f.tool({action:'notify',reason:'topic_impression_match',text:'合成分享',sourceCard:{title:'合成',bvid:'BV0000000001',url:'https://www.bilibili.com/video/BV0000000001/'}},context)).status,'delivered');
+    return {payloads:[{text:'{"kind":"done"}'}]};
+  });
+  const result=(await f.gateway({eventKey:'ports',force:true}))[1];assert.equal(result.status,'completed');
+  await finished.promise;
+  // The trace is emitted in the same microtask chain after the adapter resolves.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sends,1);assert.equal(injections,2);assert.deepEqual(queries,[{kind:'bilibili',params:{mode:'read',videoId:'BV0000000001'}}]);
+  assert.equal(f.db.prepare('SELECT writeback_status FROM wake_message').get().writeback_status,'injected');
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM wake_bilibili_seen').get().n,1);
+  assert(f.traces.some(([kind,data])=>kind==='proactive.writeback'&&data.status==='injected'));
 });

@@ -6,7 +6,7 @@
   "model": "cortex/gpt-6.1-sol",
   "fallbackModels": ["deepseek/deepseek-flash"],
   "notifyEnabled": false,
-  "reads": ["weather", "planning", "reminders", "reminder_list", "logs"],
+  "reads": ["weather", "planning", "reminders", "reminder_list", "logs", "bilibili"],
   "publicSearch": true,
   "night": {
     "startMinute": 60,
@@ -19,6 +19,8 @@
     "fallbackSilenceMs": 28800000,
     "maxWakesPerDay": 4,
     "maxNotifiesPerDay": 2,
+    "maxBilibiliPerWake": 3,
+    "maxBilibiliPerDay": 6,
     "minNotifyIntervalMs": 14400000,
     "broadcastBufferMinutes": 60,
     "broadcastSlots": ["12:00", "18:00", "00:00"],

@@ -13,17 +13,44 @@ import {messageText} from '../../../packages/session-records/index.js';
 import {RecordApplication} from '../../kurumi-memory/system/application.js';
 import {eventError} from '../../../packages/log-query/log-query-views.mjs';
 import {redactText} from '../../../packages/observability/index.js';
-import {sendSegments} from '../../../packages/qq-delivery/index.js';
-import {error} from '../../../packages/proactive-core/policy.js';
+import {sendSegments,recordHostBroadcast} from '../../../packages/qq-delivery/index.js';
+import {error,validateBilibiliParams,validateSourceCard} from '../../../packages/proactive-core/policy.js';
+import {createBilibiliConnector} from '../../kurumi-media/bilibili.js';
+import {createMediaService} from '../../kurumi-media/service.js';
 
-const reads={weather:'weather.read',planning:'planning.read',reminders:'reminders.read',reminder_list:'reminder-list.read',logs:'logs.read'};
+const reads={weather:'weather.read',planning:'planning.read',reminders:'reminders.read',reminder_list:'reminder-list.read',logs:'logs.read',bilibili:'media.read'};
 export const capabilityCatalog=Object.freeze([
   {kind:'weather',description:'查询当前有效地点的真实天气和预警；不改地点或播报'},
   {kind:'planning',description:'查询已保存地点与行程；不新建或修改安排'},
   {kind:'reminders',description:'查询当前一次性提醒；不创建、变更或投递提醒'},
   {kind:'reminder_list',description:'查询网站共享待做事项；不修改事项或播报'},
   {kind:'logs',description:'只读最近24小时错误/警告计数及至多20条脱敏种类；不含私聊正文'},
+  {kind:'bilibili',description:'只读逛 B 站：discover 按首页/热门/关键词挑片，read 读单个视频标题、简介与字幕（不含互动、音频或识图，不写入长期记忆）'},
 ]);
+const cleanText=(value,max)=>typeof value==='string'?value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu,'').slice(0,max):'';
+export function formatProactiveInjectMessage(text,sourceCard) {
+  if(typeof text!=='string')throw error('invalid_wake_decision');
+  const card=validateSourceCard(sourceCard);
+  if(card===undefined)return text;
+  const fields=Object.entries(card).map(([key,value])=>`${cleanText(key,80).replace(/\s+/gu,' ')}: ${cleanText(String(value),800).replace(/\s+/gu,' ')}`);
+  return text+(fields.length?'\n\n[来源：'+fields.join('；').slice(0,800)+']':'');
+}
+function bilibiliResult(result,videoId) {
+  if(!['read','metadata_only','unavailable'].includes(result?.status))throw error('wake_bilibili_invalid_response');
+  const raw=result.video??{};
+  if(raw.id!==undefined&&raw.id!==videoId)throw error('wake_bilibili_invalid_response');
+  const video={id:videoId,title:cleanText(raw.title,200),author:cleanText(raw.author,100),
+    description:cleanText(raw.description,1000),url:'https://www.bilibili.com/video/'+videoId+'/'};
+  let budget=4000-video.title.length-video.author.length-video.description.length;
+  const evidence=[];
+  for(const item of (result.evidence??[]).slice(0,16)) {
+    if(item.kind!=='subtitle'||budget<=0)continue;
+    const text=cleanText(item.text,budget);if(!text.trim())continue;budget-=text.length;
+    evidence.push({kind:'subtitle',text,...(Number.isFinite(item.fromSeconds)?{fromSeconds:item.fromSeconds}:{}),
+      ...(Number.isFinite(item.toSeconds)?{toSeconds:item.toSeconds}:{})});
+  }
+  return {status:result.status==='read'&&!evidence.length?'metadata_only':result.status,video,evidence};
+}
 function readOnlyDatabase(file,read) {
   if(!fs.existsSync(file))return undefined;
   if(fs.realpathSync(file)!==path.resolve(file))throw error('wake_unsafe_read_path');
@@ -123,7 +150,8 @@ function readLogSummary(stateRoot,now) {
   });
   return {from,to:now,errors,warnings,entries,truncated};
 }
-export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now}) {
+export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now,mediaService,connectorFactory=createBilibiliConnector,
+  callGateway,recordBroadcast=recordHostBroadcast,env=process.env}) {
   const authorize=permission=>activeSubject(getConfig(),ownerId,permission);
   return {
     memory() {
@@ -137,8 +165,25 @@ export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now})
       authorize('memory.read');
       try{return readMainTurns(stateRoot,ownerId,limit);}catch{return [];}
     },
-    async query(kind,{signal,runId,verify}) {
+    async query(kind,{signal,runId,verify,params}) {
       if(!reads[kind])throw error('wake_query_not_allowed');authorize(reads[kind]);verify();
+      if(kind==='bilibili') {
+        const input=validateBilibiliParams(params),cfg=getConfig().plugins.entries['kurumi-media']?.config;
+        if(!mediaService&&(!cfg||cfg.enabled===false||!cfg.bilibili))throw error('wake_bilibili_unavailable');
+        const options=cfg?.bilibili??{};
+        const service=mediaService??createMediaService(connectorFactory({pythonPath:options.pythonPath,sessionPath:options.sessionPath,
+          account:options.account,allowWrites:false}));
+        signal?.throwIfAborted();verify();authorize('media.read');
+        const result=input.mode==='read'
+          ?await service.read('https://www.bilibili.com/video/'+input.videoId+'/',{signal,fallbacks:false})
+          :await service.discover({signal,source:input.source==='feed'?'recommendations':input.source,
+            ...(input.source==='search'?{keyword:input.keyword}:{})});
+        signal?.throwIfAborted();verify();authorize('media.read');
+        if(input.mode==='read')return bilibiliResult(result,input.videoId);
+        return {status:result.status==='listed'?'listed':'unavailable',source:input.source,items:(result.items??[]).slice(0,8)
+          .filter(item=>typeof item.id==='string'&&/^BV[0-9A-Za-z]{10}$/u.test(item.id))
+          .map(item=>({id:item.id,title:cleanText(item.title,200),author:cleanText(item.author,100),url:'https://www.bilibili.com/video/'+item.id+'/'}))};
+      }
       if(kind==='logs'){const result=readLogSummary(stateRoot,now());verify();return result;}
       if(kind==='planning')return readPlanning(stateRoot);
       if(kind==='reminders')return readActiveReminders(stateRoot);
@@ -154,6 +199,25 @@ export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now})
       const result=await readWeatherBrief({stateRoot,config:cfg,runId,signal});
       verify();
       return result;
+    },
+    async injectMainSession({sessionKey,text,sourceCard,signal}) {
+      if(sessionKey!=='agent:main:kurumi-qq:direct:'+ownerId)throw error('invalid_wake_route');
+      signal?.throwIfAborted();authorize('proactive.notify');
+      const cfg=getConfig(),file=path.join(stateRoot,'runtime-env.json');
+      let token=env.OPENCLAW_GATEWAY_TOKEN;
+      if(!token)try{token=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')).OPENCLAW_GATEWAY_TOKEN:undefined;}
+      catch{throw error('wake_writeback_gateway_unavailable');}
+      const port=Number(cfg.gateway?.port);
+      if(typeof token!=='string'||!token||!Number.isInteger(port)||port<1024||port>65535)throw error('wake_writeback_gateway_unavailable');
+      const call=callGateway??(await import('openclaw/plugin-sdk/gateway-runtime')).callGatewayFromCli;
+      signal?.throwIfAborted();authorize('proactive.notify');
+      return call('chat.inject',{config:cfg,url:'ws://127.0.0.1:'+port,token,timeout:'15000',json:true},
+        {sessionKey,message:formatProactiveInjectMessage(text,sourceCard),label:'kurumi-proactive'},
+        {signal,deviceIdentity:null,sharedStateMode:'read-only'});
+    },
+    fallbackRecordBroadcast({peer,id,messageId,text,sourceCard,sentAt}) {
+      if(peer!==ownerId)return false;
+      return recordBroadcast(getConfig(),{peer,id,kind:'proactive_fallback',messageId,text:formatProactiveInjectMessage(text,sourceCard),sentAt});
     },
     async send({route,key,text,signal,assertCurrent}) {
       authorize('proactive.notify');

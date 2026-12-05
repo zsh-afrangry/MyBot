@@ -9,7 +9,7 @@ async function abortable(start,signal) {
 }
 export function createWakeService({authority,runModel,sendText}) {
   return {
-    async wake({eventKey,timeoutMs=180000,triggerKind,signal}) {
+    async wake({eventKey,timeoutMs=180000,triggerKind,signal,writebackSignal=signal}) {
       signal?.throwIfAborted();
       const claim=authority.begin({eventKey,timeoutMs,triggerKind});
       if (claim.skip) return {status:'skipped',reason:claim.skip};
@@ -18,7 +18,7 @@ export function createWakeService({authority,runModel,sendText}) {
       const scopeSignal=AbortSignal.any([controller.signal,handle.signal,...(signal?[signal]:[])]);
       let sending=false;
       try {
-        const result=decision(await abortable(()=>runModel({runId:run.run_id,binding:structuredClone(run.binding),signal:scopeSignal}),scopeSignal));
+        const result=decision(await abortable(()=>runModel({runId:run.run_id,binding:structuredClone(run.binding),signal:scopeSignal,externalSignal:writebackSignal}),scopeSignal));
         authority.assertCurrent(handle);
         if (result.kind!=='notify') return {status:authority.complete(handle,result.kind==='done'?'completed':'silent').status,runId:run.run_id};
         const delivery=authority.prepareDelivery(handle,result.text);sending=true;

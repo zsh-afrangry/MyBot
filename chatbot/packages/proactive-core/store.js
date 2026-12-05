@@ -27,7 +27,11 @@ export class WakeStore {
       CREATE TABLE IF NOT EXISTS wake_message (
         message_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, call_id TEXT NOT NULL,
         text_hash TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT,
-        UNIQUE(run_id,call_id));`);
+        UNIQUE(run_id,call_id));
+      CREATE TABLE IF NOT EXISTS wake_bilibili_seen (
+        scope TEXT NOT NULL, video_id TEXT NOT NULL, day_key TEXT NOT NULL,
+        run_id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (scope,video_id));
+      CREATE INDEX IF NOT EXISTS wake_bilibili_day ON wake_bilibili_seen(scope,day_key);`);
     this.transaction(()=>{
       for (const [table,columns] of Object.entries({
         wake_control:{paused_until:'INTEGER'},
@@ -190,8 +194,29 @@ export class WakeStore {
       .run(reason,sourceCard===undefined?null:JSON.stringify(sourceCard),dayKey,key);
   }
   recordWritebackStatus(key,status) {
-    if(typeof status!=='string'||!/^[a-z_]{1,40}$/.test(status))throw error('invalid_writeback_status');
+    if(!['injected','fallback','failed'].includes(status))throw error('invalid_writeback_status');
     this.db.prepare('UPDATE wake_message SET writeback_status=? WHERE message_key=?').run(status,key);
+  }
+  isBilibiliSeen(scope,videoId) {
+    return !!this.db.prepare('SELECT 1 FROM wake_bilibili_seen WHERE scope=? AND video_id=?').get(scope,videoId);
+  }
+  bilibiliReadCountToday(scope,dayKey) {
+    return this.db.prepare('SELECT COUNT(*) AS n FROM wake_bilibili_seen WHERE scope=? AND day_key=?').get(scope,dayKey).n;
+  }
+  bilibiliReadCountForRun(scope,runId) {
+    return this.db.prepare('SELECT COUNT(*) AS n FROM wake_bilibili_seen WHERE scope=? AND run_id=?').get(scope,runId).n;
+  }
+  recordBilibiliSeen(scope,{videoId,dayKey,runId,seenAt}) {
+    if(typeof videoId!=='string'||!/^BV[0-9A-Za-z]{10}$/u.test(videoId)
+      ||typeof dayKey!=='string'||!/^\d{4}-\d{2}-\d{2}$/u.test(dayKey)
+      ||typeof runId!=='string'||!runId)throw error('invalid_wake_bilibili_params');
+    return this.db.prepare('INSERT OR IGNORE INTO wake_bilibili_seen(scope,video_id,day_key,run_id,seen_at) VALUES(?,?,?,?,?)')
+      .run(scope,videoId,dayKey,runId,time(seenAt)).changes===1;
+  }
+  recentBilibiliSeen(scope,limit=50) {
+    if(!Number.isSafeInteger(limit)||limit<0||limit>1000)throw error('invalid_wake_bilibili_params');
+    return this.db.prepare('SELECT video_id FROM wake_bilibili_seen WHERE scope=? ORDER BY seen_at DESC,rowid DESC LIMIT ?')
+      .all(scope,limit).map(row=>row.video_id);
   }
   restraintSnapshot(scope,now,policy) {
     time(now);const p=restraintPolicy(policy),paused=this.isPaused(scope,now),control=this.control(scope);
@@ -212,7 +237,7 @@ export class WakeStore {
       lastWakeAt:this.lastRunAt(scope),wokenForCurrentIdle:control.last_activity!=null && this.lastWakeForActivity(scope,control.last_activity)!=null};
   }
   messages(id) {
-    return this.db.prepare('SELECT message_key,status,receipt FROM wake_message WHERE run_id=? ORDER BY created,rowid').all(id)
+    return this.db.prepare('SELECT message_key,status,receipt,writeback_status FROM wake_message WHERE run_id=? ORDER BY created,rowid').all(id)
       .map(row=>({...row,receipt:row.receipt?JSON.parse(row.receipt):null}));
   }
 }

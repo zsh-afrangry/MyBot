@@ -187,7 +187,7 @@ test('owner replies within 2h mark delivered messages; pending response windows 
   store.invalidate(scope,{activityAt:now+2*hour});
   assert.equal(store.recentDeliveredMessages(scope,0)[0].replied_at,now+2*hour);
   const s=store.restraintSnapshot(scope,now+2*hour,policy);assert.equal(s.replyRate3d,1);assert.equal(s.effectiveMaxNotifiesToday,2);
-  store.recordWritebackStatus(key,'pending');assert.equal(store.recentDeliveredMessages(scope,0)[0].writeback_status,'pending');
+  store.recordWritebackStatus(key,'injected');assert.equal(store.recentDeliveredMessages(scope,0)[0].writeback_status,'injected');
   assert.equal(store.lastDeliveredMessageAt(scope),now);
 });
 

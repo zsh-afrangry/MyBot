@@ -1,12 +1,25 @@
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createWakeAuthority} from './authority.js';
 import {createWakeService} from './service.js';
 import {createSelfRecords} from './records.js';
-import {digest,error,decision,evaluateNotifyEligibility,shanghaiDateKey,validateNotifyReason,validateSourceCard} from './policy.js';
+import {digest,error,decision,evaluateNotifyEligibility,shanghaiDateKey,validateNotifyReason,validateSourceCard,validateBilibiliParams} from './policy.js';
+
+async function abortable(start,signal) {
+  signal.throwIfAborted();let cancel;
+  const aborted=new Promise((_,reject)=>{cancel=()=>reject(error('wake_aborted'));signal.addEventListener('abort',cancel,{once:true});});
+  try {return await Promise.race([Promise.resolve().then(()=>{signal.throwIfAborted();return start();}),aborted]);}
+  finally {signal.removeEventListener('abort',cancel);}
+}
 
 // Domain and host ports are supplied by the plugin composition root. All
 // mutations/sends recheck the live capability at the final effect boundary.
-export function createProactiveEngine({store,scope,authorize,getMemory,recent,getRecentMainTurns=()=>[],runHost,query,sendText,catalog,now=Date.now,emit=()=>{}}) {
+export function createProactiveEngine({store,scope,authorize,getMemory,recent,getRecentMainTurns=()=>[],runHost,query,sendText,catalog,
+  injectMainSession,fallbackBroadcast,writeBackRetryDelaysMs=[15_000,90_000,180_000],now=Date.now,emit=()=>{}}) {
+  if(!Array.isArray(writeBackRetryDelaysMs)||writeBackRetryDelaysMs.length>3
+    ||!Array.from(writeBackRetryDelaysMs).every(ms=>Number.isSafeInteger(ms)&&ms>=0)
+    ||writeBackRetryDelaysMs.reduce((sum,ms)=>sum+ms,0)>285_000)throw error('invalid_writeback_retry_delays');
+  const retryDelays=[...writeBackRetryDelaysMs],stopped=new AbortController();let bilibiliPending=Promise.resolve();
   const authority=createWakeAuthority({store,authorize,now}),records=createSelfRecords({store,scope,now}),runs=new Map(),pending=new Set();
   const track=work=>{pending.add(work);work.then(()=>pending.delete(work),()=>pending.delete(work));return work;};
   store.db.exec(`CREATE TABLE IF NOT EXISTS wake_source (
@@ -21,8 +34,81 @@ export function createProactiveEngine({store,scope,authorize,getMemory,recent,ge
     return sourceId;
   };
   const trace=(kind,data,runId)=>{try{emit(kind,data,runId);}catch{}};
+  const bilibiliRemaining=run=>({
+    remainingToday:Math.max(0,run.binding.restraint.maxBilibiliPerDay-store.bilibiliReadCountToday(scope,shanghaiDateKey(now()))),
+    remainingThisWake:Math.max(0,run.binding.restraint.maxBilibiliPerWake-store.bilibiliReadCountForRun(scope,run.run_id)),
+  });
+  async function queryBilibili(state,run,verify,params) {
+    verify();
+    const meta=params.mode==='read'?{mode:'read',videoId:params.videoId}:{mode:'discover',source:params.source};
+    const log=status=>trace('proactive.bilibili',{...meta,status,...bilibiliRemaining(run)},run.run_id);
+    if(params.mode==='read') {
+      const remaining=bilibiliRemaining(run),reason=store.isBilibiliSeen(scope,params.videoId)?'already_seen'
+        :remaining.remainingThisWake===0?'wake_bilibili_limit':remaining.remainingToday===0?'daily_bilibili_limit':null;
+      if(reason){log(reason);return {status:'skipped',reason,videoId:params.videoId};}
+    }
+    try {
+      const result=await query('bilibili',{runId:run.run_id,signal:state.signal,verify,params});verify();
+      if(params.mode==='discover') {
+        const seen=new Set(store.recentBilibiliSeen(scope));let filteredSeenCount=0;
+        const items=(result.items??[]).filter(item=>{
+          const id=item.id??item.video_id??item.bvid;
+          if(seen.has(id)||store.isBilibiliSeen(scope,id)){filteredSeenCount++;return false;}return true;
+        });
+        log(result.status==='unavailable'?'unavailable':'discovered');
+        return {items,filteredSeenCount,...bilibiliRemaining(run)};
+      }
+      let sourceId;
+      if(['read','metadata_only'].includes(result.status)) {
+        const at=now();
+        store.recordBilibiliSeen(scope,{videoId:params.videoId,dayKey:shanghaiDateKey(at),runId:run.run_id,seenAt:at});
+        sourceId=source(state,'query',randomUUID(),{kind:'bilibili',result});
+      }
+      log(['read','metadata_only'].includes(result.status)?result.status:'unavailable');
+      return {...(sourceId?{sourceId}:{}),asOf:now(),data:result,...bilibiliRemaining(run)};
+    } catch(e) {log('failed');throw e;}
+  }
+  async function writeback({delivery,receipt,text,sourceCard,state}) {
+    if(!injectMainSession&&!fallbackBroadcast)return;
+    const peer=delivery.route.to.slice('user:'.length),started=performance.now(),sentAt=now();let attempts=0;
+    const signal=AbortSignal.any([stopped.signal,state.writebackSignal,AbortSignal.timeout(300_000)]);
+    const finish=status=>{
+      store.recordWritebackStatus(delivery.key,status);
+      trace('proactive.writeback',{key:delivery.key,status,attempts},state.runId);
+    };
+    const fallback=async()=>{
+      let ok=false;
+      try {ok=await fallbackBroadcast?.({peer,id:delivery.key,messageId:receipt.messageId,text,sourceCard,sentAt})===true;}catch{}
+      finish(ok?'fallback':'failed');
+    };
+    const inject=async()=>{
+      signal.throwIfAborted();attempts++;
+      const attemptSignal=AbortSignal.any([signal,AbortSignal.timeout(15_000)]);
+      const result=await abortable(()=>injectMainSession({sessionKey:'agent:main:kurumi-qq:direct:'+peer,
+        text,sourceCard,messageId:receipt.messageId,key:delivery.key,signal:attemptSignal}),attemptSignal);
+      if(result===false||result?.ok===false)throw error('wake_writeback_failed');
+    };
+    if(!injectMainSession)return fallback();
+    try {await inject();finish('injected');return;}catch{}
+    track((async()=>{
+      let target=0;
+      // Schedule against the original start so slow RPCs cannot extend the
+      // three retries beyond five minutes. Each RPC is bounded to 15 seconds.
+      for(const ms of retryDelays) {
+        target+=ms;
+        try {
+          await delay(Math.max(0,target-(performance.now()-started)),undefined,{signal});
+          await inject();finish('injected');return;
+        } catch {if(signal.aborted)break;}
+      }
+      await fallback();
+    })());
+  }
   const service=createWakeService({authority,sendText,runModel:request=>track((async()=>{
-    const state={runId:request.runId,sources:new Set(),observed:[],signal:request.signal};runs.set(request.runId,state);
+    const writebackController=new AbortController(),cancelWriteback=()=>writebackController.abort();let completed=false;
+    request.signal.addEventListener('abort',cancelWriteback,{once:true});
+    const writebackSignal=AbortSignal.any([writebackController.signal,...(request.externalSignal?[request.externalSignal]:[])]);
+    const state={runId:request.runId,sources:new Set(),observed:[],signal:request.signal,writebackSignal};runs.set(request.runId,state);
     try {
       const memory=getMemory(),chat=recent.read(memory.generation),own=records.list(memory.generation);
       const facts=memory.facts.map(row=>({...row,sourceId:source(state,'memory',row.id+':'+digest(row.text).slice(0,16),row)}));
@@ -49,8 +135,14 @@ export function createProactiveEngine({store,scope,authorize,getMemory,recent,ge
       trace('proactive.model',{durationMs:now()-started,usage:result.usage??null},request.runId);
       // Text is internal control only. It is never forwarded as a chat message.
       if(!result.decision||!['silent','done'].includes(result.decision.kind)||Object.keys(result.decision).length!==1)throw error('invalid_wake_decision');
-      return {kind:store.messages(request.runId).length?'done':'silent'};
-    } finally {runs.delete(request.runId);}
+      completed=true;return {kind:store.messages(request.runId).length?'done':'silent'};
+    } finally {
+      // Normal wake completion releases its model lease; delivered-message
+      // reconciliation keeps running. A genuine in-flight abort cancels it.
+      request.signal.removeEventListener('abort',cancelWriteback);
+      if(!completed)writebackController.abort();
+      runs.delete(request.runId);
+    }
   })())});
   const engine={
     authority,records,
@@ -73,13 +165,21 @@ export function createProactiveEngine({store,scope,authorize,getMemory,recent,ge
       const handle=authority.resolve(ctx),run=authority.assertCurrent(handle,ctx),state=runs.get(run.run_id);
       if(!state)throw error('untrusted_wake_context');
       const verify=()=>{state.signal.throwIfAborted();authority.assertCurrent(handle,ctx);};verify();
-      if (!args||Object.keys(args).some(k=>!['action','kind','record','id','expectedVersion','text','reason','sourceCard'].includes(k)))throw error('invalid_wake_action');
+      if (!args||Object.keys(args).some(k=>!['action','kind','params','record','id','expectedVersion','text','reason','sourceCard'].includes(k)))throw error('invalid_wake_action');
       if(args.action==='sources') {
         if(Object.keys(args).length!==1)throw error('invalid_wake_action');
         return {sources:structuredClone(state.observed)};
       }
       if(args.action==='query') {
-        if(Object.keys(args).some(k=>!['action','kind'].includes(k))||!catalog.some(c=>c.kind===args.kind&&c.available))throw error('wake_query_not_allowed');
+        if(Object.keys(args).some(k=>!(args.kind==='bilibili'?['action','kind','params']:['action','kind']).includes(k))
+          ||!catalog.some(c=>c.kind===args.kind&&c.available))throw error('wake_query_not_allowed');
+        if(args.kind==='bilibili') {
+          const params=validateBilibiliParams(args.params);
+          // Serialize reads before checking the persisted budget, including
+          // simultaneous tool calls for the same video or the final quota slot.
+          const work=bilibiliPending.then(()=>queryBilibili(state,run,verify,params));
+          bilibiliPending=work.catch(()=>{});return work;
+        }
         let result;
         try{result=await query(args.kind,{runId:run.run_id,signal:state.signal,verify});verify();}
         catch(e){trace('proactive.query',{kind:args.kind,status:'failed',code:/^[a-z_]{1,60}$/.test(e.code??'')?e.code:'wake_query_failed'},run.run_id);throw e;}
@@ -122,8 +222,9 @@ export function createProactiveEngine({store,scope,authorize,getMemory,recent,ge
         if(delivery.duplicate)return {status:delivery.status,duplicate:true};
         store.recordMessageMetadata(delivery.key,{reason,sourceCard,dayKey:shanghaiDateKey(now())});
         const deliveryTrace=row=>trace('proactive.delivery',{key:delivery.key,status:row.status,reason,hasSourceCard:sourceCard!==undefined},run.run_id);
+        let receipt,row;
         try {
-          const receipt=await sendText({...delivery,text,signal:state.signal,assertCurrent:()=>{
+          receipt=await sendText({...delivery,text,signal:state.signal,assertCurrent:()=>{
             verify();
             const at=now(),snapshot=store.restraintSnapshot(scope,at,run.binding.restraint);
             const reservation=store.db.prepare('SELECT day_key,status FROM wake_message WHERE message_key=?').get(delivery.key);
@@ -133,22 +234,23 @@ export function createProactiveEngine({store,scope,authorize,getMemory,recent,ge
             delivery.assertCurrent();
             store.recordMessageMetadata(delivery.key,{reason,sourceCard,dayKey:shanghaiDateKey(at)});
           }});
-          const row=delivery.recordReceipt(receipt);
-          // Late platform facts survive reset/release; stale text must not
-          // repopulate a cleared or newer short-lived context.
-          if(row.status==='delivered')try{verify();recent.sent(delivery.key,text);}catch{}
-          deliveryTrace(row);
-          return {status:row.status,receipt:receipt?.status==='sent'?{messageId:receipt.messageId}:null};
+          row=delivery.recordReceipt(receipt);
         } catch {
-          const row=delivery.recordReceipt({status:'unknown'});
-          deliveryTrace(row);
-          return {status:row.status};
+          row=delivery.recordReceipt({status:'unknown'});
         }
+        // Delivery facts are final before write-back. Reconciliation errors
+        // never enter the send catch path or grant another QQ transmission.
+        if(row.status==='delivered') {
+          try{verify();recent.sent(delivery.key,text);}catch{}
+          try{await writeback({delivery,receipt,text,sourceCard,state});}catch{}
+        }
+        deliveryTrace(row);
+        return {status:row.status,receipt:receipt?.status==='sent'?{messageId:receipt.messageId}:null};
       }
       throw error('wake_action_not_allowed');
     },
-    stop(){authority.invalidate(scope);},
+    stop(){stopped.abort();authority.invalidate(scope);},
     status(){store.isPaused(scope,now());return {control:store.control(scope),active:authority.activeCount()};},
   };
-  return {...engine,execute:(...args)=>track(engine.execute(...args)),drain:()=>Promise.allSettled([...pending])};
+  return {...engine,execute:(...args)=>track(engine.execute(...args)),async drain(){while(pending.size)await Promise.allSettled([...pending]);}};
 }
