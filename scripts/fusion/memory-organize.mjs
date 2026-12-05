@@ -178,7 +178,9 @@ function initializeSnapshot(workspace, ownerId, backupRoot) {
 
 function configuredModel(config, prodRoot, options) {
   const envFile = path.join(prodRoot, '.env'); noSymlinks(envFile);
-  const env = {...process.env, ...(fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {})};
+  const runtimeEnvFile = path.join(prodRoot, 'runtime-env.json'); noSymlinks(runtimeEnvFile);
+  const runtimeEnv = fs.existsSync(runtimeEnvFile) ? JSON.parse(fs.readFileSync(runtimeEnvFile, 'utf8')) : {};
+  const env = {...process.env, ...runtimeEnv, ...(fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {})};
   const expand = value => typeof value === 'string' ? value.replace(/\$\{([A-Z_][A-Z0-9_]*)\}/gu, (_, key) => env[key] ?? '') : '';
   const providers = config.models?.providers ?? {};
   let providerName = options.provider, modelId = options.model;
