@@ -211,14 +211,16 @@ function configuredModel(config, prodRoot, options) {
   if (!['https:', 'http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw fail('memory_organizer_invalid_endpoint');
   const basePath = endpoint.pathname.replace(/\/+$/u, '');
   endpoint.pathname = basePath.endsWith('/chat/completions') ? basePath : basePath + '/chat/completions';
-  return {endpoint: endpoint.href, key, modelId};
+  const entry = models.find(model => model.id === modelId);
+  const maxTokens = Number.isInteger(entry?.maxTokens) && entry.maxTokens >= 8192 ? Math.min(entry.maxTokens, 16384) : 8192;
+  return {endpoint: endpoint.href, key, modelId, maxTokens};
 }
 
 function modelSummarizer(model, fetchImpl) {
   return async ({systemPrompt, ...data}) => {
     const response = await fetchImpl(model.endpoint, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180000),
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + model.key},
-      body: JSON.stringify({model: model.modelId, stream: false, temperature: 0.2, max_tokens: 8192,
+      body: JSON.stringify({model: model.modelId, stream: false, temperature: 0.2, max_tokens: model.maxTokens ?? 8192,
         response_format: {type: 'json_object'}, messages: [{role: 'system', content: systemPrompt}, {role: 'user', content: JSON.stringify(data)}]})});
     // Never include an HTTP body, model reply or transport exception in output.
     if (!response.ok) throw fail('memory_organizer_model_http_failed');
