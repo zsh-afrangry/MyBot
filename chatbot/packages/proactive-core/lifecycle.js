@@ -2,13 +2,13 @@
 // production paths or tool grants. See document 25's foreground lifecycle contract.
 import {error,time} from './policy.js';
 
-export function createWakeLifecycle({authority,ownerId,activityMaxAgeMs,now=Date.now}) {
+export function createWakeLifecycle({authority,ownerId,activityMaxAgeMs,ignoredWindowMs,now=Date.now}) {
   if (typeof ownerId!=='string' || !/^[0-9]{5,12}$/.test(ownerId)
     || !Number.isSafeInteger(activityMaxAgeMs) || activityMaxAgeMs<1
     || typeof authority?.invalidate!=='function') throw error('invalid_wake_lifecycle');
   const scope='qq:user:'+ownerId,sessionKey='agent:main:kurumi-qq:direct:'+ownerId;
   function invalidate(activityAt) {
-    try {return authority.invalidate(scope,activityAt===undefined?{}:{activityAt});}
+    try {return authority.invalidate(scope,activityAt===undefined?{}:{activityAt,...(ignoredWindowMs===undefined?{}:{ignoredWindowMs})});}
     catch (e) {
       // A later-arriving older message must still preempt without rewinding the
       // newest trusted activity. No other storage failure is silently ignored.

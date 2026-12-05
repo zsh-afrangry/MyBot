@@ -2,7 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {error,time} from './policy.js';
+import {error,time,shanghaiDateKey,restraintPolicy,validateNotifyReason,validateSourceCard,DEFAULT_RESTRAINT_POLICY} from './policy.js';
+
+// Running leases reserve a wake; model-start evidence keeps failed/cancelled
+// model work in the cost cap without charging failures before model admission.
+const countedRun="(status IN ('running','sending','silent','completed','delivered','unknown') OR model_started_at IS NOT NULL OR usage_tokens>0)";
 
 export class WakeStore {
   constructor(file) {
@@ -24,6 +28,18 @@ export class WakeStore {
         message_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, call_id TEXT NOT NULL,
         text_hash TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT,
         UNIQUE(run_id,call_id));`);
+    this.transaction(()=>{
+      for (const [table,columns] of Object.entries({
+        wake_control:{paused_until:'INTEGER'},
+        wake_run:{usage_tokens:'INTEGER NOT NULL DEFAULT 0',trigger_kind:'TEXT',day_key:'TEXT',model_started_at:'INTEGER'},
+        wake_message:{reason:'TEXT',source_card:'TEXT',replied_at:'INTEGER',day_key:'TEXT',writeback_status:'TEXT'},
+      })) {
+        const present=new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map(row=>row.name));
+        for(const [column,type] of Object.entries(columns))if(!present.has(column))this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }
+      for(const table of ['wake_run','wake_message'])this.db.exec(`UPDATE ${table} SET day_key=strftime('%Y-%m-%d',created/1000,'unixepoch','+8 hours') WHERE day_key IS NULL`);
+      this.db.exec('CREATE INDEX IF NOT EXISTS wake_day ON wake_run(scope,day_key); CREATE INDEX IF NOT EXISTS wake_message_day ON wake_message(day_key,status);');
+    });
   }
   close() {this.db.close();}
   transaction(fn) {
@@ -34,6 +50,13 @@ export class WakeStore {
   control(scope) {
     this.db.prepare('INSERT OR IGNORE INTO wake_control(scope) VALUES(?)').run(scope);
     return this.db.prepare('SELECT * FROM wake_control WHERE scope=?').get(scope);
+  }
+  isPaused(scope,now=Date.now()) {
+    time(now);const control=this.control(scope);
+    if (!control.paused) return false;
+    if (control.paused_until==null || now<control.paused_until) return true;
+    this.db.prepare('UPDATE wake_control SET paused=0,paused_until=NULL WHERE scope=? AND paused=1 AND paused_until<=?').run(scope,now);
+    return false;
   }
   get(id) {
     const row=this.db.prepare('SELECT * FROM wake_run WHERE run_id=?').get(id);
@@ -47,16 +70,17 @@ export class WakeStore {
     return this.db.prepare(`UPDATE wake_run SET status=CASE WHEN status='sending' THEN 'unknown' ELSE 'interrupted' END,
       reason='lease_expired' WHERE status IN ('running','sending') AND expires<=?`).run(now).changes;
   }
-  claim({runId,eventKey,binding,now,expires}) {
+  claim({runId,eventKey,binding,now,expires,triggerKind}) {
     time(now);time(expires);
     if (expires<=now || typeof eventKey!=='string' || !eventKey || eventKey.length>180) throw error('invalid_wake_event');
     return this.transaction(() => {
-      const scope=binding.subjectKey, control=this.control(scope);this.recover(now);
-      if (control.paused) return {skip:'paused'};
+      const scope=binding.subjectKey;this.recover(now);
+      if (this.isPaused(scope,now)) return {skip:'paused'};
+      const control=this.control(scope);
       if (this.db.prepare('SELECT 1 FROM wake_run WHERE scope=? AND event_key=?').get(scope,eventKey)) return {skip:'duplicate'};
       if (this.db.prepare("SELECT 1 FROM wake_run WHERE scope=? AND status IN ('running','sending')").get(scope)) return {skip:'busy'};
-      this.db.prepare('INSERT INTO wake_run(run_id,scope,event_key,epoch,created,expires,status,binding) VALUES(?,?,?,?,?,?,?,?)')
-        .run(runId,scope,eventKey,control.epoch,now,expires,'running',JSON.stringify(binding));
+      this.db.prepare('INSERT INTO wake_run(run_id,scope,event_key,epoch,created,expires,status,binding,trigger_kind,day_key) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(runId,scope,eventKey,control.epoch,now,expires,'running',JSON.stringify(binding),triggerKind??null,shanghaiDateKey(now));
       return {run:this.get(runId)};
     });
   }
@@ -65,17 +89,22 @@ export class WakeStore {
     const run=this.get(id);
     if (!run || !statuses.includes(run.status) || now<run.created || now>=run.expires) throw error('wake_not_current');
     const control=this.control(run.scope);
-    if (control.paused || control.epoch!==run.epoch) throw error('wake_not_current');
+    if (this.isPaused(run.scope,now) || control.epoch!==run.epoch) throw error('wake_not_current');
     return run;
   }
-  invalidate(scope,{paused,activityAt}={}) {
+  invalidate(scope,{paused,pausedUntil,activityAt,ignoredWindowMs=DEFAULT_RESTRAINT_POLICY.ignoredWindowMs}={}) {
     if (paused!==undefined && typeof paused!=='boolean') throw error('invalid_pause');
+    if (pausedUntil!=null) {time(pausedUntil);if(paused!==true)throw error('invalid_pause');}
+    if (!Number.isSafeInteger(ignoredWindowMs)||ignoredWindowMs<1)throw error('invalid_restraint_policy');
     if (activityAt!==undefined) time(activityAt);
     return this.transaction(() => {
       const current=this.control(scope);
       if (activityAt!==undefined && current.last_activity!==null && activityAt<current.last_activity) throw error('activity_clock_reversed');
-      this.db.prepare('UPDATE wake_control SET epoch=epoch+1,paused=?,last_activity=? WHERE scope=?')
-        .run(paused===undefined?current.paused:Number(paused),activityAt??current.last_activity,scope);
+      this.db.prepare('UPDATE wake_control SET epoch=epoch+1,paused=?,paused_until=?,last_activity=? WHERE scope=?')
+        .run(paused===undefined?current.paused:Number(paused),paused===undefined?current.paused_until:paused?pausedUntil??null:null,activityAt??current.last_activity,scope);
+      if(activityAt!==undefined)this.db.prepare(`UPDATE wake_message SET replied_at=? WHERE status='delivered' AND replied_at IS NULL
+        AND created BETWEEN ? AND ? AND run_id IN (SELECT run_id FROM wake_run WHERE scope=?)`)
+        .run(activityAt,activityAt-ignoredWindowMs,activityAt,scope);
       this.db.prepare("UPDATE wake_run SET status='cancelled',reason='scope_invalidated' WHERE scope=? AND status='running'").run(scope);
       return this.control(scope);
     });
@@ -109,7 +138,8 @@ export class WakeStore {
         return {...prior,duplicate:true};
       }
       const key='proactive:'+id+':'+callId;
-      this.db.prepare('INSERT INTO wake_message VALUES(?,?,?,?,?,?,NULL)').run(key,id,callId,textHash,now,'sending');
+      this.db.prepare('INSERT INTO wake_message(message_key,run_id,call_id,text_hash,created,status,day_key) VALUES(?,?,?,?,?,?,?)')
+        .run(key,id,callId,textHash,now,'sending',shanghaiDateKey(now));
       return this.db.prepare('SELECT * FROM wake_message WHERE message_key=?').get(key);
     });
   }
@@ -117,7 +147,69 @@ export class WakeStore {
     const sent=value?.status==='sent'&&typeof value.messageId==='string'&&value.messageId.length>0&&value.messageId.length<=160;
     this.db.prepare("UPDATE wake_message SET status=?,receipt=? WHERE message_key=? AND status IN ('sending','unknown')")
       .run(sent?'delivered':'unknown',JSON.stringify(sent?{status:'sent',messageId:value.messageId}:{status:'unknown'}),key);
+    const row=this.db.prepare('SELECT * FROM wake_message WHERE message_key=?').get(key);
+    if (row?.status==='delivered' && row.replied_at==null) {
+      const run=this.get(row.run_id),at=this.control(run.scope).last_activity,window=run.binding.restraint?.ignoredWindowMs??DEFAULT_RESTRAINT_POLICY.ignoredWindowMs;
+      if(at!=null && at>=row.created && at-row.created<=window)this.db.prepare('UPDATE wake_message SET replied_at=? WHERE message_key=? AND replied_at IS NULL').run(at,key);
+    }
     return this.db.prepare('SELECT * FROM wake_message WHERE message_key=?').get(key);
+  }
+  recordModelStarted(runId,now) {
+    this.db.prepare('UPDATE wake_run SET model_started_at=COALESCE(model_started_at,?) WHERE run_id=?').run(time(now),runId);
+  }
+  recordUsage(runId,totalTokens) {
+    time(totalTokens);
+    this.db.prepare('UPDATE wake_run SET usage_tokens=MAX(usage_tokens,?) WHERE run_id=?').run(totalTokens,runId);
+  }
+  dailyStats(scope,dayKey) {
+    const runs=this.db.prepare(`SELECT COALESCE(SUM(CASE WHEN ${countedRun} THEN 1 ELSE 0 END),0) AS wakes,
+      COALESCE(SUM(usage_tokens),0) AS tokens FROM wake_run WHERE scope=? AND day_key=?`).get(scope,dayKey);
+    const {notifies}=this.db.prepare(`SELECT COUNT(*) AS notifies FROM wake_message m JOIN wake_run r ON r.run_id=m.run_id
+      WHERE r.scope=? AND m.day_key=? AND m.status IN ('sending','delivered','unknown')`).get(scope,dayKey);
+    return {...runs,notifies};
+  }
+  lastWakeForActivity(scope,lastActivityAt) {
+    return this.db.prepare(`SELECT MAX(created) AS at FROM wake_run WHERE scope=? AND created>? AND trigger_kind='idle' AND ${countedRun}`)
+      .get(scope,time(lastActivityAt)).at??null;
+  }
+  lastRunAt(scope) {
+    return this.db.prepare("SELECT MAX(created) AS at FROM wake_run WHERE scope=? AND status IN ('completed','silent','delivered')").get(scope).at??null;
+  }
+  lastDeliveredMessageAt(scope) {
+    return this.db.prepare("SELECT MAX(m.created) AS at FROM wake_message m JOIN wake_run r ON r.run_id=m.run_id WHERE r.scope=? AND m.status='delivered'").get(scope).at??null;
+  }
+  recentDeliveredMessages(scope,sinceMs) {
+    return this.db.prepare(`SELECT m.message_key,m.created,m.replied_at,m.reason,m.source_card,m.writeback_status FROM wake_message m
+      JOIN wake_run r ON r.run_id=m.run_id WHERE r.scope=? AND m.status='delivered' AND m.created>=? ORDER BY m.created DESC,m.rowid DESC`)
+      .all(scope,time(sinceMs));
+  }
+  recordMessageMetadata(key,{reason,sourceCard,dayKey}) {
+    reason=validateNotifyReason(reason);sourceCard=validateSourceCard(sourceCard);
+    if(typeof dayKey!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(dayKey))throw error('invalid_time');
+    this.db.prepare('UPDATE wake_message SET reason=?,source_card=?,day_key=? WHERE message_key=?')
+      .run(reason,sourceCard===undefined?null:JSON.stringify(sourceCard),dayKey,key);
+  }
+  recordWritebackStatus(key,status) {
+    if(typeof status!=='string'||!/^[a-z_]{1,40}$/.test(status))throw error('invalid_writeback_status');
+    this.db.prepare('UPDATE wake_message SET writeback_status=? WHERE message_key=?').run(status,key);
+  }
+  restraintSnapshot(scope,now,policy) {
+    time(now);const p=restraintPolicy(policy),paused=this.isPaused(scope,now),control=this.control(scope);
+    const stats=this.dailyStats(scope,shanghaiDateKey(now));
+    const messages=this.recentDeliveredMessages(scope,Math.max(0,Math.min(now-p.lowReplyRateWindowMs,control.last_activity??0))).filter(m=>m.created<=now);
+    const samples=messages.filter(m=>m.created>=now-p.lowReplyRateWindowMs);
+    const replied=samples.filter(m=>m.replied_at!=null && m.replied_at>=m.created && m.replied_at-m.created<=p.ignoredWindowMs).length;
+    const rate=samples.length?replied/samples.length:null;
+    let ignoredStreak=0;
+    // A pending two-hour response window is not yet an ignored message.
+    for(const m of messages) {
+      if(control.last_activity!=null && m.created<=control.last_activity || m.replied_at!=null)break;
+      if(now-m.created>=p.ignoredWindowMs)ignoredStreak++;
+    }
+    return {paused,pausedUntil:control.paused_until,wakesToday:stats.wakes,notifiesToday:stats.notifies,tokensToday:stats.tokens,
+      effectiveMaxNotifiesToday:samples.length>=p.lowReplyRateMinSamples && rate<p.lowReplyRateThreshold?Math.floor(p.maxNotifiesPerDay/2):p.maxNotifiesPerDay,
+      ignoredStreak,replyRate3d:rate,replySamples3d:samples.length,lastDeliveredAt:this.lastDeliveredMessageAt(scope),lastActivityAt:control.last_activity,
+      lastWakeAt:this.lastRunAt(scope),wokenForCurrentIdle:control.last_activity!=null && this.lastWakeForActivity(scope,control.last_activity)!=null};
   }
   messages(id) {
     return this.db.prepare('SELECT message_key,status,receipt FROM wake_message WHERE run_id=? ORDER BY created,rowid').all(id)

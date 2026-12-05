@@ -18,10 +18,11 @@ export function createWakeAuthority({store,authorize,now=Date.now}) {
     return run;
   }
   return {
-    begin({eventKey,timeoutMs=60000}) {
-      if (!Number.isInteger(timeoutMs) || timeoutMs<1 || timeoutMs>120000) throw error('invalid_wake_timeout');
+    begin({eventKey,timeoutMs=180000,triggerKind}) {
+      if (!Number.isInteger(timeoutMs) || timeoutMs<1 || timeoutMs>300000) throw error('invalid_wake_timeout');
+      if (triggerKind!==undefined && !['idle','fallback','manual'].includes(triggerKind)) throw error('invalid_wake_trigger');
       const selected=trusted(),at=time(now()),runId=randomUUID();
-      const result=store.claim({runId,eventKey,binding:selected,now:at,expires:at+timeoutMs});
+      const result=store.claim({runId,eventKey,binding:selected,now:at,expires:at+timeoutMs,triggerKind});
       if (result.skip) return result;
       const controller=new AbortController(),handle=Object.freeze({runId,signal:controller.signal});
       active.set(runId,handle);controllers.set(runId,controller);

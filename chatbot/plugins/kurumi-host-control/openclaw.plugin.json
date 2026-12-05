@@ -32,7 +32,8 @@
           "timeoutMs": {
             "type": "integer",
             "minimum": 1000,
-            "maximum": 120000
+            "maximum": 300000,
+            "default": 180000
           },
           "notifyEnabled": {
             "type": "boolean"
@@ -46,7 +47,8 @@
                 "weather",
                 "planning",
                 "reminders",
-                "reminder_list"
+                "reminder_list",
+                "logs"
               ]
             }
           },
@@ -81,6 +83,105 @@
                 "minimum": 1
               }
             }
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+            "default": "cortex/gpt-6.1-sol"
+          },
+          "fallbackModels": {
+            "type": "array",
+            "maxItems": 8,
+            "uniqueItems": true,
+            "default": [
+              "deepseek/deepseek-flash"
+            ],
+            "items": {
+              "type": "string",
+              "pattern": "^(?![cC][oO][rR][tT][eE][xX]-[hH][iI][gG][hH]/)[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            }
+          },
+          "restraint": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "idleMinMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 7200000
+              },
+              "fallbackSilenceMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 28800000
+              },
+              "maxWakesPerDay": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 4
+              },
+              "maxNotifiesPerDay": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 2
+              },
+              "minNotifyIntervalMs": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 14400000
+              },
+              "broadcastBufferMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 720,
+                "default": 60
+              },
+              "broadcastSlots": {
+                "type": "array",
+                "maxItems": 24,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "default": [
+                  "12:00",
+                  "18:00",
+                  "00:00"
+                ]
+              },
+              "ignoredWindowMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 7200000
+              },
+              "maxIgnoredStreak": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 2
+              },
+              "lowReplyRateWindowMs": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 259200000
+              },
+              "lowReplyRateThreshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0.3
+              },
+              "lowReplyRateMinSamples": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 2
+              },
+              "dailyTokenBudget": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 8000000
+              }
+            }
           }
         },
         "allOf": [
@@ -96,7 +197,6 @@
               "required": [
                 "revision",
                 "intervalMs",
-                "timeoutMs",
                 "notifyEnabled",
                 "reads",
                 "publicSearch",

@@ -11,6 +11,75 @@ export const time = value => {
   return value;
 };
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
+const plainObject = value => object(value) && [Object.prototype,null].includes(Object.getPrototypeOf(value));
+export const NOTIFY_REASONS = Object.freeze(['topic_impression_match','todo_due_soon','unfinished_topic','log_anomaly']);
+export const DEFAULT_RESTRAINT_POLICY = Object.freeze({
+  idleMinMs:120*60*1000, fallbackSilenceMs:8*60*60*1000, maxWakesPerDay:4, maxNotifiesPerDay:2,
+  minNotifyIntervalMs:4*60*60*1000, broadcastBufferMinutes:60, broadcastSlots:Object.freeze(['12:00','18:00','00:00']),
+  ignoredWindowMs:2*60*60*1000, maxIgnoredStreak:2, lowReplyRateWindowMs:3*24*60*60*1000,
+  lowReplyRateThreshold:0.3, lowReplyRateMinSamples:2, dailyTokenBudget:8_000_000,
+});
+export function restraintPolicy(value={}) {
+  if (!plainObject(value) || Object.keys(value).some(k=>!Object.hasOwn(DEFAULT_RESTRAINT_POLICY,k))) throw error('invalid_restraint_policy');
+  const result={...DEFAULT_RESTRAINT_POLICY,...value};
+  const nonnegative=['maxWakesPerDay','maxNotifiesPerDay','minNotifyIntervalMs','broadcastBufferMinutes'];
+  for (const key of Object.keys(DEFAULT_RESTRAINT_POLICY).filter(k=>!['broadcastSlots','lowReplyRateThreshold'].includes(k))) {
+    if (!Number.isSafeInteger(result[key]) || result[key]<(nonnegative.includes(key)?0:1)) throw error('invalid_restraint_policy');
+  }
+  if (result.fallbackSilenceMs<result.idleMinMs || result.broadcastBufferMinutes>720
+    || !Number.isFinite(result.lowReplyRateThreshold) || result.lowReplyRateThreshold<0 || result.lowReplyRateThreshold>1
+    || !Array.isArray(result.broadcastSlots) || result.broadcastSlots.length>24
+    || new Set(result.broadcastSlots).size!==result.broadcastSlots.length
+    || !Array.from(result.broadcastSlots).every(s=>typeof s==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s))) throw error('invalid_restraint_policy');
+  return {...result,broadcastSlots:[...result.broadcastSlots]};
+}
+function localParts(nowMs,timeZone) {
+  time(nowMs);
+  return Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(nowMs).map(p=>[p.type,p.value]));
+}
+export function shanghaiDateKey(nowMs,timeZone='Asia/Shanghai') {
+  const p=localParts(nowMs,timeZone);return `${p.year}-${p.month}-${p.day}`;
+}
+export function nextShanghaiMorningMs(nowMs,hour=9,timeZone='Asia/Shanghai') {
+  if (!Number.isInteger(hour)||hour<0||hour>23) throw error('invalid_time');
+  const p=localParts(nowMs,timeZone),day=Date.UTC(+p.year,+p.month-1,+p.day);
+  // Convert a civil time using the zone's offset at the target, independent of
+  // the host timezone (and of a possible DST change between now and tomorrow).
+  const instant=civil=>{
+    let at=civil;
+    for(let i=0;i<4;i++) {
+      const q=localParts(at,timeZone),represented=Date.UTC(+q.year,+q.month-1,+q.day,+q.hour,+q.minute,+q.second);
+      const next=civil-(represented-at);if(next===at)break;at=next;
+    }
+    return at;
+  };
+  const today=instant(day+hour*3600000);
+  return today>nowMs?today:instant(day+86400000+hour*3600000);
+}
+export function isWithinBroadcastBuffer(nowMs,{broadcastSlots=DEFAULT_RESTRAINT_POLICY.broadcastSlots,
+  broadcastBufferMinutes=DEFAULT_RESTRAINT_POLICY.broadcastBufferMinutes,timeZone='Asia/Shanghai'}={}) {
+  const p=localParts(nowMs,timeZone),ms=(+p.hour*60 + +p.minute)*60000 + +p.second*1000 + nowMs%1000;
+  return broadcastSlots.some(slot=>{
+    const [h,m]=slot.split(':').map(Number),distance=Math.abs(ms-(h*60+m)*60000);
+    return Math.min(distance,86400000-distance)<=broadcastBufferMinutes*60000;
+  });
+}
+export function validateNotifyReason(reason) {
+  if (!NOTIFY_REASONS.includes(reason)) throw error('invalid_wake_reason');return reason;
+}
+export function validateSourceCard(card) {
+  if (card===undefined) return undefined;
+  if (!plainObject(card) || Reflect.ownKeys(card).length>8) throw error('invalid_wake_source_card');
+  for (const key of Reflect.ownKeys(card)) {
+    const d=Object.getOwnPropertyDescriptor(card,key);
+    if (typeof key!=='string' || !d.enumerable || !Object.hasOwn(d,'value')
+      || !(typeof d.value==='string' || typeof d.value==='number' && Number.isFinite(d.value))) throw error('invalid_wake_source_card');
+  }
+  const json=JSON.stringify(card);
+  if (Buffer.byteLength(json,'utf8')>800) throw error('invalid_wake_source_card');
+  return JSON.parse(json);
+}
 const forbidden = new Set(['read','write','edit','apply_patch','exec','process','message','sessions_spawn','sessions_history','tool_call','dispatch_action']);
 export function binding(value) {
   if (!object(value) || value.enabled !== true || value.role !== 'owner'
@@ -37,7 +106,8 @@ export function binding(value) {
     agentId:value.agentId,sessionKey:value.sessionKey,sessionId:value.sessionId,generation:value.generation,
     notifyEnabled:value.notifyEnabled,tools:[...value.tools].sort(),
     route:{channel:route.channel,accountId:route.accountId,to:route.to},
-    night:{startMinute:night.startMinute,endMinute:night.endMinute,timeZone:night.timeZone,activityMaxAgeMs:night.activityMaxAgeMs}};
+    night:{startMinute:night.startMinute,endMinute:night.endMinute,timeZone:night.timeZone,activityMaxAgeMs:night.activityMaxAgeMs},
+    restraint:restraintPolicy(value.restraint)};
 }
 export const fingerprint = value => digest(JSON.stringify(binding(value)));
 export function assertContactTime(policy, now, lastActivityAt) {
@@ -48,6 +118,34 @@ export function assertContactTime(policy, now, lastActivityAt) {
     ? minutes >= policy.startMinute && minutes < policy.endMinute
     : minutes >= policy.startMinute || minutes < policy.endMinute;
   if (night && (!Number.isSafeInteger(lastActivityAt) || now < lastActivityAt || now-lastActivityAt > policy.activityMaxAgeMs)) throw error('night_activity_required');
+}
+export function evaluateWakeEligibility({snapshot,now,night,restraint}) {
+  time(now);const p=restraintPolicy(restraint);
+  if (snapshot.paused) return {allow:false,reason:'paused'};
+  try {assertContactTime(night,now,snapshot.lastActivityAt);} catch(e) {
+    if(e.code!=='night_activity_required')throw e;return {allow:false,reason:'quiet_hours'};
+  }
+  if (snapshot.tokensToday>=p.dailyTokenBudget) return {allow:false,reason:'daily_token_budget_exhausted'};
+  if (snapshot.wakesToday>=p.maxWakesPerDay) return {allow:false,reason:'daily_wake_limit'};
+  if (snapshot.lastActivityAt!=null) {
+    const idleMs=now-snapshot.lastActivityAt;
+    if (idleMs>=p.idleMinMs && !snapshot.wokenForCurrentIdle) return {allow:true,triggerKind:'idle'};
+    if (idleMs>=p.fallbackSilenceMs && (snapshot.lastWakeAt==null || now-snapshot.lastWakeAt>=p.fallbackSilenceMs)) return {allow:true,triggerKind:'fallback'};
+    return {allow:false,reason:snapshot.wokenForCurrentIdle?'idle_already_woken':'not_idle_enough'};
+  }
+  return snapshot.lastWakeAt==null || now-snapshot.lastWakeAt>=p.fallbackSilenceMs
+    ? {allow:true,triggerKind:'fallback'} : {allow:false,reason:'not_idle_enough'};
+}
+export function evaluateNotifyEligibility({snapshot,now,night,restraint}) {
+  time(now);const p=restraintPolicy(restraint);
+  try {assertContactTime(night,now,snapshot.lastActivityAt);} catch(e) {
+    if(e.code!=='night_activity_required')throw e;return {allow:false,reason:'night_activity_required'};
+  }
+  if (isWithinBroadcastBuffer(now,{...p,timeZone:night.timeZone})) return {allow:false,reason:'broadcast_buffer'};
+  if (snapshot.ignoredStreak>=p.maxIgnoredStreak) return {allow:false,reason:'ignored_backoff'};
+  if (snapshot.notifiesToday>=snapshot.effectiveMaxNotifiesToday) return {allow:false,reason:'daily_notify_limit'};
+  if (snapshot.lastDeliveredAt!=null && now-snapshot.lastDeliveredAt<p.minNotifyIntervalMs) return {allow:false,reason:'notify_cooldown'};
+  return {allow:true};
 }
 export function decision(value) {
   if (!object(value) || !['silent','notify','done'].includes(value.kind)

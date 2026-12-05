@@ -2,14 +2,31 @@
   "enabled": false,
   "revision": 1,
   "intervalMs": 1800000,
-  "timeoutMs": 60000,
+  "timeoutMs": 180000,
+  "model": "cortex/gpt-6.1-sol",
+  "fallbackModels": ["deepseek/deepseek-flash"],
   "notifyEnabled": false,
-  "reads": ["weather", "planning", "reminders", "reminder_list"],
+  "reads": ["weather", "planning", "reminders", "reminder_list", "logs"],
   "publicSearch": true,
   "night": {
-    "startMinute": 1380,
-    "endMinute": 480,
+    "startMinute": 60,
+    "endMinute": 540,
     "timeZone": "Asia/Shanghai",
     "activityMaxAgeMs": 900000
+  },
+  "restraint": {
+    "idleMinMs": 7200000,
+    "fallbackSilenceMs": 28800000,
+    "maxWakesPerDay": 4,
+    "maxNotifiesPerDay": 2,
+    "minNotifyIntervalMs": 14400000,
+    "broadcastBufferMinutes": 60,
+    "broadcastSlots": ["12:00", "18:00", "00:00"],
+    "ignoredWindowMs": 7200000,
+    "maxIgnoredStreak": 2,
+    "lowReplyRateWindowMs": 259200000,
+    "lowReplyRateThreshold": 0.3,
+    "lowReplyRateMinSamples": 2,
+    "dailyTokenBudget": 8000000
   }
 }

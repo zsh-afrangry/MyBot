@@ -9,9 +9,9 @@ async function abortable(start,signal) {
 }
 export function createWakeService({authority,runModel,sendText}) {
   return {
-    async wake({eventKey,timeoutMs=60000,signal}) {
+    async wake({eventKey,timeoutMs=180000,triggerKind,signal}) {
       signal?.throwIfAborted();
-      const claim=authority.begin({eventKey,timeoutMs});
+      const claim=authority.begin({eventKey,timeoutMs,triggerKind});
       if (claim.skip) return {status:'skipped',reason:claim.skip};
       const {handle,run}=claim,controller=new AbortController();
       const timer=setTimeout(()=>controller.abort(),timeoutMs);

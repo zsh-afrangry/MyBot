@@ -60,11 +60,11 @@ test('actual weather adapter and remote list use GET-only fixed API, current run
   assert.equal(requests.length,5);assert(requests.every(r=>r.method==='GET'&&r.runId==='host-minted-id'));assert.deepEqual(f.files.map(sha),before);
   assert(!fs.existsSync(f.root+'/state/personal-weather/weather-cache.sqlite'));
 });
-test('revoked domain permission and N2 adapter never acquire read authority through N3',async t=>{
+test('revoked domain permission and unmigrated v3 state fail closed',async t=>{
   const f=fixture(t);f.cfg.channels['kurumi-qq'].accessControl.subjects[0].permissions['planning.read']=false;
   await assert.rejects(()=>f.adapters.query('planning',{verify(){}}),/capability_not_allowed/);
   await assert.rejects(()=>f.adapters.query('bills',{verify(){}}),/wake_query_not_allowed/);
-  f.cfg.plugins.entries['kurumi-memory'].config.system={enabled:true};assert.throws(()=>f.adapters.memory(),/wake_memory_adapter_not_supported/);
+  f.cfg.plugins.entries['kurumi-memory'].config.system={enabled:true};assert.throws(()=>f.adapters.memory(),/memory_v3_requires_explicit_migration/);
 });
 test('disabled/discovery plugin registration creates no state, service, hooks or capabilities',t=>{
   const root=fs.mkdtempSync(os.tmpdir()+'/kurumi-proactive-disabled-');t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
