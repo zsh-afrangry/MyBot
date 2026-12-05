@@ -57,6 +57,7 @@
         "agentId": "main"
       },
       "compaction": {
+        "keepRecentTokens": 24000,
         "memoryFlush": {
           "enabled": false
         }
