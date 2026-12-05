@@ -18,24 +18,33 @@ function cronIntentRunId(queueId, peer) {
 }
 
 export async function sendQueuedText(args) {
-  if (!args.deliveryQueueId || args.deliveryPartIndex > 0 || args.mediaUrl || args.mediaUrls?.length || args.onTextPlan) return sendPayload(args);
+  if (!args.deliveryQueueId) return sendPayload(args);
   const a = account(args.cfg), peer = ownerTarget(args.to,a);
   const runId = cronIntentRunId(args.deliveryQueueId,peer);
-  if (!runId || a.privateTextFeedback === false) return sendPayload(args);
+  if (!runId) return sendPayload(args);
 
   let ledger;
   try {
     let feedback;
-    try {
-      const login = await onebot(a,'get_login_info',{},args.signal,{timeoutMs:1000});
-      const selfId = String(login?.user_id);
-      if (/^\d{5,12}$/u.test(selfId) && selfId !== peer) {
-        ledger = new Ledger(a.stateDir);
-        feedback = privateTextFeedback(ledger.db,{selfId,peer,sourceMessage:runId});
-      }
-    } catch { /* Preserve normal delivery when the extra evidence cannot be prepared. */ }
-    return await sendPayload({...args,onTextPlan:feedback?.plan});
-  } finally { ledger?.close(); }
+    if (!(args.deliveryPartIndex > 0 || args.mediaUrl || args.mediaUrls?.length || args.onTextPlan || a.privateTextFeedback === false)) {
+      try {
+        const login = await onebot(a,'get_login_info',{},args.signal,{timeoutMs:1000});
+        const selfId = String(login?.user_id);
+        if (/^\d{5,12}$/u.test(selfId) && selfId !== peer) {
+          ledger = new Ledger(a.stateDir);
+          feedback = privateTextFeedback(ledger.db,{selfId,peer,sourceMessage:runId});
+        }
+      } catch { /* Preserve normal delivery when the extra evidence cannot be prepared. */ }
+    }
+    const result=await sendPayload({...args,...(feedback?{onTextPlan:feedback.plan}:{})});
+    if (peer===a.ownerId && typeof args.text==='string' && args.text.trim() && result?.messageId) {
+      try {
+        ledger??=new Ledger(a.stateDir);
+        ledger.recordBroadcast({id:runId,peer,kind:'periodic_broadcast',messageId:result.messageId,text:args.text,sentAt:Date.now()});
+      } catch { /* Broadcast summaries cannot affect delivery. */ }
+    }
+    return result;
+  } finally { try {ledger?.close();} catch { /* Best-effort evidence only. */ } }
 }
 
 function readParts(stateDir, runId, peer, endedAtMs) {

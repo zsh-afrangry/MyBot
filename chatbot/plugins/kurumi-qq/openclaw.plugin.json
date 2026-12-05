@@ -85,6 +85,11 @@
             "minimum": 1,
             "maximum": 60000
           },
+          "gapHintThresholdMs": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 3600000
+          },
           "progressMinIntervalMs": {
             "type": "integer",
             "minimum": 0,
