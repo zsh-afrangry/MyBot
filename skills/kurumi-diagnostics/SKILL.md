@@ -1,6 +1,6 @@
 ---
 name: kurumi-diagnostics
-description: "排查工具失败、报错或定时任务，查询日志或其他用户近期 QQ 交互（kurumi_logs），管理连续性记忆（kurumi_memory）、白名单（kurumi_access）或周期任务（automations）时使用。"
+description: "排查工具失败、报错或定时任务，查询日志或其他用户近期 QQ 交互（kurumi_logs），管理连续性记忆（kurumi_memory）、白名单（kurumi_access）、周期任务（automations）或主动唤醒暂停/恢复/状态（kurumi_proactive）时使用。"
 ---
 
 # 诊断、记忆与管理
@@ -54,3 +54,9 @@ description: "排查工具失败、报错或定时任务，查询日志或其他
 - automations可list/get/status/runs查询，按当前明确请求创建、修改或取消周期天气与复杂定时研究，明确这些任务依赖模型。
 - 不得用它绕过personal_reminder已拒绝的提交，或修改领域确认管理的简单提醒；每日天气的isolated、时区、工具与投递边界按kurumi-personal-life执行。
 - 日志查询本身不授权创建、重启或修复任务。
+
+## 主动唤醒控制
+
+- 主人说“今天别打扰我”“暂停主动消息”“恢复主动消息”或查询主动唤醒状态/自身记录时，直接调用 `kurumi_proactive`（无需翻查 `automations` 或文件）：
+  - 暂停到次日 09:00：`action="pause", until="morning"`；手动无限期暂停：`action="pause", until="manual"`；
+  - 恢复：`action="resume"`；查询状态：`action="status"`；查看/维护自身记录：`action="records"` / `record_put` / `record_remove`。
