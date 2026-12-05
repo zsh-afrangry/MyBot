@@ -429,3 +429,29 @@ test('repository config preserves a 24k verbatim tail, disabled memory flush and
   assert(models.length > 0);
   for (const model of models) assert.equal(model.contextWindow, 272_000);
 });
+
+test('CLI runs pre-compaction organizer when v3 memory is enabled and fails open on organizer error', async t => {
+  const f = cliFixture(t), order = [];
+  writeJson(path.join(f.runtimeRoot, 'runtime-env.json'), {OPENCLAW_GATEWAY_TOKEN: secret});
+  const cfgPath = path.join(f.runtimeRoot, 'openclaw.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  cfg.plugins = {entries: {'kurumi-memory': {config: {system: {enabled: true}}}}};
+  writeJson(cfgPath, cfg);
+  const okRes = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], {
+    repoRoot: f.repoRoot, now: () => daytime, stdout: () => {},
+    organize: async input => {order.push('organize:' + input.runtimeRoot); return {ok: true};},
+    request: async () => {order.push('compact'); return {ok: true, compacted: true};},
+  });
+  assert.equal(okRes.compacted, true);
+  assert.deepEqual(order, ['organize:' + f.runtimeRoot, 'compact']);
+
+  const failRes = await runSessionCompactCli(['--apply', '--runtime-root', f.runtimeRoot, '--json'], {
+    repoRoot: f.repoRoot, now: () => daytime, stdout: () => {},
+    organize: async () => {throw Error(chat);},
+    request: async () => ({ok: true, compacted: true}),
+  });
+  assert.equal(failRes.compacted, true);
+  const traces = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8');
+  assert(traces.includes('memory.organizer_before_compact_failed'));
+  assert(!traces.includes(chat));
+});

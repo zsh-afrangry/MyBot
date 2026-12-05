@@ -369,3 +369,37 @@ test('CLI refuses production report paths, symlink escapes and invalid modes/lim
   assert.equal(overlap.status, 1); assert.equal(JSON.parse(overlap.stderr).error, 'memory_snapshot_roots_overlap');
   assert.deepEqual(treeFingerprint(f.prodRoot), before);
 });
+
+test('CLI --live refuses unmigrated P2 stores and organizes migrated v3 stores with metadata-only trace', async t => {
+  const f = productionFixture(t);
+  const rejected = await cli(['--live', '--dry-run', '--prod-root', f.prodRoot]);
+  assert.equal(rejected.status, 1);
+  assert.equal(JSON.parse(rejected.stderr).error, 'memory_organizer_v3_required');
+
+  const v3Root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-organizer-live-')), workspace = path.join(v3Root, 'workspace');
+  t.after(() => fs.rmSync(v3Root, {recursive: true, force: true}));
+  fs.mkdirSync(path.join(workspace, '.kurumi-memory'), {recursive: true, mode: 0o700});
+  const dbFile = path.join(workspace, '.kurumi-memory/state.sqlite');
+  fs.writeFileSync(dbFile, '', {mode: 0o600}); fs.writeFileSync(path.join(workspace, 'MEMORY.md'), NOTICE_V3, {mode: 0o600});
+  const db = new DatabaseSync(dbFile), {facts: ignored, ...aux} = emptyState(owner);
+  try {db.exec(SCHEMA_V3); db.prepare('INSERT INTO memory_aux VALUES(1,?)').run(JSON.stringify(aux));} finally {db.close();}
+  const store = new RecordApplication({workspace, ownerId: owner});
+  const rawId = store.appendIngress({ownerId: owner, sessionKey: key, sessionId: 'live-session', messageId: 'live-1', runId: 'live-1', at: Date.parse(when), raw: '最近准备数分考试'});
+  store.close();
+  fs.writeFileSync(path.join(v3Root, 'openclaw.json'), JSON.stringify({
+    channels: {'kurumi-qq': {ownerId: owner}},
+    agents: {entries: {main: {workspace}}},
+    models: {providers: {deepseek: {baseUrl: 'https://api.example.test/v1', api: 'openai-completions', apiKey: {source: 'env', id: 'DEEPSEEK_API_KEY'}, models: [{id: 'deepseek-flash'}]}}},
+  }));
+  fs.writeFileSync(path.join(v3Root, 'runtime-env.json'), JSON.stringify({DEEPSEEK_API_KEY: 'synthetic-live-key'}));
+  const applied = await cli(['--live', '--apply', '--prod-root', v3Root], {
+    fetchImpl: async () => ({ok: true, json: async () => ({choices: [{message: {content: JSON.stringify({commands: [topic(rawId)]})}}]})}),
+  });
+  assert.equal(applied.status, 0);
+  const parsed = JSON.parse(applied.stdout);
+  assert.equal(parsed.target, 'live'); assert.equal(parsed.organizer.recordsWritten, 1); assert.equal(parsed.reportWritten, false);
+  const traceLine = fs.readFileSync(path.join(v3Root, 'channel/memory-events.jsonl'), 'utf8').trim();
+  const trace = JSON.parse(traceLine);
+  assert.equal(trace.kind, 'memory.organizer_pass'); assert.equal(trace.data.recordsWritten, 1);
+  assert(!traceLine.includes('最近准备数分考试')); assert(!traceLine.includes('synthetic-live-key'));
+});

@@ -14,6 +14,7 @@ import {RecordApplication} from '../../chatbot/plugins/kurumi-memory/system/appl
 import {migrateMemoryV3} from '../../chatbot/plugins/kurumi-memory/system/migration.js';
 import {NOTICE_V3, SCHEMA_V3} from '../../chatbot/plugins/kurumi-memory/system/policy.js';
 import {emptyState, MEMORY_NOTICE} from '../../chatbot/packages/memory-continuity/index.js';
+import {createTraceSink} from '../../chatbot/packages/observability/index.js';
 import {runOrganizerPass, renderOrganizerReport} from '../../chatbot/plugins/kurumi-memory/system/organizer.js';
 
 const DEFAULT_PROD_ROOT = '/home/afrangry/.openclaw-fusion';
@@ -25,21 +26,22 @@ const within = (root, file) => {
   const relative = path.relative(root, file);
   return relative === '' || relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 };
-const usage = `Usage: node scripts/fusion/memory-organize.mjs --snapshot-prod [--dry-run | --apply]
-  --prod-root DIR     read-only source (default: ${DEFAULT_PROD_ROOT})
+const usage = `Usage: node scripts/fusion/memory-organize.mjs (--snapshot-prod | --live) [--dry-run | --apply]
+  --snapshot-prod    read-only copy to disposable temp sandbox (never writes production)
+  --live             incremental organizer pass against an already-migrated v3 runtime store
+  --prod-root DIR    runtime root (default: ${DEFAULT_PROD_ROOT})
   --dry-run          denoised ingestion and JSON counts only; default, no model calls
-  --apply            organize the isolated copy using the configured paid model
+  --apply            organize using the configured paid model
   --provider NAME    prefer deepseek when omitted; Chat Completions providers only
   --model ID         configured model ID, optionally provider/ID
   --batch-limit N    raw rows per batch, 1–100 (default: 35)
   --max-batches N    successful batches per pass (default: 30)
-  --out PATH         private report (default: test-output/memory-dryrun-report.md)
-Both modes remove their private temporary sandbox; neither writes production.
+  --out PATH         private report (default for --snapshot-prod: test-output/memory-dryrun-report.md)
 `;
 
 function parseArgs(argv) {
   const options = {prodRoot: DEFAULT_PROD_ROOT, apply: false, batchLimit: 35, maxBatches: 30,
-    out: 'test-output/memory-dryrun-report.md'};
+    out: undefined};
   const values = new Map([['--prod-root', 'prodRoot'], ['--provider', 'provider'], ['--model', 'model'],
     ['--batch-limit', 'batchLimit'], ['--max-batches', 'maxBatches'], ['--out', 'out']]);
   let mode;
@@ -47,6 +49,7 @@ function parseArgs(argv) {
     const [flag, ...rest] = argv[index].split('='), inlineValue = rest.length ? rest.join('=') : undefined;
     if (flag === '--help' && inlineValue === undefined) return {help: true};
     if (flag === '--snapshot-prod' && inlineValue === undefined) {options.snapshotProd = true; continue;}
+    if (flag === '--live' && inlineValue === undefined) {options.live = true; continue;}
     if (['--dry-run', '--apply'].includes(flag) && inlineValue === undefined) {
       if (mode && mode !== flag) throw fail('memory_organizer_conflicting_modes');
       mode = flag; options.apply = flag === '--apply'; continue;
@@ -56,7 +59,9 @@ function parseArgs(argv) {
     if (!value || value.startsWith('--')) throw fail('memory_organizer_missing_argument');
     options[values.get(flag)] = value;
   }
-  if (!options.snapshotProd) throw fail('memory_organizer_snapshot_required');
+  if (options.snapshotProd && options.live) throw fail('memory_organizer_conflicting_modes');
+  if (!options.snapshotProd && !options.live) throw fail('memory_organizer_snapshot_required');
+  if (options.snapshotProd && options.out === undefined) options.out = 'test-output/memory-dryrun-report.md';
   for (const key of ['batchLimit', 'maxBatches']) {
     if (!/^\d+$/u.test(String(options[key]))) throw fail('memory_organizer_invalid_limit');
     options[key] = Number(options[key]);
@@ -284,6 +289,55 @@ async function organizeSnapshot(options, {fetchImpl, tempParent}) {
   }
 }
 
+export async function runLiveOrganizerPass({
+  runtimeRoot = DEFAULT_PROD_ROOT, apply = true, provider, model, batchLimit = 35, maxBatches = 30,
+  out, fetchImpl = globalThis.fetch,
+} = {}) {
+  const prodRoot = path.resolve(runtimeRoot);
+  noSymlinks(prodRoot);
+  if (!fs.statSync(prodRoot).isDirectory()) throw fail('memory_snapshot_not_directory');
+  const configFile = path.join(prodRoot, 'openclaw.json'); noSymlinks(configFile);
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8')), ownerId = config.channels?.['kurumi-qq']?.ownerId;
+  if (typeof ownerId !== 'string' || !/^\d{5,12}$/u.test(ownerId)) throw fail('memory_organizer_owner_required');
+  const target = apply && out ? reportTarget(out, prodRoot) : undefined;
+  const workspace = config.agents?.entries?.main?.workspace ?? path.join(prodRoot, 'workspace');
+  const dbFile = path.join(workspace, '.kurumi-memory/state.sqlite');
+  noSymlinks(dbFile);
+  if (!fs.existsSync(dbFile)) throw fail('memory_organizer_v3_required');
+  const probe = new DatabaseSync(dbFile, {readOnly: true});
+  let version;
+  try {version = probe.prepare('PRAGMA user_version').get().user_version;} finally {probe.close();}
+  if (version !== 3) throw fail('memory_organizer_v3_required');
+  const hostDb = config.plugins?.entries?.['kurumi-memory']?.config?.system?.hostDatabase
+    ?? path.join(prodRoot, 'agents/main/agent/openclaw-agent.sqlite');
+  let store;
+  try {
+    store = new RecordApplication({workspace, ownerId});
+    const ingest = fs.existsSync(hostDb) ? store.ingestHost(hostDb) : {imported: 0, skipped: 0};
+    const rows = store.rawRows();
+    const originBreakdown = {owner_said: 0, she_said: 0, tool_result: 0, external: 0};
+    for (const row of rows) originBreakdown[row.origin] = (originBreakdown[row.origin] ?? 0) + 1;
+    const cursor = store.db.prepare("SELECT after_seq FROM memory_cursors WHERE name='main'").get()?.after_seq ?? 0;
+    const stats = {ok: true, target: 'live', mode: apply ? 'apply' : 'dry-run', totalRawRows: rows.length,
+      visibleRawRows: rows.filter(row => !store.masked(row)).length, originBreakdown,
+      batchCount: Math.ceil(rows.filter(row => row.seq > cursor).length / batchLimit), batchLimit, ingest};
+    if (!apply) return stats;
+    const selected = configuredModel(config, prodRoot, {provider, model});
+    const organizer = await runOrganizerPass(store, {summarizeBatch: modelSummarizer(selected, fetchImpl),
+      batchLimit, maxBatches});
+    if (target) writeReport(target, renderOrganizerReport(store, {stats: organizer}), prodRoot);
+    try {
+      const sink = createTraceSink(path.join(prodRoot, 'channel', 'memory-events.jsonl'));
+      sink.emit({source: 'kurumi-memory', kind: 'memory.organizer_pass', data: {
+        ok: organizer.ok, done: organizer.done, batchesProcessed: organizer.batchesProcessed,
+        skippedEmptyBatches: organizer.skippedEmptyBatches, recordsWritten: organizer.recordsWritten,
+        droppedCommands: organizer.droppedCommands, conflicts: organizer.conflicts,
+      }});
+    } catch {}
+    return {...stats, ok: organizer.ok, organizer, reportWritten: Boolean(target)};
+  } finally {store?.close();}
+}
+
 // Injectable transport/output is for offline fixtures; the executable uses the
 // native fetch. Only this boundary emits output, and only fixed codes/counts.
 export async function memoryOrganizeMain(argv = process.argv.slice(2), {
@@ -292,7 +346,10 @@ export async function memoryOrganizeMain(argv = process.argv.slice(2), {
   try {
     const options = parseArgs(argv);
     if (options.help) {stdout.write(usage); return 0;}
-    const result = await organizeSnapshot(options, {fetchImpl, tempParent});
+    const result = options.live
+      ? await runLiveOrganizerPass({runtimeRoot: options.prodRoot, apply: options.apply, provider: options.provider,
+        model: options.model, batchLimit: options.batchLimit, maxBatches: options.maxBatches, out: options.out, fetchImpl})
+      : await organizeSnapshot(options, {fetchImpl, tempParent});
     stdout.write(JSON.stringify(result) + '\n');
     return result.ok ? 0 : 1;
   } catch (error) {

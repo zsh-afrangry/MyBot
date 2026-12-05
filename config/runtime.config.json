@@ -98,6 +98,8 @@
             "personal_reminder_list_get",
             "personal_reminder_list_manage",
             "kurumi_memory",
+            "kurumi_memory_records",
+            "kurumi_memory_raw",
             "kurumi_sticker",
             "kurumi_voice",
             "email_status",
@@ -474,7 +476,15 @@
             "maxContextChars": 6000
           },
           "continuityPolicyAdapter": "current-owner",
-          "continuityStoreAdapter": "sqlite"
+          "continuityStoreAdapter": "records-sqlite",
+          "system": {
+            "enabled": true,
+            "records": true,
+            "raw": true,
+            "l0": true,
+            "organizer": false,
+            "hostDatabase": "/home/afrangry/.openclaw-fusion/agents/main/agent/openclaw-agent.sqlite"
+          }
         },
         "hooks": {
           "allowConversationAccess": true

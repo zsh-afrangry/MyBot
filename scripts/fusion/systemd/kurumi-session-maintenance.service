@@ -1,0 +1,10 @@
+[Unit]
+Description=Kurumi Fusion silent session compaction and pre-compaction memory organizer
+After=kurumi-fusion.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/afrangry/kurumi-fusion
+ExecStart=/usr/bin/node /home/afrangry/kurumi-fusion/scripts/fusion/session-compact.mjs --apply --mode auto --json
+UMask=0077
+Environment=NODE_ENV=production

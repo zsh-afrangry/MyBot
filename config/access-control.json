@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 29,
+  "revision": 30,
   "subjects": [
     {
       "qq": "365999865",
@@ -40,6 +40,7 @@
         "reminder-list.schedule": true,
         "memory.read": true,
         "memory.manage": true,
+        "memory.raw.read": true,
         "bills.read": true,
         "bills.manage": true,
         "tasks.research": true,

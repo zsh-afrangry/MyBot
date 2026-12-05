@@ -8,16 +8,19 @@ import {parseArgs} from 'node:util';
 import {primaryOwner, sessionFor, validatePolicy} from '../../chatbot/packages/access-control/index.js';
 import {createTraceSink} from '../../chatbot/packages/observability/index.js';
 import {inspectRuntimeMainSession, runSilentCompaction} from '../../chatbot/packages/session-maintenance/index.js';
+import {runLiveOrganizerPass} from './memory-organize.mjs';
 import {REPO_ROOT, STATE_DIR} from './lib/runtime-paths.mjs';
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 export async function runSessionCompactCli(argv = process.argv.slice(2), {
-  repoRoot = REPO_ROOT, env = process.env, request, now = Date.now, stdout = text => process.stdout.write(text),
+  repoRoot = REPO_ROOT, env = process.env, request, organize = runLiveOrganizerPass, now = Date.now,
+  stdout = text => process.stdout.write(text),
 } = {}) {
   const {values} = parseArgs({args: argv, options: {
     'dry-run': {type: 'boolean'}, apply: {type: 'boolean'}, mode: {type: 'string', default: 'auto'},
     'runtime-root': {type: 'string', default: STATE_DIR}, json: {type: 'boolean'},
+    'skip-organize': {type: 'boolean'},
   }});
   if (values.apply && values['dry-run']) throw Error('session_compact_conflicting_flags');
   if (!['auto', 'idle', 'nightly'].includes(values.mode)) throw Error('session_compact_invalid_mode');
@@ -34,8 +37,20 @@ export async function runSessionCompactCli(argv = process.argv.slice(2), {
   const dryRun = values.apply !== true;
   const sink = dryRun ? null : createTraceSink(path.join(runtimeRoot, 'channel', 'trace-events.jsonl'));
   const call = dryRun ? null : request ?? (await import('openclaw/plugin-sdk/gateway-runtime')).callGatewayFromCli;
+  const v3Enabled = cfg.plugins?.entries?.['kurumi-memory']?.config?.system?.enabled === true;
+  const beforeCompact = !dryRun && v3Enabled && !values['skip-organize'] && typeof organize === 'function'
+    ? async () => {
+      try {
+        await organize({runtimeRoot, apply: true, batchLimit: 50, maxBatches: 10});
+      } catch {
+        // Metadata-only failure trace; never block silent compaction on organizer errors.
+        sink?.emit({source: 'session-maintenance', kind: 'memory.organizer_before_compact_failed', data: {sessionKey}});
+      }
+    }
+    : undefined;
   const outcome = await runSilentCompaction({sessionKey, dryRun, mode: values.mode, now,
     inspectSession: key => inspectRuntimeMainSession(runtimeRoot, {sessionKey: key}),
+    beforeCompact,
     compactSession: async key => {
       const envFile = path.join(runtimeRoot, 'runtime-env.json');
       const runtimeEnv = {...env, ...(fs.existsSync(envFile) ? readJson(envFile) : {})};

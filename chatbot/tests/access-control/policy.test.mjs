@@ -32,12 +32,12 @@ test('Trusted sender, owner bit, agent, account, session and target must agree; 
 });
 test('Every current main tool is mapped; new tools and dangerous native/member operations are denied',()=>{
  const c=cfg(),[owner,member]=policy().subjects;
- for(const name of ['email_status','knowledge_bill_add','kurumi_memory','kurumi_task','automations','sessions_history','exec','read','message','unknown','kurumi_logs'])assert(hook(c,member,name,{action:'list'}),name);
+ for(const name of ['email_status','knowledge_bill_add','kurumi_memory','kurumi_memory_records','kurumi_memory_raw','kurumi_task','automations','sessions_history','exec','read','message','unknown','kurumi_logs'])assert(hook(c,member,name,{action:'list'}),name);
  for(const [name,params] of [['kurumi_document',{action:'list'}],['kurumi_translate',{action:'start'}],['web_fetch',{}],['session_status',{}]])assert.equal(hook(c,member,name,params),undefined);
  assert(hook(c,member,'session_status',{sessionKey:context(owner).sessionKey}));assert(hook(c,member,'session_status',{model:'costly/model'}));
  const source=JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../../config/runtime.config.json',import.meta.url))));
  for(const name of source.agents.entries.main.tools.alsoAllow){
-    const args={action:({kurumi_promilia:'discover',kurumi_pdf:'status',kurumi_media:'read',kurumi_media_interaction:'propose',kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_task:'list',kurumi_access:'list',kurumi_host_admin:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes',kurumi_flights:'query'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
+    const args={action:({kurumi_promilia:'discover',kurumi_pdf:'status',kurumi_media:'read',kurumi_media_interaction:'propose',kurumi_document:'list',kurumi_translate:'list',kurumi_memory:'list',kurumi_memory_records:'search',kurumi_memory_raw:'search',kurumi_task:'list',kurumi_access:'list',kurumi_host_admin:'list',email_inbox:'list',knowledge_bill_import:'preview',personal_reminder_list_manage:'add',automations:'list',personal_confirmation:'list',e7_data:'codes',kurumi_flights:'query'})[name],...(name==='personal_confirmation'?{domain:'personal_reminder'}:{})};
   assert(toolPermission(name,args),`Unmapped current tool: ${name}`);
   assert.equal(hook(c,owner,name,args),undefined,name);
  }
