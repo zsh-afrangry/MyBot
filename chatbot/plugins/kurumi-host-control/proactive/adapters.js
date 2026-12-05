@@ -172,7 +172,7 @@ export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now,m
         if(!mediaService&&(!cfg||cfg.enabled===false||!cfg.bilibili))throw error('wake_bilibili_unavailable');
         const options=cfg?.bilibili??{};
         const service=mediaService??createMediaService(connectorFactory({pythonPath:options.pythonPath,sessionPath:options.sessionPath,
-          account:options.account,allowWrites:false}));
+          ...(options.workerPath?{workerPath:options.workerPath}:{}),account:options.account,allowWrites:false}));
         signal?.throwIfAborted();verify();authorize('media.read');
         const result=input.mode==='read'
           ?await service.read('https://www.bilibili.com/video/'+input.videoId+'/',{signal,fallbacks:false})
