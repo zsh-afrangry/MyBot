@@ -200,7 +200,7 @@ export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now,m
       verify();
       return result;
     },
-    async injectMainSession({sessionKey,text,sourceCard,signal}) {
+    async injectMainSession({sessionKey,text,sourceCard,messageId,key,signal}) {
       if(sessionKey!=='agent:main:kurumi-qq:direct:'+ownerId)throw error('invalid_wake_route');
       signal?.throwIfAborted();authorize('proactive.notify');
       const cfg=getConfig(),file=path.join(stateRoot,'runtime-env.json');
@@ -210,10 +210,18 @@ export function createDomainAdapters({getConfig,ownerId,stateRoot,now=Date.now,m
       const port=Number(cfg.gateway?.port);
       if(typeof token!=='string'||!token||!Number.isInteger(port)||port<1024||port>65535)throw error('wake_writeback_gateway_unavailable');
       const call=callGateway??(await import('openclaw/plugin-sdk/gateway-runtime')).callGatewayFromCli;
+      const formatted=formatProactiveInjectMessage(text,sourceCard);
       signal?.throwIfAborted();authorize('proactive.notify');
-      return call('chat.inject',{config:cfg,url:'ws://127.0.0.1:'+port,token,timeout:'15000',json:true},
-        {sessionKey,message:formatProactiveInjectMessage(text,sourceCard),label:'kurumi-proactive'},
+      const result=await call('chat.inject',{config:cfg,url:'ws://127.0.0.1:'+port,token,timeout:'15000',json:true},
+        {sessionKey,message:formatted,label:'kurumi-proactive'},
         {signal,deviceIdentity:null,sharedStateMode:'read-only'});
+      // OpenClaw treats gateway-injected entries as transcript-only (excluded from
+      // model prompt context). Also bridge into recent_broadcasts so the owner's
+      // next unquoted turn always sees what kurumi proactively sent.
+      if(result!==false&&result?.ok!==false&&typeof key==='string'&&key) {
+        try{recordBroadcast(cfg,{peer:ownerId,id:key,kind:'proactive_message',messageId:messageId??null,text:formatted,sentAt:now()});}catch{}
+      }
+      return result;
     },
     fallbackRecordBroadcast({peer,id,messageId,text,sourceCard,sentAt}) {
       if(peer!==ownerId)return false;
