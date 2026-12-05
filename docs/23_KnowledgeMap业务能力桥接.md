@@ -1,4 +1,4 @@
-状态：开发中（定时播报格式设置；既有共享业务能力已验收）
+状态：已完成（2026-12-06，共享业务桥接、账单维护与定时播报格式设置离线及 kurumi-sim 验收）
 
 # KnowledgeMap共享业务：提醒列表、记账与天气
 
@@ -180,12 +180,4 @@ Fusion 和 KnowledgeMap 分别采集，Fusion 的 SQLite 快照不含 MySQL，�
 | `chatbot/tests/knowledgemap/acceptance-bills-live.mjs` | `--live --out <新文件>`：真实模型/API/MySQL/网页/天气，不发 QQ，精确清理测试账单 |
 | `chatbot/tests/knowledgemap/acceptance-live.mjs` | `--live --qq`：真实模型/API/MySQL，向本人 QQ 发送一次播报，短暂启用测试入口并重启 Fusion |
 
-真实写入测试必须使用明确测试标记，记录精确 ID 并按 ID 清理，不对表做整体删除，不清空真实账单或 `calendar_events`。
-
-## 进行中：定时播报格式设置
-
-- M1 范围：持久格式设置、统一确定性渲染、SQLite v1→v2 原位升级、两种模式的工具与定时通知接线；保持现有开场生成和权限，不扩展 DDL 表达、清单后简评或自由生成事实。
-- 验收层级：离线临时库与确定性模型桩；`node --test chatbot/tests/reminder-list/*.test.mjs` 和 `node --test chatbot/tests/knowledgemap/*.test.mjs`，新增 `format.test.mjs` 覆盖参数、迁移、持久化、工具、播报、竞态和防重。
-- 待确认：由编排方独立审查与合入、同步技能后开展真实模型/模拟 QQ 验收；当前工作树不执行生产写入、服务操作、付费模型或 QQ 外发。
-- 决策记录：沿用 `reminder-list.schedule` 权限映射；Store 适配器契约显式增加 `changeFormat`，保留同步检查和事务回滚。
-- 阻塞：当前执行沙箱禁止监听本机端口（`listen EPERM`），KnowledgeMap 完整组的临时 HTTP 服务用例未通过；申请沙箱外运行返回 `approval request failed`，需编排方在允许本机监听的环境重跑。
+真实写入测试必须使用明确测试标记，记录精确 ID 并按 ID 清理，不对表做整体删除，不清空真实账单或 `calendar_events`。定时播报持久化格式设置与统一渲染已通过 `format.test.mjs`、完整提醒列表/KnowledgeMap 离线回归及 `kurumi-sim` 真实模型设置验证。

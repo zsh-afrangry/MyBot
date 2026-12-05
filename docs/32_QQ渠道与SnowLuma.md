@@ -1,4 +1,4 @@
-状态：开发中（图片双路衔接与自然过渡已实现、待部署验收；既有 QQ 能力已验收）
+状态：已完成（2026-12-06，防抖、双路入站图片、自然过渡与静默兜底、多图/受控文件出站验收）
 
 # QQ 渠道与 SnowLuma
 
@@ -12,9 +12,11 @@
 
 命令、带码确认和含引用或媒体的消息单独处理。收到这类消息时，先提交同一会话内已收集的文本，再提交该消息。
 
-### 主人私聊文件落地工作区
+### 主人私聊文件与图片落地工作区
 
 当 `kurumi-host-control` 启用并配置 `hostPaths.defaultWorkspace`，且主人具备 `documents.read` 时，主人 QQ 私聊发送的非 PDF 常见办公/文本文件（`xlsx`、`csv`、`tsv`、`docx`、`txt`、`md`、`json`，单文件 ≤ 20 MiB）由 `qq-delivery.stageAttachment` 清洗文件名（中和红线文件名）后保存至默认工作区 `qq-inbox/<YYYY-MM-DD>/`，并将 `staged_to_workspace` 真实路径交由当前回合的 `office_read` 或后续导入工具处理。PDF 仍按[文档22](22_论文PDF翻译与文件投递.md)进入文档库；成员入口严格维持仅限 PDF。
+
+主人 QQ 私聊入站图片（含表情图，每轮最多 3 张）在保持宿主看图 `media` 的同时，向当前回合注入经转义的 `<qq_inbound_images>` 双路径上下文：`mediaRef` 为 `media://inbound/<文件名>`（供浏览器直接上传），并在启用默认工作区时由 `stageWorkspaceImage` 校验普通文件、8 MiB 上限、图像魔数与符号链接祖先，原子抄送（`0600`）至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`（不自动清理），提供 `workspacePath` 供本地脚本处理；抄送失败仅告警不阻断看图。成员不执行抄送且不接收双路引用，`.openclaw-fusion` 的 L3 宿主红线保持不变（见[文档37](37_编码委托扩展与受控电脑管理.md)）。
 
 ### 私聊多图与受控文件出站
 
@@ -75,17 +77,4 @@ node --test chatbot/plugins/kurumi-qq/test/*.test.js
 node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --no-text
 ```
 
-离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 82/82）、隔离 Gateway 闭环、以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放均已验收通过。
-
-## 进行中：当前图片上传衔接与 QQ 自然过渡
-
-- 需求：解决当前 QQ 图片传给浏览器上传失败的问题；长任务及时发送简短、符合人格与实际进展的过渡语，开始查看、检索无结果或切换渠道时自然说明。
-- 已核实（图片上传）：2026-12-05 的入站图片已由 `kurumi-qq` 正常保存至运行根下的 `media/inbound/`（浏览器原生允许通过 `media://inbound/<文件名>` 直接上传）；问题在于模型实际拿到的是 OpenClaw 为看图临时拷贝的 `workspace/media/inbound/openclaw-staged-<uuid>/...` 副本路径，因而被浏览器拒绝。随后用 Python 复制图片的 `exec` 因访问 `.openclaw-fusion` 被 `host_guard_redline_denied` 拦截（L3 红线按预期生效，不放宽红线，也不将 QQ 媒体迁入 `kurumi-fusion` 仓库；权限边界归[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)）。
-- 已核实（过渡语）：OpenClaw 2026.12.1 的 `agent-runner-run` 在 `disableBlockStreaming: true` 及排队/注入路径将 `onPartialReply`/`onAssistantMessageStart` 置空；`gpt-6.1-sol` 的 commentary 可通过 `onItemEvent` preamble 或 commentary block 到达。2026-12-05 的长回合仅投递最终回复，原因是频道只消费 partial 与工具开始回调，且空缓冲未在成功最终回复时保留过渡计数。
-- 方案与进度：
-  - 图片双路衔接（M2.1 源码与离线用例已实现，未部署）：主人 QQ 每轮最多接收三张图片（含表情图），保持宿主看图 `media`，并附带经转义的 `<qq_inbound_images>`：`mediaRef` 为 `media://inbound/<文件名>`，供浏览器直接上传；启用默认工作区时，`stageWorkspaceImage` 校验普通文件、8 MiB 上限、图片魔数及工作区路径，原子抄送至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`，以 `workspacePath` 供本地脚本/工具处理，不做自动清理。复制失败仅警告、不影响当前图片看图或引用；成员不执行抄送、不接收双路引用。保留 `.openclaw-fusion` L3 红线不变。
-  - 自然过渡与静默兜底（M2.2）：源码与离线场景覆盖 preamble/partial/block 三路径、统一门控、取消清理和无正文计数，规则见本文“回合进度与静默兜底”。真实模型语感与部署后前后端链路待编排端验收；措辞原则归[文档25](25_人格、记忆与会话连续性.md#功能)。预计耗时的长检索任务委派 `sessions_spawn` 需另补提示词触发边界与媒体回传实测。
-  - 上下文窗口：`gpt-6.1-sol` 维持当前 `contextWindow: 272000` 不调大，后续结合工具结果裁剪/闲置静默压缩控制体积。
-- 验收标准：离线覆盖当前图片来源校验、双路引用/工作区落盘与成员隔离边界、符号链接拦截、进度去重/计数及取消后停止发送；隔离复现缺失 partial 与 commentary block 投递；模拟 QQ 同时核对短过渡语前端实收与后端回合审计，再以真实模型检查语感。
-- 验收结果（M2.2）：自然过渡 49 项离线场景通过（含真实 OpenClaw buffered dispatcher、默认隐藏工具摘要、静默兜底与取消竞态）；现有渠道全量测试因沙箱禁止监听 `127.0.0.1`（`listen EPERM`）阻塞，待编排端重跑；未部署、未进行真实模型或 QQ 验收。
-- 待确认：子代理媒体回传细则及会话闲置压缩策略；真实模型验收会调用付费模型，无需生产临时身份。图片双路衔接与自然过渡待编排端部署、模拟 QQ/浏览器及真实模型验收。
+离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 175/175 含 `workspace-image-ingress` 与 `progress-transitions`）、`kurumi-sim` 真实模型入站图片脚本处理、隔离 Gateway 闭环，以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放均已验收通过。
