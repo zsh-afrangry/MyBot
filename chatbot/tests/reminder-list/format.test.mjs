@@ -124,10 +124,10 @@ test('format commands reject missing/empty objects, cross-action fields and inva
   for (const table of ['items', 'audit', 'requests']) assert.equal(store.db.prepare(`SELECT count(*) n FROM ${table}`).get().n, 0);
 });
 
-test('format keeps the existing current-request and action authorization boundaries', t => {
+test('format keeps the existing current-request and continuation boundaries without regex-gating natural phrasing', t => {
   const {store} = fixture(t), args = {action: 'format', format: custom};
   for (const p of [undefined, {...permit(), at: AT - 300000}, {...permit(), at: AT + 1},
-    {...permit(), actions: new Set(['add']), continuation: true}, {...permit(), actions: new Set(['schedule'])}]) {
+    {...permit(), actions: new Set(['add']), continuation: true}]) {
     assert.throws(() => manageList(store, args, p));
   }
   const input = event('把提醒列表播报格式改成数字编号');
@@ -136,6 +136,12 @@ test('format keeps the existing current-request and action authorization boundar
     assert.equal(listIntent(event(raw).ctx, OWNER, {}, AT), undefined);
   }
   assert.equal(store.settings().version, 1); assert.equal(store.db.prepare('SELECT count(*) n FROM requests').get().n, 0);
+  // Natural phrasing ("待做列表", "加上 1. 2. 3. 序号") with empty permit.actions succeeds on a fresh trusted request.
+  const natural = manageList(store, {action: 'format', format: {numbering: 'dot', fieldOrder: ['ddl', 'note', 'content']}},
+    {...permit('natural-format'), raw: '以后定时发待做列表加上 1. 2. 3. 序号，把备注放内容前面', actions: new Set()});
+  assert.equal(natural.ok, true);
+  assert.equal(natural.settings.format.numbering, 'dot');
+  assert.deepEqual(natural.settings.format.fieldOrder, ['ddl', 'note', 'content']);
 });
 
 test('format updates persist, merge, audit and replay atomically with existing settings controls', t => {

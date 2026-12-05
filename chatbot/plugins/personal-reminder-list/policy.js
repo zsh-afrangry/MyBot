@@ -45,9 +45,10 @@ export function listIntent(ctx, owner, event = {}, now = Date.now()) {
   return {raw, actions, at: now, messageId: String(ctx.MessageSid), sessionKey: ctx.SessionKey};
 }
 export function checkPermit(permit, action) {
-  // Existing-item semantics belong to the model. Transport freshness is still
-  // enforced, but an exact title/list name/verb in this message is not a grant.
-  if (!['update', 'complete', 'void', 'reopen'].includes(action) && !permit.actions?.has(action)) throw Error('需要本人本次原文明确要求此提醒列表操作；连续录入仅追加，一个请求只维护一项');
+  // Existing-item and broadcast-format semantics belong to the model. Transport
+  // freshness and continuous-entry add-only bounds stay enforced without regex-matching phrasing.
+  if (permit.continuation && action !== 'add') throw Error('连续录入仅支持追加新事项');
+  if (!['update', 'complete', 'void', 'reopen', 'format'].includes(action) && !permit.actions?.has(action)) throw Error('需要本人本次原文明确要求此提醒列表操作；连续录入仅追加，一个请求只维护一项');
 }
 export function checkTextSource(value, permit) {
   if (value !== null && value !== '' && value !== undefined && !normalize(permit.raw).includes(normalize(value))) throw Error('标题、内容和备注需取自本次原文，不能添加推测事实');
