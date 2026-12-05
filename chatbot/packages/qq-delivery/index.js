@@ -17,6 +17,7 @@ export {
   sendFile,
   stageAttachment,
   stagePdf,
+  stageWorkspaceImage,
   traceFile,
 } from './files.js';
 export {Ledger} from './ledger.js';

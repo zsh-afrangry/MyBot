@@ -1,6 +1,6 @@
 // Authorized private PDF ingress/egress and owner workspace file staging. Contracts: docs/22, docs/32, docs/38.
 import {createHash} from 'node:crypto';
-import {chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Documents, documentRoot, MAX_PDF_BYTES, inspectPdf} from '../documents/index.js';
@@ -9,6 +9,7 @@ import {account} from './config.js';
 import {onebot, sendSegments} from './transport.js';
 import {Ledger} from './ledger.js';
 import {subjectDeliveryPrefix} from './image-feedback.js';
+import {MAX_IMAGE_BYTES} from './image.js';
 import {createTraceSink} from '../observability/index.js';
 import {isIP} from 'node:net';
 import https from 'node:https';
@@ -259,6 +260,69 @@ export async function stageAttachment(segment, cfg, {
   };
 }
 stageAttachment.supportsWorkspaceFiles = true;
+
+function workspaceImageType(bytes) {
+  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (['GIF87a', 'GIF89a'].includes(bytes.toString('latin1', 0, 6))) return 'image/gif';
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.subarray(0, 2).equals(Buffer.from('BM'))) return 'image/bmp';
+  if (bytes.length < 16 || bytes.toString('latin1', 4, 8) !== 'ftyp') return null;
+  const boxSize = bytes.readUInt32BE(0);
+  if (boxSize < 16 || boxSize > bytes.length || boxSize % 4 !== 0) return null;
+  const brands = [bytes.toString('latin1', 8, 12)];
+  for (let offset = 16; offset < boxSize; offset += 4) brands.push(bytes.toString('latin1', offset, offset + 4));
+  if (brands.some(brand => ['avif', 'avis'].includes(brand))) return 'image/avif';
+  if (brands.some(brand => ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].includes(brand))) return 'image/heic';
+  if (brands.some(brand => ['mif1', 'msf1'].includes(brand))) return 'image/heif';
+  return null;
+}
+
+export function stageWorkspaceImage(sourcePath, cfg, {
+  subjectId,
+  contentType,
+  originalName,
+  messageId,
+  sessionKey,
+  now = Date.now,
+} = {}) {
+  const subject = activeSubject(cfg, subjectId);
+  if (subject.role !== 'owner') throw receiveError('capability_not_allowed', 'Workspace image staging requires owner');
+  const hostControlEntry = cfg.plugins?.entries?.['kurumi-host-control'];
+  if (hostControlEntry?.enabled !== true || !hostControlEntry.config?.hostPaths?.defaultWorkspace) return null;
+
+  const source = lstatSync(sourcePath, {throwIfNoEntry: false});
+  if (!source?.isFile()) throw receiveError('invalid_image_media', 'Image source must be a regular file');
+  if (source.size > MAX_IMAGE_BYTES) throw receiveError('image_size_limit_exceeded', 'Image exceeds 8 MiB limit');
+  const bytes = readFileSync(sourcePath);
+  if (bytes.length > MAX_IMAGE_BYTES) throw receiveError('image_size_limit_exceeded', 'Image exceeds 8 MiB limit');
+  // The detected bytes determine both MIME and suffix; QQ labels cannot make a payload an image.
+  contentType = workspaceImageType(bytes);
+  if (!contentType) throw receiveError('invalid_image_media', 'Unsupported image bytes');
+  const ext = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
+    'image/bmp': 'bmp', 'image/avif': 'avif', 'image/heic': 'avif', 'image/heif': 'avif'}[contentType];
+  const safeName = sanitizeWorkspaceFilename(originalName || path.basename(sourcePath), ext);
+  const {cfg: filesCfg, redlineList, directory} = ensureWorkspaceSubdir(hostControlEntry.config.hostPaths, ['qq-inbox', shanghaiDayString(now())]);
+  const sha256 = bufferSha256(bytes);
+  const targetPath = path.join(directory, `${sha256.slice(0, 12)}_${safeName}`);
+  const safeTarget = resolveSafeUserPath(targetPath, filesCfg, redlineList, {forWrite: true, allowRootItself: false});
+  if (!safeTarget.exists || bufferSha256(readFileSync(safeTarget.canonicalPath)) !== sha256) {
+    const tmp = path.join(directory, `.tmp-${process.pid}-${Date.now()}-${safeName}`);
+    writeFileSync(tmp, bytes, {mode: 0o600, flag: 'wx'});
+    renameSync(tmp, safeTarget.canonicalPath);
+  }
+  chmodSync(safeTarget.canonicalPath, 0o600);
+  traceWorkspaceFile(account(cfg), {
+    kind: 'qq.workspace_image_receive',
+    correlation: {
+      ...(messageId ? {qqMessageId: String(messageId)} : {}),
+      ...(sessionKey ? {sessionKey: String(sessionKey)} : {}),
+    },
+    data: {contentType, sizeBytes: bytes.length, sha256, status: 'staged_to_workspace'},
+  });
+  return {kind: 'workspace_image', path: safeTarget.canonicalPath, sha256, sizeBytes: bytes.length, contentType};
+}
+
 const filePrefix = (account, peer) => peer === account.ownerId ? 'pdf:' : 'pdf:subject:' + peer + ':';
 
 function fileAttempt(row, prefix, documentId) {

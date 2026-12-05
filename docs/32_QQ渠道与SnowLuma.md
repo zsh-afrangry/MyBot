@@ -1,4 +1,4 @@
-状态：开发中（当前图片上传衔接与自然过渡方案讨论；既有 QQ 能力已验收）
+状态：开发中（图片双路衔接已实现、待部署验收；自然过渡方案讨论；既有 QQ 能力已验收）
 
 # QQ 渠道与 SnowLuma
 
@@ -59,7 +59,7 @@
 
 ```bash
 node --test chatbot/tests/qq-delivery/media-delivery.test.mjs chatbot/tests/acceptance/kurumi-sim.test.mjs
-npm --prefix chatbot/plugins/kurumi-qq test
+node --test chatbot/plugins/kurumi-qq/test/*.test.js
 node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --no-text
 ```
 
@@ -70,9 +70,9 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 - 需求：解决当前 QQ 图片传给浏览器上传失败的问题；长任务及时发送简短、符合人格与实际进展的过渡语，开始查看、检索无结果或切换渠道时自然说明。
 - 已核实（图片上传）：2026-12-05 的入站图片已由 `kurumi-qq` 正常保存至运行根下的 `media/inbound/`（浏览器原生允许通过 `media://inbound/<文件名>` 直接上传）；问题在于模型实际拿到的是 OpenClaw 为看图临时拷贝的 `workspace/media/inbound/openclaw-staged-<uuid>/...` 副本路径，因而被浏览器拒绝。随后用 Python 复制图片的 `exec` 因访问 `.openclaw-fusion` 被 `host_guard_redline_denied` 拦截（L3 红线按预期生效，不放宽红线，也不将 QQ 媒体迁入 `kurumi-fusion` 仓库；权限边界归[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)）。
 - 已核实（过渡语与两处待复现嫌疑）：2026-12-05 11:09–11:24 回合内模型实际生成了 7 段可见文本（含 5 条工具前过渡语），但仅最终 1 条送到 QQ，且被跳过的过渡语未留可观测计数。待隔离复现的两处嫌疑：① OpenClaw 2026.12.1 在排队/中途插入消息路径（`agent-runner-run`）会将 `onPartialReply`/`onAssistantMessageStart` 置空但保留 `onToolStart`，导致缓冲的 `progressText` 始终为空（本轮恰为 11:09:45 发图后 11:10:04 文字注入）；② `gpt-6.1-sol` 过渡语可能走 commentary 通道而未经过 `onPartialReply`。
-- 方案方向（讨论中，未开工）：
-  - 图片双路衔接（已确认）：主人 QQ 发图时，① 入站上下文附带 `media://inbound/<文件名>` 引用供浏览器直接上传；② 同时按办公文件同类边界抄送一份至默认工作区 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`（仅限主人，不做自动清理），供本地脚本/工具直接处理；保留 `.openclaw-fusion` L3 红线不变。
+- 方案与进度：
+  - 图片双路衔接（M2.1 源码与离线用例已实现，未部署）：主人 QQ 每轮最多接收三张图片（含表情图），保持宿主看图 `media`，并附带经转义的 `<qq_inbound_images>`：`mediaRef` 为 `media://inbound/<文件名>`，供浏览器直接上传；启用默认工作区时，`stageWorkspaceImage` 校验普通文件、8 MiB 上限、图片魔数及工作区路径，原子抄送至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`，以 `workspacePath` 供本地脚本/工具处理，不做自动清理。复制失败仅警告、不影响当前图片看图或引用；成员不执行抄送、不接收双路引用。保留 `.openclaw-fusion` L3 红线不变。
   - 过渡与长任务三层策略：① 模型自然过渡为主路径（修通即时投递，宿主负责去重、节流与被跳过计数）；② 宿主静默兜底（如 90 秒无可见输出且任务仍在跑时提示模型或按真实状态自然说明）；③ 预计耗时的长检索任务可选委派 `sessions_spawn` 子代理后台执行（需补齐提示词触发边界与媒体回传实测）。措辞原则归[文档25](25_人格、记忆与会话连续性.md#功能)。
   - 上下文窗口：`gpt-6.1-sol` 维持当前 `contextWindow: 272000` 不调大，后续结合工具结果裁剪/闲置静默压缩控制体积。
 - 验收草案：离线覆盖当前图片来源校验、双路引用/工作区落盘与成员隔离边界、符号链接拦截、进度去重/计数及取消后停止发送；隔离复现上述两处投递嫌疑；模拟 QQ 同时核对短过渡语前端实收与后端回合审计，再以真实模型检查语感。
-- 待确认：具体静默兜底阈值与节流间隔、子代理媒体回传细则，以及会话闲置压缩策略；真实模型验收会调用付费模型，无需生产临时身份。当前处于方案讨论阶段，尚未开工或部署。
+- 待确认：具体静默兜底阈值与节流间隔、子代理媒体回传细则，以及会话闲置压缩策略；真实模型验收会调用付费模型，无需生产临时身份。图片双路衔接待编排端部署与模拟 QQ/浏览器验收，其余过渡方案仍在讨论。
