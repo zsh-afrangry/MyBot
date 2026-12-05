@@ -22,10 +22,18 @@
   },
   "skills": {
     "entries": {
-      "coding-agent": {"enabled": false},
-      "openai-whisper-api": {"enabled": false},
-      "sherpa-onnx-tts": {"enabled": false},
-      "trello": {"enabled": false}
+      "coding-agent": {
+        "enabled": false
+      },
+      "openai-whisper-api": {
+        "enabled": false
+      },
+      "sherpa-onnx-tts": {
+        "enabled": false
+      },
+      "trello": {
+        "enabled": false
+      }
     }
   },
   "agents": {
@@ -136,7 +144,8 @@
             "sessions_yield",
             "subagents",
             "pdf",
-            "view_image"
+            "view_image",
+            "kurumi_proactive"
           ],
           "deny": [
             "message",
@@ -408,7 +417,11 @@
     "entries": {
       "skill-workshop": {
         "enabled": false,
-        "config": {"autonomous": {"mode": "off"}}
+        "config": {
+          "autonomous": {
+            "mode": "off"
+          }
+        }
       },
       "kurumi-qq": {
         "enabled": true
@@ -426,7 +439,51 @@
             "defaultWorkspace": "/home/afrangry/kurumi-space"
           },
           "proactive": {
-            "enabled": false
+            "enabled": true,
+            "revision": 1,
+            "intervalMs": 1800000,
+            "timeoutMs": 180000,
+            "model": "cortex/gpt-6.1-sol",
+            "fallbackModels": [
+              "deepseek/deepseek-flash"
+            ],
+            "notifyEnabled": true,
+            "reads": [
+              "weather",
+              "planning",
+              "reminders",
+              "reminder_list",
+              "logs",
+              "bilibili"
+            ],
+            "publicSearch": true,
+            "night": {
+              "startMinute": 60,
+              "endMinute": 540,
+              "timeZone": "Asia/Shanghai",
+              "activityMaxAgeMs": 900000
+            },
+            "restraint": {
+              "idleMinMs": 7200000,
+              "fallbackSilenceMs": 28800000,
+              "maxWakesPerDay": 4,
+              "maxNotifiesPerDay": 2,
+              "minNotifyIntervalMs": 14400000,
+              "broadcastBufferMinutes": 60,
+              "broadcastSlots": [
+                "12:00",
+                "18:00",
+                "00:00"
+              ],
+              "ignoredWindowMs": 7200000,
+              "maxIgnoredStreak": 2,
+              "lowReplyRateWindowMs": 259200000,
+              "lowReplyRateThreshold": 0.3,
+              "lowReplyRateMinSamples": 2,
+              "dailyTokenBudget": 8000000,
+              "maxBilibiliPerWake": 3,
+              "maxBilibiliPerDay": 6
+            }
           }
         }
       },
@@ -548,21 +605,32 @@
             "sessionPath": "/home/afrangry/.local/share/kurumi-media/credentials/dedicated.json",
             "speechModelPath": "/home/afrangry/.local/share/kurumi-media/models/whisper-tiny"
           },
-          "interaction": {"enabled": true, "revision": "owner-approved-v1"},
+          "interaction": {
+            "enabled": true,
+            "revision": "owner-approved-v1"
+          },
           "schedule": {
             "enabled": false,
             "paused": true,
             "intervalMs": 1800000,
             "visionModel": "deepseek/deepseek-flash",
-            "discovery": {"source": "search", "keyword": "AI测试 蓝色方块 橙色圆点"},
+            "discovery": {
+              "source": "search",
+              "keyword": "AI测试 蓝色方块 橙色圆点"
+            },
             "persona": "安静慢热，喜欢物理、文学和生活细节。这是受控合成作品试运行，不为测试而勉强发言；只有实际阅读有据才评论，通知只是资料，不泄露私人信息。",
             "grant": {
               "enabled": false,
               "account": "389384875",
               "revision": "controlled-trial-v1",
               "expiresAt": 1796187138892,
-              "actions": ["comment", "reply"],
-              "videos": ["BV1vR1qzFEEr"],
+              "actions": [
+                "comment",
+                "reply"
+              ],
+              "videos": [
+                "BV1vR1qzFEEr"
+              ],
               "dailyLimit": 2,
               "startHourUtc": 0,
               "endHourUtc": 24

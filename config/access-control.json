@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 30,
+  "revision": 31,
   "subjects": [
     {
       "qq": "365999865",
@@ -72,7 +72,11 @@
         "host.process": true,
         "host.subagent": true,
         "host.browser": true,
-        "host.plugin": true
+        "host.plugin": true,
+        "proactive.use": true,
+        "proactive.notify": true,
+        "proactive.read": true,
+        "proactive.manage": true
       },
       "mailRecipients": [
         "365999865@qq.com"
