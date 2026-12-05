@@ -106,13 +106,14 @@ export function createProactiveComponent(dependencies={}) {
       return engine.authority.toolDecision(event,ctx);
     },acceptInbound(meta){if(!engine||!accepting||!lifecycle.acceptInbound(meta))return;recent.accepted(meta);attempt?.abort();}};
     if(full) {
+      const target=event=>String(['tool_call','dispatch_action'].includes(event.toolName)?event.params?.id:event.toolName??'').split(':').at(-1);
       api.on('before_tool_call',(event,ctx)=>{
-        if(event.toolName!=='kurumi_proactive')return;
+        if(target(event)!=='kurumi_proactive')return;
         ctx.hookInvocation?.assertActive();
         if(isWakeSession(ctx)&&engine?.authority.toolDecision(event,ctx)?.block)return;
         calls.set(callKey(ctx,ctx.toolCallId??event.toolCallId),ctx);
-      },{matcher:['kurumi_proactive']});
-      api.on('after_tool_call',(event,ctx)=>calls.delete(callKey(ctx,ctx.toolCallId??event.toolCallId)),{matcher:['kurumi_proactive']});
+      },{matcher:['kurumi_proactive','tool_call','dispatch_action']});
+      api.on('after_tool_call',(event,ctx)=>{if(target(event)==='kurumi_proactive')calls.delete(callKey(ctx,ctx.toolCallId??event.toolCallId));},{matcher:['kurumi_proactive','tool_call','dispatch_action']});
       api.on('after_tool_call',(event,ctx)=>{try{engine?.observeTool(event,ctx);}catch{}},{matcher:['web_search','web_fetch']});
       api.on('reply_dispatch',event=>{
         if(!engine)return;
@@ -158,7 +159,7 @@ export function createProactiveComponent(dependencies={}) {
     api.registerTool({contextVersion:2,create:ctx=>({...toolDeclaration,async execute(callId,args,signal){
       try {
         ctx.assertInvocationCurrent();signal?.throwIfAborted();if(!engine)throw error('wake_service_unavailable');
-        const actual=calls.get(callKey(ctx,callId));if(!actual)throw error('untrusted_wake_context');
+        const actual=calls.get(callKey(ctx,callId))??(typeof callId==='string'&&callId.startsWith('tool_call:')?calls.get(callKey(ctx,callId.split(':')[1])):undefined);if(!actual)throw error('untrusted_wake_context');
         if(isWakeSession(actual))return json(await engine.execute(actual,callId,args));
         if(!['status','records','pause','resume','record_put','record_remove'].includes(args?.action)
           ||!authorizedOwner(ctx,getConfig(),['status','records'].includes(args.action)?'proactive.read':'proactive.manage'))throw error('wake_owner_required');
