@@ -3,10 +3,11 @@
 import {randomBytes} from 'node:crypto';
 import {readHostRecords,messageText} from '../../../packages/session-records/index.js';
 import {redactText} from '../../../packages/observability/index.js';
+import {sanitizeMemoryHits} from '../../../packages/observability/memory-trace.js';
 import {digest,canonical,validateState,factDigest,safeText} from '../../../packages/memory-continuity/index.js';
 import {normalize} from '../../../packages/memory-continuity/facts.js';
 import {RecordStore} from './store.js';
-import {recordText as text} from './policy.js';
+import {recordText as text,queryEntities,scoreRecall,validateTopicAttributes,isoTimestamp} from './policy.js';
 const fail=code=>Object.assign(Error(code),{code});
 const stamp=()=>new Date().toISOString();
 const id=()=>randomBytes(6).toString('hex');
@@ -32,8 +33,25 @@ export class RecordApplication extends RecordStore {
   ingestHost(file) {
     const result = readHostRecords(file, {sessionKey: `agent:main:kurumi-qq:direct:${this.ownerId}`, archives: true});
     return this.atomic(() => {
-      for (const row of result.rows) this.appendRaw({rawId: digest(canonical([row.sessionId,row.seq,row.eventHash])), sessionId: row.sessionId, eventSeq: row.seq,
-        origin: hostOrigin(row.record), content: messageText(row.record.message?.content), body: row.record, at: new Date(row.createdAt).toISOString(), runId: row.record.__openclaw?.runId ?? null});
+      for (const row of result.rows) {
+        const record=row.record,message=record.message??{};
+        let content=messageText(message.content),body=record;
+        if (['periodic_broadcast','internal_system'].includes(record.inputProvenance?.kind) || content.trimStart().startsWith('以下是绑定当前用户的业务结果')) continue;
+        if (['tool','toolResult'].includes(message.role) && content.length>4000) {
+          const previous=this.raw(digest(canonical([row.sessionId,row.seq,row.eventHash])));
+          // A pre-denoising mirror is immutable. Validate it against the original host
+          // envelope rather than conflicting with its newly bounded representation.
+          if (previous?.body_json===JSON.stringify(record)) {
+            this.appendRaw({rawId:previous.id,sessionId:row.sessionId,origin:hostOrigin(record),content,body:record,at:new Date(row.createdAt).toISOString()});
+            continue;
+          }
+          content=content.slice(0,500)+`...[tool_output_truncated:${content.length}]`;
+          // Bound the stored envelope too: details/JSON must not retain the discarded output.
+          body={type:record.type,timestamp:record.timestamp,message:{role:message.role,toolName:message.toolName??message.name,toolCallId:message.toolCallId,content},__openclaw:{runId:record.__openclaw?.runId}};
+        }
+        this.appendRaw({rawId: digest(canonical([row.sessionId,row.seq,row.eventHash])), sessionId: row.sessionId, eventSeq: row.seq,
+          origin: hostOrigin(record), content, body, at: new Date(row.createdAt).toISOString(), runId: record.__openclaw?.runId ?? null});
+      }
       this.rebuild(); return {seen: result.rows.length, retained: this.db.prepare('SELECT count(*) AS n FROM memory_raw').get().n};
     });
   }
@@ -72,11 +90,13 @@ export class RecordApplication extends RecordStore {
     if(old && (kind!==old.kind || about!==old.about))throw fail('memory_record_identity_changed');
     if (typeof kind !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(kind) || !['owner','self'].includes(about) || !['stated','inferred','observed','self'].includes(basis)) throw fail('invalid_memory_record');
     if ((kind === 'fact' && (about !== 'owner' || basis !== 'stated')) || (kind === 'inference' && (about !== 'owner' || basis !== 'inferred'))
-      || (kind === 'note' && (about !== 'self' || basis !== 'self')) || (kind === 'rhythm' && (!program || about !== 'owner' || basis !== 'observed'))) throw fail('invalid_memory_record_kind');
+      || (kind === 'note' && (about !== 'self' || basis !== 'self')) || (kind === 'rhythm' && (!program || about !== 'owner' || basis !== 'observed'))
+      || (kind === 'topic_impression' && (about !== 'owner' || !['inferred','observed','stated'].includes(basis)))) throw fail('invalid_memory_record_kind');
     const value = text(input.text), sources = input.sources ?? old?.sources, external = this.provenance(sources, old?.id,program?Number.MAX_SAFE_INTEGER:100);
     if (kind === 'fact' && !sources.some(s => {const raw = s.rawId && this.raw(s.rawId); return raw?.origin === 'owner_said' && raw.text.includes(value);})) throw fail('fact_requires_exact_owner_source');
     const attrs = input.attrs ?? old?.attrs ?? {};
     if (!attrs || Array.isArray(attrs) || typeof attrs !== 'object' || JSON.stringify(attrs).length > 12000 || (attrs.due && !time(attrs.due))) throw fail('invalid_memory_attributes');
+    if (kind==='topic_impression') validateTopicAttributes(attrs,validId);
     const validFrom = input.valid_from ?? old?.valid_from ?? stamp(); if (!time(validFrom)) throw fail('invalid_memory_time');
     const record = {id: old?.id ?? id(), version: expectedVersion + 1, kind, about, basis, text: value, sources,
       attrs, valid_from: validFrom, recorded_at: stamp(), state: 'active', external: external || Boolean(old?.external)};
@@ -159,18 +179,31 @@ export class RecordApplication extends RecordStore {
     const rows = this.rawRows().filter(r=>r.session_id===row.session_id), index = rows.findIndex(r=>r.id===rawId);
     return rows.slice(Math.max(0,index-radius),index+radius+1).filter(r=>!this.masked(r)).map(r=>this.presentRaw(r));
   }
-  context(raw, maxContextChars = 6000) {
+  context(raw, maxContextChars = 6000) {return this.contextWithTrace(raw,maxContextChars).context;}
+  contextWithTrace(raw, maxContextChars = 6000) {
     const active = this.records().filter(r=>r.state==='active' && this.visible(r));
     const groups = [active.filter(r=>r.kind==='portrait' && r.about==='self'),active.filter(r=>r.kind==='portrait' && r.about==='owner'),
       active.filter(r=>r.kind==='thread').sort((a,b)=>(a.attrs.due??'9999').localeCompare(b.attrs.due??'9999'))];
     const topics = new Map(); for (const r of active.filter(r=>r.kind==='episode')) for (const tag of Array.isArray(r.attrs.topics)?r.attrs.topics:[]) if (typeof tag==='string') {const old=topics.get(tag); topics.set(tag,{topic:tag,count:(old?.count??0)+1,recent:old?.recent>r.valid_from?old.recent:r.valid_from});}
     groups.push([...topics.values()].map(v=>({kind:'topic',...v})),active.filter(r=>r.kind==='rhythm'));
-    const terms=[...normalize(raw).matchAll(/[a-z0-9]{2,}|[\p{Script=Han}]{2}/gu)].map(m=>m[0]);
-    const relevant=active.filter(r=>['fact','inference','note','episode'].includes(r.kind)).map(r=>({r,score:terms.reduce((n,t)=>n+Number(normalize(r.text).includes(t)),0)}));
+    const terms=queryEntities(raw),now=Date.now(),scores=new Map();
+    const relevant=active.filter(r=>['topic_impression','fact','inference','note','episode'].includes(r.kind)).map(r=>{
+      const match=scoreRecall(r,raw,terms,now);scores.set(r.id,match);return {r,...match};
+    });
     groups.push(relevant.filter(v=>v.score>0 || !active.some(r=>r.kind==='portrait') && v.r.kind==='fact').sort((a,b)=>b.score-a.score || b.r.recorded_at.localeCompare(a.r.recorded_at)).map(v=>v.r));
-    const result={revision:this.aux().revision,generation:this.aux().generation,records:[]}; let used=JSON.stringify(result).length;
-    for (const group of groups) for (const r of group) {const value=r.id?{id:r.id,version:r.version,kind:r.kind,about:r.about,basis:r.basis,text:r.text,external:this.external(r),...(r.attrs.due?{due:r.attrs.due}:{})}:r;const size=JSON.stringify(value).length+2;if(used+size<=maxContextChars){result.records.push(value);used+=size;}}
-    return result;
+    const {revision,generation}=this.aux(),result={revision,generation,records:[]},hits=[];let used=JSON.stringify(result).length;
+    for (const group of groups) for (const r of group) {
+      const topic=r.attrs?.topic??(Array.isArray(r.attrs?.topics)?r.attrs.topics.find(value=>typeof value==='string'):undefined);
+      const metadata=['topic_impression','episode'].includes(r.kind)?{valid_from:r.valid_from,
+        ...(typeof topic==='string'?{topic}:{}),...(['vent','casual','task','mixed'].includes(r.attrs.tone)?{tone:r.attrs.tone}:{}),
+        ...(isoTimestamp(r.attrs.lastMentionedAt)?{lastMentionedAt:r.attrs.lastMentionedAt}:{})}:{};
+      const value=r.id?{id:r.id,version:r.version,kind:r.kind,about:r.about,basis:r.basis,text:r.text,external:this.external(r),...(r.attrs.due?{due:r.attrs.due}:{}),...metadata}:r;
+      const size=JSON.stringify(value).length+(result.records.length?1:0);
+      if (used+size>maxContextChars) continue;
+      result.records.push(value);used+=size;
+      if (r.id) hits.push({recordId:r.id,kind:r.kind,topic,matchedTerms:scores.get(r.id)?.matchedTerms??[],score:scores.get(r.id)?.score??0});
+    }
+    return {context:result,trace:{revision,generation,recordCount:result.records.length,injectedChars:JSON.stringify(result).length,hits:sanitizeMemoryHits(hits)}};
   }
   updateRhythm() {
     const rows=this.rawRows().filter(r=>r.origin==='owner_said' && JSON.parse(r.body_json).type==='trusted_owner_ingress' && !this.masked(r));

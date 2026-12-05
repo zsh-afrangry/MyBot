@@ -11,11 +11,12 @@ import {zstdCompressSync} from 'node:zlib';
 import {NOTICE_V3} from '../../plugins/kurumi-memory/system/store.js';
 import {RecordApplication as RecordStore,openRecordContinuityStore} from '../../plugins/kurumi-memory/system/application.js';
 import {migrateMemoryV3,rollbackMemoryV3} from '../../plugins/kurumi-memory/system/migration.js';
-import {emptyState, digest, MEMORY_NOTICE, initializeContinuity, replaceNotice, openContinuityStore} from '../../packages/memory-continuity/index.js';
+import {emptyState, digest, canonical, MEMORY_NOTICE, initializeContinuity, replaceNotice, openContinuityStore} from '../../packages/memory-continuity/index.js';
 import {createContinuityApplication} from '../../plugins/kurumi-memory/continuity/application.js';
 import {readHostRecords} from '../../packages/session-records/index.js';
 import {createMemoryPlugin} from '../../plugins/kurumi-memory/index.js';
 import {withAccess} from '../access-control/fixtures.mjs';
+import {queryEntities,scoreRecall} from '../../plugins/kurumi-memory/system/policy.js';
 const owner='100001',key=`agent:main:kurumi-qq:direct:${owner}`,when='2026-11-01T18:00:00.000Z';
 function fixture(t,{seed=false}={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-memory-v3-')),workspace=path.join(root,'workspace'),backupRoot=path.join(root,'backup');
@@ -175,4 +176,145 @@ test('opt-in tools enforce actual owner/run provenance, CAS, current forget evid
   const oldTool=tools.kurumi_memory_records.create(ctx);for(const fn of hooks.before_reset??[])fn({sessionKey:key},{});
   await assert.rejects(async()=>oldTool.execute('stale',{action:'write',record:{kind:'note'}}),/current_owner_run/);
   assert.throws(()=>createMemoryPlugin().register({...api,pluginConfig:{...pluginConfig,system:{...pluginConfig.system,organizer:true}}}),/n3_trusted_background/);
+});
+
+test('host ingestion drops mechanical provenance/prompts and bounds both text and envelopes of oversized tool outputs',t=>{
+  const f=fixture(t),host=hostDatabase(f);t.after(()=>host.db.close());
+  const ingress=f.ingress('可信主人的合成闲聊原文');
+  const append=(seq,role,content,patch={})=>host.db.prepare('INSERT INTO transcript_events VALUES(?,?,?,?,?)').run('host-owner',seq,
+    JSON.stringify({type:'message',timestamp:when,message:{role,content},...patch}),null,Date.parse(when));
+  append(1,'user','不应采集的合成周期通知',{inputProvenance:{kind:'periodic_broadcast'}});
+  append(2,'assistant','不应采集的合成内部消息',{inputProvenance:{kind:'internal_system'}});
+  append(3,'user','  以下是绑定当前用户的业务结果：合成通知');
+  append(4,'assistant','普通的合成回复');
+  append(5,'toolResult','合成天气结果',{message:{role:'toolResult',toolName:'personal_weather_get_brief',content:'合成天气结果'}});
+  append(6,'user','普通宿主投影保持外部来源');
+  const large=JSON.stringify({summary:'合成工具输出',data:'x'.repeat(10000),tail:'DISCARDED_PRIVATE_TOOL_TAIL'});
+  for (const [seq,role,name] of [[7,'tool','web_fetch'],[8,'toolResult','personal_weather_get_brief']]) append(seq,role,large,
+    {message:{role,toolName:name,toolCallId:'call-'+seq,content:[{type:'text',text:large}],details:{duplicate:large}}});
+  append(9,'toolResult','y'.repeat(4000),{message:{role:'toolResult',toolName:'web_fetch',content:'y'.repeat(4000)}});
+  const before=fs.readFileSync(host.file);
+  assert.deepEqual(f.store.ingestHost(host.file),{seen:9,retained:7});
+  assert.equal(f.store.raw(ingress).origin,'owner_said');assert.equal(f.store.searchRaw('普通的合成回复')[0].origin,'she_said');
+  assert.equal(f.store.searchRaw('合成天气结果')[0].origin,'tool_result');assert.equal(f.store.searchRaw('普通宿主投影')[0].origin,'external');
+  const rows=f.store.rawRows(),truncated=rows.filter(row=>row.text.includes('tool_output_truncated'));
+  assert.equal(truncated.length,2);assert.deepEqual(truncated.map(row=>row.origin).sort(),['external','tool_result']);
+  for (const row of truncated) {
+    assert.equal(row.text,large.slice(0,500)+`...[tool_output_truncated:${large.length}]`);
+    assert(row.body_json.length<1000);assert(!row.body_json.includes('DISCARDED_PRIVATE_TOOL_TAIL'));
+  }
+  assert(rows.some(row=>row.text==='y'.repeat(4000)));assert(!JSON.stringify(rows).includes('不应采集'));
+  assert(!JSON.stringify(rows).includes('以下是绑定当前用户的业务结果'));
+  assert.equal(f.store.ingestHost(host.file).retained,7);assert.deepEqual(fs.readFileSync(host.file),before);
+  host.append('host-owner',10,large,'toolResult',{toolName:'web_fetch'});
+  const legacy=readHostRecords(host.file).rows.find(row=>row.seq===10),legacyId=digest(canonical([legacy.sessionId,legacy.seq,legacy.eventHash]));
+  f.store.appendRaw({rawId:legacyId,sessionId:legacy.sessionId,eventSeq:legacy.seq,origin:'external',content:large,body:legacy.record,at:when});
+  assert.equal(f.store.ingestHost(host.file).retained,8);assert.equal(f.store.raw(legacyId).text,large,'an existing append-only mirror remains readable after upgrading');
+});
+
+test('topic impressions validate owner/basis and all structured attribute boundaries on creation and revision',t=>{
+  const f=fixture(t),raw=f.ingress('合成话题资料'),base={kind:'topic_impression',text:'合成话题印象',sources:[{rawId:raw}]};
+  const attrs={topic:'数值分析',aliases:['数分'],tone:'vent',importance:4,episodeIds:[digest('synthetic-episode')],lastOccurredAt:when,lastMentionedAt:'2026-11-02T02:00:00+08:00'};
+  for (const basis of ['inferred','observed','stated']) assert.equal(f.store.write({...base,about:'owner',basis,attrs},{runId:'topic-'+basis}).basis,basis);
+  for (const patch of [{about:'self',basis:'inferred'},{about:'owner',basis:'self'}]) assert.throws(()=>f.store.write({...base,attrs,...patch},{runId:'invalid-topic'}),/record_kind/);
+  const invalid=[{},...['', ' ', '数'.repeat(81),null,42].map(topic=>({topic})),
+    ...[null,'数分',[''],[' '],['数'.repeat(41)],Array(17).fill('数分'),Array(1)].map(aliases=>({...attrs,aliases})),
+    ...['angry',null].map(tone=>({...attrs,tone})),...[0,6,2.5,'3',null].map(importance=>({...attrs,importance})),
+    ...['bad',['bad'],[null],Array(51).fill(digest('episode')),Array(1)].map(episodeIds=>({...attrs,episodeIds})),
+    ...['lastOccurredAt','lastMentionedAt'].flatMap(key=>['not-a-date','2026-11-01','2026-02-30T00:00:00Z','2026-11-01T24:00:00Z',null].map(value=>({...attrs,[key]:value})))];
+  for (const bad of invalid) assert.throws(()=>f.store.write({...base,about:'owner',basis:'inferred',attrs:bad},{runId:'invalid-topic'}),/invalid_memory_attributes/);
+  const boundary=f.store.write({...base,about:'owner',basis:'inferred',attrs:{topic:'数'.repeat(80),aliases:Array(16).fill('分'.repeat(40)),episodeIds:Array(50).fill(digest('episode')),importance:1}},{runId:'boundary-topic'});
+  assert.throws(()=>f.store.revise(boundary.id,{action:'rewrite',text:boundary.text,expectedVersion:1,attrs:{topic:'数分',importance:6}},{runId:'invalid-revise'}),/invalid_memory_attributes/);
+  assert.equal(f.store.record(boundary.id).version,1);
+});
+
+test('entity/topic/alias scoring excludes generic emotion, deduplicates terms and retains discretion metadata within the injection budget',t=>{
+  const f=fixture(t),raw=f.ingress('数值分析这门课真难');
+  f.add('portrait','合成主人画像',raw);
+  const fact=f.add('fact','数值分析这门课真难',raw),inference=f.add('inference','数值分析这门课真难',raw,{attrs:{topics:['数值分析'],aliases:['数分']}});
+  const note=f.add('note','我用 Python 复核基线',raw),episode=f.add('episode','一起聊过《线性代数》的基线',raw,{valid_from:when,attrs:{tone:'casual',topic:'线性代数',lastMentionedAt:when}});
+  const topic=f.add('topic_impression','数值分析的合成印象 PRIVATE_RECORD_BODY',raw,{valid_from:when,
+    attrs:{topic:'数值分析',aliases:['数分'],importance:5,tone:'vent',lastOccurredAt:new Date().toISOString(),lastMentionedAt:when,episodeIds:[episode.id]}});
+  const occurred=Date.parse(topic.attrs.lastOccurredAt);
+  assert.equal(scoreRecall(topic,'数值分析',['数值分析'],occurred).score,17.5);
+  assert.equal(scoreRecall(topic,'数值分析',['数值分析'],occurred+30*86400000).score,15.5);
+  assert.equal(scoreRecall({...topic,attrs:{topic:'数值分析'}},'数值分析',['数值分析'],Date.parse(when)).score,16.5);
+  assert.deepEqual(queryEntities('今天真难受'),[]);assert.deepEqual(queryEntities('昨天，真的好难，感觉有点难受'),[]);
+  assert.deepEqual(queryEntities('the WHY should today really feel very'),[]);
+  for (const record of [fact,inference,note,episode,topic]) assert.equal(scoreRecall(record,'今天真难受',[],Date.now()).score,0);
+  const emotional=f.store.contextWithTrace('今天真难受');assert.equal(emotional.trace.hits.some(hit=>[fact.id,inference.id,note.id,episode.id,topic.id].includes(hit.recordId)),false);
+  const {context,trace}=f.store.contextWithTrace('数分期末考，CURRENT_QUERY_SECRET');
+  assert.deepEqual(context,f.store.context('数分期末考，CURRENT_QUERY_SECRET'));
+  assert.equal(trace.revision,context.revision);assert.equal(trace.generation,context.generation);
+  assert.equal(trace.recordCount,context.records.length);assert.equal(trace.injectedChars,JSON.stringify(context).length);
+  const hit=trace.hits.find(hit=>hit.recordId===topic.id);assert(hit.score>=12.5 && hit.score<=14.5);assert.deepEqual(hit.matchedTerms,['数分']);assert.equal(hit.topic,'数值分析');
+  const injected=context.records.find(record=>record.id===topic.id);
+  assert.equal(injected.valid_from,when);assert.equal(injected.tone,'vent');assert.equal(injected.lastMentionedAt,when);assert.equal(injected.topic,'数值分析');
+  assert(!JSON.stringify(trace).includes('PRIVATE_'));assert(!JSON.stringify(trace).includes('CURRENT_QUERY_SECRET'));assert(!JSON.stringify(trace).includes(topic.text));
+  const full=f.store.contextWithTrace('数值分析，数值分析');assert.equal(full.trace.hits.find(hit=>hit.recordId===inference.id).score,12);
+  assert.equal(f.store.contextWithTrace('WHY should the PYTHON analysis?').trace.hits.find(hit=>hit.recordId===note.id).score,4);
+  const quoted=f.store.contextWithTrace('最近，“线性代数”感觉好难'),past=quoted.context.records.find(record=>record.id===episode.id);
+  assert.equal(quoted.trace.hits.find(hit=>hit.recordId===episode.id).score,4);assert.equal(past.valid_from,when);assert.equal(past.tone,'casual');assert.equal(past.lastMentionedAt,when);
+  const tiny=f.store.contextWithTrace('数分',50);assert.equal(tiny.trace.recordCount,0);assert.deepEqual(tiny.trace.hits,[]);
+  assert.equal(tiny.trace.injectedChars,JSON.stringify(tiny.context).length);assert(JSON.stringify(tiny.context).length<=50);
+  const zeroFactFixture=fixture(t),factRaw=zeroFactFixture.ingress('数值分析真难'),fallback=zeroFactFixture.add('fact','数值分析真难',factRaw);
+  assert.equal(zeroFactFixture.store.contextWithTrace('今天真难受').trace.hits.find(hit=>hit.recordId===fallback.id).score,0,'legacy fact fallback is unscored');
+});
+
+test('topic impressions and their derivatives disappear on any source mask/forget through L0/L1/history and rebuilding',t=>{
+  const f=fixture(t);
+  for (const mode of ['mask','forget']) {
+    const raw=f.ingress('数值分析合成依据 '+mode),episode=f.add('episode','数值分析合成经历 '+mode,raw);
+    const topic=f.store.write({kind:'topic_impression',about:'owner',basis:'inferred',text:'数值分析合成话题 '+mode,attrs:{topic:'数值分析',aliases:['数分'],episodeIds:[episode.id]},sources:[{recordId:episode.id}]},{runId:'derive-topic'});
+    const derivative=f.store.write({kind:'note',about:'self',basis:'self',text:'数值分析自身笔记 '+mode,sources:[{recordId:topic.id}]},{runId:'derive-note'});
+    assert(f.store.contextWithTrace('数分').trace.hits.some(hit=>hit.recordId===topic.id));
+    if (mode==='mask') f.store.db.prepare('INSERT INTO memory_masks VALUES(?,?,?,?,?)').run(digest('topic-mask'),raw,null,null,'topic-mask');
+    else {
+      const result=f.store.forget([episode.id],{runId:'forget-topic-source'});
+      assert(result.ids.includes(topic.id));assert(result.ids.includes(derivative.id));assert.equal(f.store.record(topic.id).state,'forgotten');
+    }
+    f.store.rebuild();
+    for (const record of [episode,topic,derivative]) {
+      assert.equal(f.store.get(record.id),null);assert.deepEqual(f.store.history(record.id),[]);
+      assert(!f.store.search('数值分析',{history:true}).some(item=>item.id===record.id));
+      assert(!f.store.contextWithTrace('数分').trace.hits.some(hit=>hit.recordId===record.id));
+    }
+  }
+});
+
+test('v3 prompt hooks emit correlated metadata-only recall/change events, including empty recalls, without affecting successful prompts on trace failure',async t=>{
+  const f=fixture(t),host=hostDatabase(f);t.after(()=>host.db.close());
+  const topic=f.add('topic_impression','数值分析的印象 PRIVATE_RECORD_BODY',f.ingress('PRIVATE_SOURCE_BODY'),{attrs:{topic:'数值分析',aliases:['数分'],tone:'vent',lastMentionedAt:when}});
+  const config=withAccess({channels:{'kurumi-qq':{ownerId:owner,stateDir:path.join(f.root,'channel')}},agents:{entries:{main:{workspace:f.workspace}}}},owner);
+  const pluginConfig={continuity:{enabled:true},continuityStoreAdapter:'records-sqlite',system:{enabled:true,records:true,raw:true,l0:true,hostDatabase:host.file}},hooks={},tools={};
+  const warnings=[],api={config,pluginConfig,registrationMode:'full',runtime:{state:{resolveStateDir:()=>f.root}},logger:{warn:value=>warnings.push(value)},on(name,fn){(hooks[name]??=[]).push(fn);},registerTool(factory,meta){tools[meta.name]=factory;}};
+  createMemoryPlugin().register(api);
+  let number=0;
+  const turn=raw=>{
+    const runId='trace-run-'+ ++number,sessionId='trace-session',hook={agentId:'main',senderId:owner,channel:'kurumi-qq',trigger:'user',sessionKey:key,sessionId,runId,workspaceDir:f.workspace,
+      toolAuthority:{allows:()=>true,assertActive(){}},hookInvocation:{assertActive(){}}};
+    for (const fn of hooks.reply_dispatch) fn({ctx:{CommandAuthorized:true,ChatType:'direct',SenderId:owner,OriginatingChannel:'kurumi-qq',OriginatingTo:'user:'+owner,SessionKey:key,RawBody:raw,MessageSid:'trace-message-'+number,Timestamp:Date.now()}});
+    return {hook,prompt:hooks.before_prompt_build.map(fn=>fn({},hook)).find(value=>value?.appendSystemContext?.includes('KURUMI_MEMORY_RECORDS_V3'))};
+  };
+  const first=turn('数分期末考，PRIVATE_CURRENT_REQUEST'),file=path.join(f.root,'channel/memory-events.jsonl');
+  assert.match(first.prompt.appendSystemContext,/记忆仅作背景知晓，不等于每轮必提/u);assert.match(first.prompt.appendSystemContext,/优先利落办事/u);assert.match(first.prompt.appendSystemContext,/短期内不重复提/u);
+  const event=JSON.parse(fs.readFileSync(file,'utf8').trim());
+  assert.equal(event.kind,'memory.context_recalled');assert.equal(event.source,'kurumi-memory');
+  assert.deepEqual(event.correlation,{sessionId:'trace-session',sessionKey:key,runId:'trace-run-1',qqMessageId:'trace-message-1'});
+  const payload=JSON.parse(first.prompt.prependContext.split('\n')[1]);
+  assert.equal(event.data.recordCount,payload.records.length);assert.equal(event.data.injectedChars,JSON.stringify(payload).length);
+  assert(event.data.hits.some(hit=>hit.recordId===topic.id && hit.matchedTerms.includes('数分')));
+  assert.deepEqual(Object.keys(event.data).sort(),['generation','hits','injectedChars','recordCount','revision']);
+  assert(!fs.readFileSync(file,'utf8').includes('PRIVATE_'));assert.equal(fs.statSync(file).mode&0o077,0);
+  const toolCallId='trace-write',toolContext={senderIsOwner:true,requesterSenderId:owner,agentId:'main',messageChannel:'kurumi-qq',sessionId:'trace-session',sessionKey:key,
+    deliveryContext:{channel:'kurumi-qq',to:'user:'+owner,accountId:'default'},getRuntimeConfig:()=>config,assertInvocationCurrent(){}};
+  for (const fn of hooks.before_tool_call) fn({toolName:'kurumi_memory_records',toolCallId},{...first.hook,toolCallId});
+  await tools.kurumi_memory_records.create(toolContext).execute(toolCallId,{action:'write',expectedVersion:0,record:{kind:'note',about:'self',basis:'self',text:'PRIVATE_TOOL_RECORD',sources:topic.sources}});
+  const saved=fs.readFileSync(file,'utf8');assert(!saved.includes('PRIVATE_'));assert.equal(saved.trim().split('\n').map(JSON.parse).at(-1).kind,'memory.record_changed');
+  pluginConfig.system.l0=false;turn('PRIVATE_EMPTY_RECALL');
+  const empty=fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse).at(-1);
+  assert.equal(empty.data.recordCount,0);assert.equal(empty.data.injectedChars,0);assert.deepEqual(empty.data.hits,[]);
+  fs.renameSync(file,file+'.saved');fs.mkdirSync(file);pluginConfig.system.l0=true;
+  const traceFailure=turn('数分，PRIVATE_TRACE_FAILURE');assert(traceFailure.prompt.prependContext.includes(topic.text));assert(warnings.some(value=>value.includes('trace unavailable')));
+  assert(warnings.every(value=>!value.includes('PRIVATE_')));
 });

@@ -4,12 +4,12 @@ const containers = new Set(['events', 'calls', 'timeline', 'turns', 'items', 'ac
   'denied', 'retries', 'failures', 'recoveries', 'clarificationRetries', 'correlation', 'data', 'summary', 'evidence',
   'diagnostics', 'functions', 'schemas', 'tools', 'fingerprints', 'targetResults', 'modelTurns', 'models', 'usage', 'sources', 'settings', 'ids', 'contextEvents',
   'nodes','node','detail','details','references','links','sourceStatus','issues','backgroundRequests','backgroundUsage','feedback','notification',
-  'inboundMetrics', 'replyMetrics']);
+  'inboundMetrics', 'replyMetrics', 'memoryTrace', 'hits', 'toolCalls', 'recordChanges']);
 const identifiers = new Set(['id', 'receiptId', 'sessionId', 'sessionKey', 'session', 'runId', 'traceId', 'spanId', 'parentSpanId',
   'qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'taskId', 'conversationId',
   'senderId', 'recipientId', 'eventKey', 'draftId', 'grantId', 'itemId', 'confirmationMessageId', 'sourceMessageId', 'groupId',
   'presentationMessageId', 'messageId', 'eventRef', 'toolCallId', 'parentToolCallId', 'failedToolCallId', 'recoveredToolCallId',
-  'barrierToolCallId', 'loadId', 'sha256', 'resultFingerprint', 'ledgerId','bvid','commentId','executionId','spanId','parentSpanId','parentId']);
+  'barrierToolCallId', 'loadId', 'sha256', 'resultFingerprint', 'ledgerId','bvid','commentId','executionId','spanId','parentSpanId','parentId','recordId']);
 const labels = new Set(['source', 'kind', 'view', 'tool', 'declaredTool', 'outcome', 'errorCode', 'code',
   'type', 'level', 'subsystem', 'status', 'hostStatus', 'decision', 'permission', 'domain', 'business','relationship','captureStatus','scope','coverage','actionKind', 'action', 'failureCode',
   'consumptionResult', 'lastStatus', 'lastDeliveryStatus', 'scheduleKind', 'sessionTarget', 'correlationQuality',
@@ -22,7 +22,7 @@ const facts = new Set(['schemaVersion', 'epochMs', 'durationMs', 'count', 'total
   'replyToIsQuote', 'isTailDispatch', 'loadedSurfaceKnown', 'activeProcessVerified', 'createdAtMs', 'updatedAtMs', 'nextRunAtMs', 'lastRunAtMs', 'presentationOrder',
   'createdAtUtc', 'updatedAtUtc', 'committedAtUtc', 'expiresAtUtc', 'issuedAtUtc', 'consumedAtUtc', 'presentedAtUtc', 'sentAtUtc',
   'scheduledAtUtc', 'dispatchedAtUtc', 'deliveredAtUtc', 'version', 'expectedVersion', 'generation', 'revision', 'revisionBefore', 'revisionAfter', 'summaries', 'bytes', 'nameVersion', 'available', 'metadataOnly', 'totalRows', 'hiddenKnown', 'failureRate', 'averageDurationMs', 'measured', 'startedAtMs', 'finishedAtMs', 'exitCodeAvailable', 'exitCode','historicalRecord','historyAvailable','generationSucceeded','notificationDelivered','listBodyPresent','bodyPresent', 'known', 'usageAvailable', 'input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens', 'inputTokens', 'outputTokens', 'fallbackKnown', 'cacheHit', 'stale', 'resultCount', 'missing', 'compacted', 'tokensBefore', 'tokensAfter', 'summaryChars',
-  'characters', 'hasLongHash', 'stderrRecorded']);
+  'characters', 'hasLongHash', 'stderrRecorded', 'recalledCount', 'injectedChars', 'score']);
 // Summary is opt-in presentation, not an authorization boundary. Preserve
 // identifiers/codes verbatim: Unicode, slashes and spaces are valid diagnostics.
 const identifier = value => typeof value === 'string';

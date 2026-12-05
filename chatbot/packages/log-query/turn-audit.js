@@ -1,5 +1,6 @@
 // Pure frontend/backend inspection of the supplied evidence. No runtime reads or sends.
 import {epochMs} from '../observability/index.js';
+import {sanitizeMemoryRecall,sanitizeMemoryChange} from '../observability/memory-trace.js';
 import {callMembers,collectErrors,pairCalls} from './log-query-views.mjs';
 
 const silent = item => item.data?.isSilent === true || /^(?:NO_REPLY|HEARTBEAT_OK)$/u.test(String(item.data?.text ?? '').trim());
@@ -131,6 +132,11 @@ export function buildTurnAudit(events, options = {}) {
   const hostAdmin = events.filter(item=>item.source==='host-admin').map(item=>({kind:item.kind,
     proposalId:item.correlation.proposalId,actionId:item.data.actionId,status:item.data.status??item.data.state,
     state:item.data.state,error:item.data.error}));
+  const recalls=events.filter(item=>item.kind==='memory.context_recalled').map(item=>sanitizeMemoryRecall(item.data));
+  const memoryTrace={recalledCount:recalls.reduce((n,item)=>n+item.recordCount,0),injectedChars:recalls.reduce((n,item)=>n+item.injectedChars,0),
+    hits:recalls.flatMap(item=>item.hits),
+    toolCalls:tools.filter(item=>['kurumi_memory','kurumi_memory_records','kurumi_memory_raw'].includes(item.tool)).map(item=>({tool:item.tool,outcome:item.outcome,businessOutcome:item.businessOutcome})),
+    recordChanges:events.filter(item=>item.kind==='memory.record_changed').map(item=>sanitizeMemoryChange(item.data))};
   const reasons = [];
   if (errors.length) reasons.push('errors');
   if (accessDenials.length) reasons.push('access_denied');
@@ -140,7 +146,7 @@ export function buildTurnAudit(events, options = {}) {
   if (warnings.length) reasons.push('host_warnings');
   if (tools.some(tool=>tool.outcome==='pending')) reasons.push('pending_tools');
   if (subagents.some(item=>!succeeded(item.status))) reasons.push('subagent_not_succeeded');
-  return {inbound,outbound,tools,subagents,hostAdmin,warnings,errors,accessDenials,
+  return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,warnings,errors,accessDenials,
     verdict:{status:failed?'failed':reasons.length?'warn':'clean',reasons}};
 }
 
@@ -148,6 +154,7 @@ export function formatTurnAudit(report) {
   return [`回合体检 ${report.verdict.status}${report.verdict.reasons.length?'：'+report.verdict.reasons.join(', '):''}`,
     `入站 ${report.inbound.count}，出站 ${report.outbound.count}，工具 ${report.tools.length}，子代理 ${report.subagents.length}，主机管理 ${report.hostAdmin.length}`,
     `错误 ${report.errors.length}，警告 ${report.warnings.length}，权限拒绝 ${report.accessDenials.length}`,
+    `记忆召回 ${report.memoryTrace.recalledCount}，注入 ${report.memoryTrace.injectedChars} 字符，记忆工具 ${report.memoryTrace.toolCalls.length}，记录变更 ${report.memoryTrace.recordChanges.length}`,
     ...report.tools.map(item=>`工具 ${item.tool} ${item.outcome} business=${item.businessOutcome}`
       +(item.errorCode?` code=${item.errorCode}`:'')+(item.durationMs!=null?` ${item.durationMs}ms`:'')
       +[item.browserAction,item.browserTargetId,item.browserUrl].filter(Boolean).map(value=>' '+value).join('')),
