@@ -37,6 +37,7 @@ function parse(argv) {
     if (flag === '--clean' || flag === '--no-snapshot-prod') {options.snapshotProd = false; continue;}
     if (flag === '--snapshot-prod') {options.snapshotProd = true; continue;}
     if (flag === '--live-external') {options.liveExternal = true; continue;}
+    if (flag === '--enable-proactive') {options.enableProactive = true; continue;}
     if (flag === '--turn-audit') continue; // Always enabled; accepted for scripts shared with kurumi log.
     const key = flags.get(flag) ?? ({'--message': 'messages', '--image': 'images', '--file': 'files'})[flag];
     if (!key || !argv.length) throw Error('invalid_sim_cli_argument');

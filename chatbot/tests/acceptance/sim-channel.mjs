@@ -32,7 +32,7 @@ const reportPath = (repo, id) => path.join(repo, 'test-output/sim-sessions', ses
 const hostWorkspaceFor = sandboxRoot => path.join(path.dirname(sandboxRoot), path.basename(sandboxRoot) + '-space');
 
 export function buildSimConfig({repo = SIM_REPO, sandboxRoot, prodRoot = DEFAULT_PROD_ROOT, onebot,
-  botId = '1794511189', snapshotProd = true, liveExternal = false, mockModel} = {}) {
+  botId = '1794511189', snapshotProd = true, liveExternal = false, enableProactive = false, mockModel} = {}) {
   if (!path.isAbsolute(sandboxRoot ?? '')) throw Error('sim_sandbox_must_be_absolute');
   sandboxRoot = path.resolve(sandboxRoot);
   privateDir(sandboxRoot);
@@ -81,7 +81,7 @@ export function buildSimConfig({repo = SIM_REPO, sandboxRoot, prodRoot = DEFAULT
   const host = plugin('kurumi-host-control');
   host.exec = {...host.exec, workdir: hostWorkspace};
   host.hostPaths = {...host.hostPaths, defaultWorkspace: hostWorkspace};
-  host.proactive = {...host.proactive, enabled: false};
+  if (!enableProactive) host.proactive = {...host.proactive, enabled: false};
   plugin('kurumi-mail').allowedRecipients = [];
   plugin('kurumi-e7').cacheRoot = path.join(sandboxRoot, 'state/kurumi-e7');
   Object.assign(plugin('kurumi-promilia'), {cacheRoot: path.join(sandboxRoot, 'state/kurumi-promilia/public'), planRoot: path.join(sandboxRoot, 'state/kurumi-promilia/private')});
@@ -269,7 +269,7 @@ globalThis.fetch = async (input, init) => {
 
 export async function createSimController(options = {}) {
   const {repo = SIM_REPO, prodRoot = DEFAULT_PROD_ROOT, snapshotProd = true, liveExternal = false,
-    mockModel, botId = '1794511189', idleTimeoutMs = 30 * 60 * 1000} = options;
+    enableProactive = false, mockModel, botId = '1794511189', idleTimeoutMs = 30 * 60 * 1000} = options;
   const sessionId = sessionName(options.sessionId ?? randomUUID());
   if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 1) throw Error('invalid_sim_idle_timeout');
   const env = buildSimEnv({prodRoot, liveExternal, mockModel});
@@ -396,7 +396,7 @@ export async function createSimController(options = {}) {
         return {url: row.url};
       }}});
     stage = 'config';
-    config = buildSimConfig({repo, sandboxRoot, prodRoot, onebot: {...peer, token}, botId, snapshotProd, liveExternal, mockModel});
+    config = buildSimConfig({repo, sandboxRoot, prodRoot, onebot: {...peer, token}, botId, snapshotProd, liveExternal, enableProactive, mockModel});
     if (liveExternal) closeExternal = await guardSimExternal(config);
     const preload = filePreload(sandboxRoot, sessionId);
     stage = 'gateway';
