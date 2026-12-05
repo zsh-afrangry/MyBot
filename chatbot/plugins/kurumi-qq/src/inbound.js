@@ -10,6 +10,7 @@ import {account, CHANNEL, Ledger, OWNER_WORKSPACE_FILE_TYPES, sendPayload, stage
 import {isReceiptReply,privateTextFeedback} from '../../../packages/qq-delivery/private-text-feedback.js';
 import {stageImage,readPrivateQuote} from './media.js';
 import {receiveAttachments,attachmentContext,shouldReplyToFailedAttachments} from './attachments.js';
+import {createTurnProgressController} from './progress.js';
 const MAX_TEXT_LENGTH=16000;
 const MAX_BATCH_MESSAGES=16;
 
@@ -146,7 +147,7 @@ export function createOneBotInbound(options){
  };
 }
 
-async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,stageFile=stageAttachment,stageMedia=stageImage,stageImageToWorkspace=stageWorkspaceImage,composeNotice},entries,turnAdoptionLifecycle,feedback){
+async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,stageFile=stageAttachment,stageMedia=stageImage,stageImageToWorkspace=stageWorkspaceImage,composeNotice,progressMinIntervalMs,progressMaxCount,silenceFallbackMs,formatSilenceFallback},entries,turnAdoptionLifecycle,feedback){
   const {msg,route,timestamp,senderName}=entries.at(-1);
   const subject=activeSubject(cfg,msg.senderId,'chat.use');
   assertInboundRoute(cfg,subject,route);
@@ -214,9 +215,9 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
     correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey,senderId:subject.qq},
     data:{messageIds:entries.map(entry=>entry.msg.messageId),batched}});
   }catch{}
-  let index=0,deliveryError,progressText='';const progressSent=new Set();
+  let index=0,deliveryError;
   let deliveredCount=0,suppressedBlockCount=0,suppressedFinalCount=0,sawSilentReply=false,assistantStarted=false;
-  const deliverReply=async(payload,info)=>{
+  const deliverReply=async(payload,info,progressReserved=false)=>{
    const rawText=payload?.text?.trim()??'';
    if(payload?.isSilent===true||/^(?:NO_REPLY|HEARTBEAT_OK)$/u.test(rawText))sawSilentReply=true;
    // Report unsent/filtered replies explicitly so OpenClaw does not treat a suppressed
@@ -225,26 +226,48 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
     if(info.kind==='block')suppressedBlockCount++;else if(info.kind==='final')suppressedFinalCount++;
     return {visibleReplySent:false};
    }
-   if(info.kind==='block'){
-    const text=payload.text?.trim();if(!text || progressSent.has(text)){suppressedBlockCount++;return {visibleReplySent:false};}progressSent.add(text);
-   }
+   if(info.kind==='block'&&!progressReserved&&!progress.tryConsumeCommentary(payload.text).allowed)return {visibleReplySent:false};
    const urls=Array.isArray(payload.mediaUrls)&&payload.mediaUrls.length?payload.mediaUrls:(payload.mediaUrl?[payload.mediaUrl]:[]);
    const args={cfg,to,signal,text:payload.text??'',mediaUrl:urls[0],...(urls.length>1?{mediaUrls:urls}:{}),replyToId:payload.replyToId,key:`in:${msg.id}:${index++}`};
-   targetSubject(to,cfg,'qq.reply');
+   signal?.throwIfAborted();targetSubject(to,cfg,'qq.reply');
    const receipt=await (deliverOverride??sendPayload)({...args,onTextPlan:feedback?.plan});
    deliveredCount++;
+   progress.markVisibleDelivery();
    if(info.kind==='final'&&subject.role==='owner'&&receipt?.messageId&&payload.text)recordConfirmationDelivery({accountId:'default',conversationId:to,sourceMessageId:msg.messageId,messageId:String(receipt.messageId),text:payload.text});
   };
-  await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({ctx,cfg,dispatcherOptions:{deliver:deliverReply,
-   onError:e=>{deliveryError=e;log?.error?.(`Kurumi QQ reply delivery failed: ${safeErrorSummary(e)}`);}},replyOptions:{disableBlockStreaming:true,commentaryProgressEnabled:true,commentaryPayloadsEnabled:true,allowToolLifecycleWhenProgressHidden:true,
-   ...(turnAdoptionLifecycle&&{turnAdoptionLifecycle}),
-   // SDK partials contain sanitized visible assistant text; reasoning uses a different callback.
-   // Buffer the full message and flush only when a real tool begins. Final-only text stays final.
-   onPartialReply:payload=>{progressText=typeof payload.text==='string'?payload.text:progressText;return false;},
-   onAssistantMessageStart:()=>{assistantStarted=true;progressText='';},
-   onToolStart:async()=>{const text=progressText;progressText='';await deliverReply({text,isCommentary:true},{kind:'block'});},
-  }});
-  if(deliveryError)throw deliveryError;
+  const progress=createTurnProgressController({signal,
+   minIntervalMs:progressMinIntervalMs??cfg.channels?.[CHANNEL]?.progressMinIntervalMs,
+   maxTransitions:progressMaxCount??cfg.channels?.[CHANNEL]?.progressMaxCount,
+   silenceFallbackMs:silenceFallbackMs??cfg.channels?.[CHANNEL]?.silenceFallbackMs,
+   formatSilenceFallback,
+   // Natural commentary has already reserved the shared gate. The one-shot host
+   // silence notice is separate from that budget and never starts another model run.
+   deliverTransition:text=>deliverReply({text,isCommentary:true},{kind:'block'},true),
+   onSummary:data=>{
+    try{
+     if(cfg?.channels?.[CHANNEL]?.stateDir)createTraceSink(path.join(cfg.channels[CHANNEL].stateDir,'trace-events.jsonl')).emit({source:'trace-events',kind:'qq.progress_summary',
+      correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey,senderId:subject.qq},data});
+    }catch{} // Counts only; diagnostics cannot affect delivery or the inbound ledger.
+   },
+  });
+  progress.start();
+  try{
+   await runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher({ctx,cfg,dispatcherOptions:{deliver:(payload,info)=>deliverReply(payload,info),
+    onError:e=>{deliveryError=e;log?.error?.(`Kurumi QQ reply delivery failed: ${safeErrorSummary(e)}`);}},replyOptions:{disableBlockStreaming:true,commentaryProgressEnabled:true,commentaryPayloadsEnabled:true,allowToolLifecycleWhenProgressHidden:true,
+    // Channel-owned natural progress must receive preambles even when SDK tool
+    // summaries are hidden. Its stock tool/progress text stays suppressed.
+    suppressDefaultToolProgressMessages:true,
+    ...(turnAdoptionLifecycle&&{turnAdoptionLifecycle}),
+    // Partials are absent on some buffered/queued turns; SDK preambles still carry
+    // sanitized visible commentary. Reasoning belongs to a different callback.
+    onPartialReply:progress.onPartialReply,
+    onAssistantMessageStart:()=>{assistantStarted=true;progress.onAssistantMessageStart();},
+    onItemEvent:progress.onItemEvent,
+    onToolStart:progress.onToolStart,
+   }});
+   if(deliveryError)throw deliveryError;
+  }finally{progress.stop();}
+  suppressedBlockCount+=Object.values(progress.summary().suppressed).reduce((sum,count)=>sum+count,0);
   if(deliveredCount===0&&!sawSilentReply&&(suppressedBlockCount>0||suppressedFinalCount>0||assistantStarted)){
    log?.warn?.('Kurumi QQ turn completed with zero outbound deliveries');
    try{
