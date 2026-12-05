@@ -2,7 +2,7 @@
 // Keep policy checks and transactional execution explicit, rather than hiding
 // language rules inside a storage method.
 import {createHash} from 'node:crypto';
-import {validateCommand, validateScheduleCommand, prepareAddedItem, prepareItemChange} from './model.js';
+import {validateCommand, validateScheduleCommand, validateFormatCommand, prepareAddedItem, prepareItemChange} from './model.js';
 import {assertCurrentRequest, listRequestKey, checkRequestReplay} from './requests.js';
 
 function stable(value) {
@@ -27,7 +27,10 @@ export function createListService(policy) {
         return {...JSON.parse(previous.result_json), idempotent: true};
       }
       let result;
-      if (['schedule', 'pause', 'resume'].includes(args.action)) {
+      if (args.action === 'format') {
+        validateFormatCommand(args);
+        result = store.changeFormat(args, auditContext);
+      } else if (['schedule', 'pause', 'resume'].includes(args.action)) {
         validateScheduleCommand(args);
         if (args.action === 'schedule') policy.checkSchedule(permit);
         result = store.changeSchedule(args, auditContext);

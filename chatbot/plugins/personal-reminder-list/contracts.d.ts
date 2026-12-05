@@ -1,5 +1,9 @@
 /** Synchronous domain contracts. Transport identity is checked outside Policy. */
-export type Action = 'add'|'update'|'complete'|'void'|'reopen'|'schedule'|'pause'|'resume';
+export type Action = 'add'|'update'|'complete'|'void'|'reopen'|'schedule'|'pause'|'resume'|'format';
+export interface DigestFormat {
+  numbering: 'none'|'dot'|'comma'|'alpha'; fieldOrder: ('ddl'|'content'|'note')[];
+  showItemId: boolean; sortBy: 'api_default'|'ddl_asc';
+}
 export interface ListRequest {
   raw: string; at: number; messageId: string; sessionKey: string; sessionId?: string;
   /** Default-policy admission hints, not transport credentials. */
@@ -7,7 +11,7 @@ export interface ListRequest {
 }
 export interface ListCommand {
   action: Action; id?: string; query?: string; expectedVersion?: number;
-  title?: string; content?: string|null; note?: string|null; ddl?: string|null; times?: string[];
+  title?: string; content?: string|null; note?: string|null; ddl?: string|null; times?: string[]; format?: Partial<DigestFormat>;
 }
 export interface Item {
   id: string; title: string; content: string|null; note: string|null; ddl: string|null;
@@ -33,7 +37,7 @@ export interface Policy {
   checkSchedule(request: ListRequest): void;
 }
 export interface StoreOptions {root: string; ownerId: string; now?: () => number; defaultTimes?: string[]}
-export interface Settings {ownerId: string; times: string[]; enabled: boolean; version: number; timezone: string}
+export interface Settings {ownerId: string; times: string[]; enabled: boolean; version: number; timezone: string; format: DigestFormat}
 export interface Context {messageId?: string; sessionKey?: string; runId?: string}
 export interface Rejected {ok: false; error: {code: string; message: string}; candidates?: Item[]}
 export interface Changed {ok: true; action: Action; item?: Item; settings?: Settings}
@@ -49,6 +53,7 @@ export interface Store {
   request(key: string): {payload_hash: string; result_json: string}|undefined;
   recordRequest(key: string, hash: string, result: Changed): void;
   changeSchedule(args: ListCommand, context: Context): Changed;
+  changeFormat(args: ListCommand, context: Context): Changed;
   addItem(fields: Fields, context: Context): Changed;
   changeItem(args: ListCommand, row: Row, fields: Fields, context: Context): Changed;
   claimDigest(time: string): {slotKey: string; text: string; count: number}|undefined;

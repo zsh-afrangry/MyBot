@@ -205,7 +205,7 @@ test('digest skips API outside due slot and records an empty shared list without
 test('shared digest text is neutral and keeps km IDs, content and note', async t => {
   const root = temp(t), now = () => Date.parse('2026-10-17T18:00:05+08:00'); let output = '';
   await runRemoteDigest({root, ownerId: owner, now}, {allTasks: async () => [row(7, {detail: '带身份证', event_date: '2026-10-18', event_time: '09:30:00'})]}, '18:00', x => output += x);
-  assert.match(output, /^提醒列表 · 2026-10-17 18:00（Asia\/Shanghai）\n未完成 1 项：\n1\. 查党员材料〔km:7〕\n   DDL：2026-10-18 09:30\n   内容：带身份证\n   备注：越快越好\n$/);
+  assert.match(output, /^提醒列表 · 2026-10-17 18:00（Asia\/Shanghai）\n未完成 1 项：\n事项：查党员材料〔km:7〕\nDDL：2026-10-18 09:30\n内容：带身份证\n备注：越快越好\n$/);
   assert.doesNotMatch(output, /主人/);
 });
 test('digest outage neither claims slot nor announces stale list; schedule race drops result', async t => {
@@ -316,5 +316,5 @@ test('shared-mode tools describe only shared states and km IDs', t => {
   assert.deepEqual(sharedToolDeclarations.map(d => d.name).sort(), Object.keys(tools).sort());
   const manage = sharedToolDeclarations.find(d => d.name === 'personal_reminder_list_manage').description;
   assert.match(manage, /最多8个不同事项/); assert.doesNotMatch(manage, /无需带码确认，一条消息一项/);
-  assert.match(manage, /schedule\/pause\/resume一条消息一项/);
+  assert.match(manage, /schedule\/pause\/resume\/format一条消息一项/);
 });

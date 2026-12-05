@@ -8,7 +8,7 @@ import {ListStore} from './store.js';
 export function createListRegistry() {
   const registry = createAdapterRegistry({domain: 'reminder-list',
     policyMethods: ['intent', 'hasListName', 'wantsContinuousEntry', 'isContinuationCandidate', 'isStandaloneReminder', 'authorize', 'checkText', 'checkFacts', 'checkSchedule'],
-    storeMethods: ['now', 'close', 'transaction', 'expire', 'settings', 'get', 'select', 'request', 'recordRequest', 'changeSchedule', 'addItem', 'changeItem', 'claimDigest', 'observeDeliveries', 'markUnobserved'],
+    storeMethods: ['now', 'close', 'transaction', 'expire', 'settings', 'get', 'select', 'request', 'recordRequest', 'changeSchedule', 'changeFormat', 'addItem', 'changeItem', 'claimDigest', 'observeDeliveries', 'markUnobserved'],
   });
   registry.registerPolicy('default', defaultListPolicy);
   registry.registerStore('sqlite', options => new ListStore(options));

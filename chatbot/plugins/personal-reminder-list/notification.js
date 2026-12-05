@@ -19,7 +19,7 @@ export function registerDigestNotice(api,options,{loadItems,composeNotice,now=Da
       if(!settings.enabled||!settings.times.includes(params.slot)||!dueSlot(params.slot,now())){respond(true,{});return;}
       digest=loadItems?store.claimRemoteDigest(params.slot,await loadItems(),settings.version):store.claimDigest(params.slot);
       if(!digest?.count){respond(true,{});return;}
-      const facts=digestFacts(digest.items,digest.at);
+      const facts=digestFacts(digest.items,digest.at,settings.format);
       stage='generation';
       const reply=await compose({request:{subjectId:owner.qq,agentId:'main',sessionKey:sessionFor(owner),accountId:'default',to:'user:'+owner.qq},
         check,sourceTool:'personal_reminder_list_digest',facts:{kind:'scheduled_reminder_list_opening',at:digest.at,timezone:'Asia/Shanghai',count:digest.count},

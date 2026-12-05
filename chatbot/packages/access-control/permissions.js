@@ -92,7 +92,7 @@ const POLICIES = {
   kurumi_flights: actions({'flights.read': ['query', 'reminder'],
     'flights.track': ['track_propose', 'track_commit', 'track_list', 'track_status', 'track_cancel']}),
   e7_data: actions({'e7.read': ['search', 'hero', 'artifact', 'dictionary', 'codes', 'news', 'builds', 'reviews', 'rankings', 'content', 'gvg', 'fates', 'packs']}),
-  personal_reminder_list_manage: actions({'reminder-list.schedule': ['schedule', 'pause', 'resume']}, 'reminder-list.manage'),
+  personal_reminder_list_manage: actions({'reminder-list.schedule': ['schedule', 'pause', 'resume', 'format']}, 'reminder-list.manage'),
   kurumi_memory: actions({'memory.read': ['list', 'search']}, 'memory.manage'),
   kurumi_memory_records: actions({'memory.read': ['search', 'get', 'history'],
     'memory.manage': ['write', 'revise', 'supersede', 'retract', 'forget']}),

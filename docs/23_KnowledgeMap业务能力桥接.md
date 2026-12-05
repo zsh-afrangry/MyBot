@@ -1,4 +1,4 @@
-状态：开发中（定时播报格式设置方案讨论；既有共享业务能力已验收）
+状态：开发中（定时播报格式设置；既有共享业务能力已验收）
 
 # KnowledgeMap共享业务：提醒列表、记账与天气
 
@@ -29,12 +29,14 @@
 - 同一消息内，同目标同参重试复用原结果且不额外计数；同目标不同参数拒绝，需新消息维护。
 - 逐项提交，成功项独立生效。逐项反馈与原消息查询见[文档34](34_统一反馈模块.md#接口)。
 - 结果未知时只能用相同参数重试核对，不得改写旧库、转建一次性提醒或自动化任务。
-- `schedule/pause/resume` 仍一条消息一项。
+- `schedule/pause/resume/format` 仍一条消息一项。
 
 ### 每日播报
 
 - 默认每天 00:00、08:00、12:00、18:00（Asia/Shanghai），24:00 等同 00:00；时刻集合最多 24 项，次数等于时刻数，可修改或暂停/恢复。设置以本地 settings 为准，`defaultTimes` 只用于首次建库。
-- 原生 Cron 运行 `chatbot/scripts/reminder-list.mjs run --slot HH:mm`。slot 是“日期 + 设定时刻”的一次计划播报，同一 slot 只生成一次。固定 CLI 经鉴权的本机 RPC 让宿主从业务 API 读取完整有效列表，按 API 返回顺序呈现事项明细一次；模型只写一段自然开场（时刻、时区、数量），不注入逐项资料。
+- 原生 Cron 运行 `chatbot/scripts/reminder-list.mjs run --slot HH:mm`。slot 是“日期 + 设定时刻”的一次计划播报，同一 slot 只生成一次。固定 CLI 经鉴权的本机 RPC 让宿主从业务 API 读取完整有效列表，按持久格式设置呈现事项明细一次；模型只写一段自然开场（时刻、时区、数量），不注入逐项资料。
+- 格式通过 `personal_reminder_list_manage({action:"format",format:{...}})` 局部更新，保存在本地 `settings.format_json`，查询返回 `settings.format`；省略字段保持当前值。这类程序格式偏好不写人格记忆，格式变更递增设置版本、审计和幂等账本，Cron 时刻保持不变。
+- 默认 `numbering="none"`（`事项：标题〔ID〕`）、`fieldOrder=["ddl","content","note"]`、`showItemId=true`、`sortBy="api_default"`。编号另支持 `dot`（1. ）、`comma`（1、）和 `alpha`（A. 至 Z. 后 AA.）；字段顺序必须为三字段的完整排列。DDL 始终显示，可空内容/备注仅非空时显示；`showItemId=false` 隐藏 ID。`ddl_asc` 按截止时间升序，无 DDL 置后，同截止时间及无 DDL 的相对顺序保持；日期型按 Asia/Shanghai 23:59，已有 `deadlineMs` 时用精确值。
 - 只有查询成功、设置版本一致、处于设定时刻后 2 分钟窗口内且该 slot 未被占用时才准备正文。空列表跳过；API 故障不宣告空列表，也不读旧库；完整正文超过 500000 字节失败，不截断。
 - 模型生成失败明确记为未发送，不发固定兜底，不自动补发。开场校验记录空文案、换行和具体事项重复，错误保留规则和生成记录引用，不复制被拒的私密正文。
 - 投递账本记录 prepared/skipped/delivered/failed/unknown。清单成功需要本 slot 已生成非空冻结正文、Cron 执行成功且有送达回执；失败运行的错误通知即使送达，也只表示通知送达。未知送达不自动重发。
@@ -59,7 +61,7 @@
 | `knowledge_bill_manage` | `bills.manage` | `action=update\|delete`，带 `id` 和 `expected_version` |
 | `knowledge_bill_import` | `bills.read`（`preview\|status\|batches`）/ `bills.manage`（`commit`） | [账单导入接口](38_月度邮件账单导入与多格式读取.md#接口) |
 | `personal_reminder_list_get` | `reminder-list.read` | 查询共享有效项或历史，同时返回本地播报设置 |
-| `personal_reminder_list_manage` | `reminder-list.manage`；`schedule/pause/resume` 为 `reminder-list.schedule` | 新增、修改、完成、作废、恢复和播报设置 |
+| `personal_reminder_list_manage` | `reminder-list.manage`；`schedule/pause/resume/format` 为 `reminder-list.schedule` | 新增、修改、完成、作废、恢复和播报设置 |
 | `personal_weather_get_brief` | `weather.read` | 天气，见[文档2](2_天气模块.md) |
 
 以上全部 owner-only，授权规则归[文档24](24_统一身份与权限管理.md)。账单四个工具由插件 `kurumi-knowledgemap` 提供。
@@ -123,6 +125,7 @@ flowchart LR
 - **Fusion 桥接层**提供窄工具、可信本人上下文、固定地址的 HTTP 客户端、参数转换、超时和错误映射。不给模型任意 HTTP、SQL 或数据库凭据。
 - **KnowledgeMap 业务端**拥有账单和待做事项的唯一事实，负责校验、事务、状态规则和并发控制。桥接层不建影子账本，也不双向同步。
 - **调度与投递**仍由 Fusion/OpenClaw 负责。本地 `state/personal-reminder-list/list.sqlite` 只保存播报设置、投递账本、审计和原请求账本，不构成第二份业务事项；其中旧 `items` 表仅作历史保留。
+- **格式持久化与统一渲染**：本地库 schema v2 的 `settings.format_json` 保存格式，v1 打开时在构造事务内加列升级，保留原有五张表的记录。`formatter.js` 的两个输出入口共用排序和事项渲染；定时通知把已持久化格式用于完整事实，开场生成只接收时刻、时区和数量。
 - **持久切换标记** `state/personal-reminder-list/data-source.json`：固定 runner 即使收到旧 Cron 参数也读取共享数据，旧 SQLite 的业务读写遇到标记会拒绝。工具、调度器和 runner 必须同批使用共享模式，不从旧库静默回退。
 - **同步 Store 不能承载 HTTP**：Fusion 的同步 Policy/Store 拒绝 Promise/thenable，共享待做走显式异步应用边界（`remote.js`）。`policyAdapter/storeAdapter`、同步 `application.js` 和 `intake.js` 只服务未切换的 SQLite 实现与隔离回归。适配器契约见[文档21](21_后端职责分层与代码整理.md)。
 - **不引入**通用工作流引擎或另一套同步机制；模型先查列表/标签，再调用维护接口。
@@ -181,6 +184,8 @@ Fusion 和 KnowledgeMap 分别采集，Fusion 的 SQLite 快照不含 MySQL，�
 
 ## 进行中：定时播报格式设置
 
-- 方案方向（讨论已确认，未开工）：事项、DDL、内容、备注等业务事实继续由程序渲染，确保不漏项、不改错日期；但展示布局收敛为持久化格式设置（如编号样式 `1.`/`1、`/`A.`/无编号、字段顺序、是否显示 `〔km:<id>〕`、DDL 表达与排序方式等），由模型通过设置工具修改，这类程序执行格式偏好不再依赖人格记忆。开场白继续由模型自由生成（后续可按需扩展清单后简评）。
-- 既有代码待整理：`chatbot/plugins/personal-reminder-list/formatter.js` 目前存在 `digestFacts()`（无编号，定时播报当前调用）与 `formatDigest()`（带编号，定时播报未调用）两套渲染函数，开发时一并合并为统一走格式设置的渲染路径。
-- 待定：具体设置字段与默认值、工具动作/参数设计、验收标准与里程碑；当前仅讨论，尚未开工。
+- M1 范围：持久格式设置、统一确定性渲染、SQLite v1→v2 原位升级、两种模式的工具与定时通知接线；保持现有开场生成和权限，不扩展 DDL 表达、清单后简评或自由生成事实。
+- 验收层级：离线临时库与确定性模型桩；`node --test chatbot/tests/reminder-list/*.test.mjs` 和 `node --test chatbot/tests/knowledgemap/*.test.mjs`，新增 `format.test.mjs` 覆盖参数、迁移、持久化、工具、播报、竞态和防重。
+- 待确认：由编排方独立审查与合入、同步技能后开展真实模型/模拟 QQ 验收；当前工作树不执行生产写入、服务操作、付费模型或 QQ 外发。
+- 决策记录：沿用 `reminder-list.schedule` 权限映射；Store 适配器契约显式增加 `changeFormat`，保留同步检查和事务回滚。
+- 阻塞：当前执行沙箱禁止监听本机端口（`listen EPERM`），KnowledgeMap 完整组的临时 HTTP 服务用例未通过；申请沙箱外运行返回 `approval request failed`，需编排方在允许本机监听的环境重跑。

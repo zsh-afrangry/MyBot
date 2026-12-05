@@ -1,4 +1,4 @@
--- Reminder-list schema v1. Kept in Git; runtime applies it in one transaction.
+-- Reminder-list schema v2. Kept in Git; runtime applies it in one transaction.
 -- Epoch values are UTC milliseconds. No credentials or conversation copies.
 CREATE TABLE items (
   id TEXT PRIMARY KEY,
@@ -20,7 +20,8 @@ CREATE TABLE settings (
   times_json TEXT NOT NULL,
   enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
   version INTEGER NOT NULL,
-  updated_ms INTEGER NOT NULL
+  updated_ms INTEGER NOT NULL,
+  format_json TEXT
 );
 -- One mutation per trusted incoming message. Repeating identical parameters is
 -- idempotent, while a retry with changed parameters requires a new user turn.
@@ -50,4 +51,4 @@ CREATE TABLE deliveries (
   updated_ms INTEGER NOT NULL,
   cron_job_id TEXT
 );
-PRAGMA user_version=1;
+PRAGMA user_version=2;

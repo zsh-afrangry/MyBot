@@ -24,7 +24,7 @@ export class ListControlStore extends ListStore {
       const settings = this.settings(), slot = dueSlot(time, this.now());
       if (!slot || !settings.enabled || !settings.times.includes(time) || settings.version !== settingsVersion) return;
       if (this.db.prepare('SELECT slot_key FROM deliveries WHERE slot_key=?').get(slot.key)) return;
-      const output = formatDigest(items, slot.at), status = output ? 'prepared' : 'skipped';
+      const output = formatDigest(items, slot.at, settings.format), status = output ? 'prepared' : 'skipped';
       if (Buffer.byteLength(output, 'utf8') > 500000) throw Error('完整列表超过播报输出上限，未截断或占用投递slot');
       this.db.prepare('INSERT INTO deliveries VALUES(?,?,?,?,?,?,?,NULL)').run(slot.key, slot.at, settings.version,
         status, JSON.stringify(items.map(i => i.id)), output, this.now());
@@ -138,7 +138,7 @@ export function registerRemoteList(api, declarations, {clientFactory = options =
     const request = inbound.current();
     return {...declaration, async execute(callId, args = {}, signal) {
       const config = ctx.getRuntimeConfig?.() ?? api.config;
-      if (!ownerAuthorized(ctx, config, declaration.name==='personal_reminder_list_get'?'reminder-list.read':['schedule','pause','resume'].includes(args.action)?'reminder-list.schedule':'reminder-list.manage')) return {content: [{type: 'text', text: JSON.stringify({ok: false, error: {code: 'forbidden_context', message: '只支持本人QQ私聊'}})}]};
+      if (!ownerAuthorized(ctx, config, declaration.name==='personal_reminder_list_get'?'reminder-list.read':['schedule','pause','resume','format'].includes(args.action)?'reminder-list.schedule':'reminder-list.manage')) return {content: [{type: 'text', text: JSON.stringify({ok: false, error: {code: 'forbidden_context', message: '只支持本人QQ私聊'}})}]};
       let feedback;
       try {
         ctx.assertInvocationCurrent(); signal?.throwIfAborted();
@@ -153,11 +153,11 @@ export function registerRemoteList(api, declarations, {clientFactory = options =
         } else {
           inbound.require(request, ctx, config);
           request.listTarget = true;
-          if (['schedule', 'pause', 'resume'].includes(args.action)) {
+          if (['schedule', 'pause', 'resume', 'format'].includes(args.action)) {
             const store = new ListControlStore(options);
             try {result = manageControls(store, args, {...request, actions: new Set([args.action])}, {runId});}
             finally {store.close();}
-            if (result.ok) result.scheduleSync = await scheduler.sync();
+            if (result.ok && args.action !== 'format') result.scheduleSync = await scheduler.sync();
           } else result = await manageRemoteList(client, args, request, {
             runId, signal, log:api.logger,
             ...(feedbackActions.has('reminder-list.'+args.action) && {onFeedback(observed) {

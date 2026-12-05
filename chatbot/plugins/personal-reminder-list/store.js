@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {randomBytes,createHash} from 'node:crypto';
 import {TIMEZONE, DEFAULT_TIMES, localTime, normalizeTimes, dueSlot} from './time.js';
 import {normalize, item} from './model.js';
-import {formatDigest} from './formatter.js';
+import {formatDigest, normalizeDigestFormat} from './formatter.js';
 import {readListSource} from './data-source.js';
 
 export class ListStore {
@@ -23,10 +23,11 @@ export class ListStore {
       this.transaction(() => {
         const version = this.db.prepare('PRAGMA user_version').get().user_version;
         if (version === 0) this.db.exec(readFileSync(new URL('./sql/001_init.sql', import.meta.url), 'utf8'));
-        else if (version !== 1) throw Error('Unsupported reminder-list schema');
+        else if (version === 1) this.db.exec('ALTER TABLE settings ADD COLUMN format_json TEXT; PRAGMA user_version=2;');
+        else if (version !== 2) throw Error('Unsupported reminder-list schema');
       });
       if (!this.db.prepare('SELECT singleton FROM settings WHERE singleton=1').get()) {
-        this.db.prepare('INSERT OR IGNORE INTO settings VALUES(1,?,?,1,1,?)').run(ownerId, JSON.stringify(normalizeTimes(defaultTimes)), this.now());
+        this.db.prepare('INSERT OR IGNORE INTO settings(singleton,owner_id,times_json,enabled,version,updated_ms) VALUES(1,?,?,1,1,?)').run(ownerId, JSON.stringify(normalizeTimes(defaultTimes)), this.now());
       }
       if (this.settings().ownerId !== ownerId) throw Error('Reminder-list owner changed; explicit migration required');
     } catch (error) {this.db.close(); throw error;}
@@ -42,7 +43,8 @@ export class ListStore {
   }
   settings() {
     const r = this.db.prepare('SELECT * FROM settings WHERE singleton=1').get();
-    return {ownerId: r.owner_id, times: JSON.parse(r.times_json), enabled: !!r.enabled, version: r.version, timezone: TIMEZONE};
+    return {ownerId: r.owner_id, times: JSON.parse(r.times_json), enabled: !!r.enabled, version: r.version, timezone: TIMEZONE,
+      format: normalizeDigestFormat(r.format_json ? JSON.parse(r.format_json) : undefined)};
   }
   audit(action, itemId, details, context = {}) {
     this.db.prepare('INSERT INTO audit(at_ms,action,item_id,qq_message_id,session_key,run_id,details_json) VALUES(?,?,?,?,?,?,?)')
@@ -91,6 +93,13 @@ export class ListStore {
     this.audit(args.action, null, {settings: result.settings}, context);
     return result;
   }
+  changeFormat(args, context) {
+    const format = normalizeDigestFormat(args.format, this.settings().format);
+    this.db.prepare('UPDATE settings SET format_json=?,version=version+1,updated_ms=? WHERE singleton=1').run(JSON.stringify(format), this.now());
+    const result = {ok: true, action: 'format', settings: this.settings()};
+    this.audit('format', null, {settings: result.settings}, context);
+    return result;
+  }
   addItem(fields, context) {
     this.assertLocalItems();
     const {title, content, note, ddl, deadlineMs} = fields;
@@ -120,7 +129,7 @@ export class ListStore {
       if (!settings.enabled || !settings.times.includes(time) || !slot) return undefined;
       if (this.db.prepare('SELECT slot_key FROM deliveries WHERE slot_key=?').get(slot.key)) return undefined;
       const items = this.db.prepare("SELECT * FROM items WHERE status='active' ORDER BY deadline_ms IS NULL,deadline_ms,created_ms,id").all().map(item);
-      const output = formatDigest(items, slot.at), status = output ? 'prepared' : 'skipped';
+      const output = formatDigest(items, slot.at, settings.format), status = output ? 'prepared' : 'skipped';
       this.db.prepare('INSERT INTO deliveries VALUES(?,?,?,?,?,?,?,NULL)').run(slot.key, slot.at, settings.version, status, JSON.stringify(items.map(i => i.id)), output, this.now());
       this.audit('digest.' + status, null, {slotKey: slot.key, count: items.length});
       return {slotKey: slot.key, at:slot.at, items, text: output, count: items.length};

@@ -41,7 +41,7 @@ function alternateListStore() {
   const settings = () => ({ownerId: owner, times: ['08:00'], enabled: true, version: 1, timezone: 'Asia/Shanghai'});
   const open = () => {
     opened++;
-    const store = Object.fromEntries(['now', 'close', 'transaction', 'expire', 'settings', 'get', 'select', 'request', 'recordRequest', 'changeSchedule', 'addItem', 'changeItem', 'claimDigest', 'observeDeliveries', 'markUnobserved'].map(k => [k, () => {throw Error('Unexpected alternate call: ' + k);}]));
+    const store = Object.fromEntries(['now', 'close', 'transaction', 'expire', 'settings', 'get', 'select', 'request', 'recordRequest', 'changeSchedule', 'changeFormat', 'addItem', 'changeItem', 'claimDigest', 'observeDeliveries', 'markUnobserved'].map(k => [k, () => {throw Error('Unexpected alternate call: ' + k);}]));
     return Object.assign(store, {
       now: Date.now, close() {closed++;}, expire() {visits.push('expire'); return 0;}, settings,
       transaction(work) {const before = structuredClone(state); try {return work();} catch (error) {state = before; throw error;}},

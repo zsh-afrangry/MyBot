@@ -36,6 +36,8 @@ export function listIntent(ctx, owner, event = {}, now = Date.now()) {
     if (/作废|取消|删除|不做了/u.test(raw)) actions.add('void');
     if (/重新开启|重新激活|恢复.{0,8}(事项|待办|记录)|重新.{0,6}(待办|有效)/u.test(raw)) actions.add('reopen');
     if (/(?:播报|播放|推送|汇总)/u.test(raw) && /修改|调整|设置|改成|改为|每天|每日|时刻|时间|次数/u.test(raw)) actions.add('schedule');
+    if (/格式|样式|编号|序号|字段|排序|顺序|显示.{0,8}ID|隐藏.{0,8}ID/iu.test(raw)
+      && /修改|更改|改成|改为|改用|调整|设置|设为|换成|显示|隐藏|不要|去掉|使用|按|以后用/u.test(raw)) actions.add('format');
     if (/(?:暂停|关闭|停止).{0,12}(?:提醒列表|播报|播放|推送|汇总)|提醒列表.{0,12}(?:暂停|关闭|停止)/u.test(raw)) actions.add('pause');
     if (/(?:恢复|开启|启用).{0,12}(?:提醒列表|播报|播放|推送|汇总)|提醒列表.{0,12}(?:恢复|开启|启用).{0,8}(?:播报|播放|推送|汇总)/u.test(raw)) actions.add('resume');
   }
