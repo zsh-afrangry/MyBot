@@ -78,6 +78,7 @@ export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
         return agent.runEmbeddedAgent({config:noticeConfig,agentId:request.agentId,sessionKey,sessionId,
           workspaceDir:agent.resolveAgentWorkspaceDir(cfg,request.agentId),agentDir:agent.resolveAgentDir(cfg,request.agentId),
           provider:ref.slice(0,slash),model:ref.slice(slash+1),runId,timeoutMs,abortSignal,
+          ...(periodic?{sessionPersistence:'detached',disableTrajectory:true}:{}),
           disableTools:true,toolsAllow:[],toolExecutionAllow:[],disableMessageTool:true,disableToolSearch:true,codeModeOverride:false,
           extraSystemPrompt:'本回合仅生成后台通知，不调用任何工具。当前通知要求：'+instructions,
           trigger:'manual',messageChannel:'kurumi-qq',messageTo:request.to,agentAccountId:request.accountId,

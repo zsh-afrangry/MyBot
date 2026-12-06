@@ -10,7 +10,8 @@ import {noSymlinks} from '../tests/acceptance/sim-snapshot.mjs';
 const help = `kurumi-sim: reusable isolated mock QQ client
 
   start [--session ID] [--clean | --snapshot-prod] [--live-external]
-        [--mock-model http://127.0.0.1:PORT/v1] [--idle-timeout-ms 1800000]
+        [--enable-proactive] [--mock-model http://127.0.0.1:PORT/v1]
+        [--idle-timeout-ms 1800000]
   send --session ID [--message TEXT] [--image PATH] [--file PATH]
        [--reply-to MESSAGE_ID] [--as owner|member:QQ] [--timeout-ms 180000]
   status [--session ID]
@@ -20,6 +21,8 @@ const help = `kurumi-sim: reusable isolated mock QQ client
 --image / --file may be repeated (at most three of each per turn).
 --clean (also --no-snapshot-prod) starts without production data.
 --prod-root PATH selects a read-only snapshot/environment source.
+--enable-proactive enables the isolated N3 proactive scheduler (disabled by default).
+--idle-timeout-ms defaults to 1800000 (30m); pass e.g. 10800000 for 2h+ silence tests.
 Default models use runtime environment credentials and may incur charges.
 --mock-model uses only a loopback model fixture and reads no runtime credentials.
 --live-external enables external reads; SMTP, sudo, bridge and Bilibili writes stay blocked.

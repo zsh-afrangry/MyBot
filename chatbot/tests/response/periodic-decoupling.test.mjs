@@ -75,6 +75,7 @@ test('four periodic runs admit on main but write only fresh isolated transcripts
       assert(f.admissions[i].signal instanceof AbortSignal);
       assert.deepEqual(f.reads[i],{storePath,sessionKey:request.sessionKey,readConsistency:'latest'});
       assert.equal(run.sessionKey,`agent:main:kurumi-periodic:${OWNER}`);assert.notEqual(run.sessionKey,request.sessionKey);
+      assert.equal(run.sessionPersistence,'detached');assert.equal(run.disableTrajectory,true);
       assert.match(run.sessionId,uuid);assert.notEqual(run.sessionId,entry?.sessionId);
       assert.equal(run.sessionId,results[i].sessionId);assert.equal(run.runId,results[i].runId);
       assert.equal(f.transcripts.get(run.sessionId).length,1,'each periodic session contains only its own run');

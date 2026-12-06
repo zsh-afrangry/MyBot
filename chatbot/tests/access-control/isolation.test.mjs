@@ -124,8 +124,12 @@ test('Transport recipient namespaces preserve owner legacy keys, fence media and
  assert.equal((await sendPayload({cfg,to:'user:'+OWNER,text:'old',key:'historic'})).messageId,'42');assert.equal(calls.length,0);
  for(const id of [OWNER,MEMBER,OTHER])await sendPayload({cfg,to:'user:'+id,text:'hello',key:'same'});
  assert.deepEqual(calls.map(x=>x.args.user_id),[Number(OWNER),Number(MEMBER),Number(OTHER)]);
- fs.mkdirSync(path.join(root,'media'),{recursive:true});const image=path.join(root,'media/private.png');fs.writeFileSync(image,Buffer.from([137,80,78,71,13,10,26,10]));
- await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,mediaUrl:image,key:'private'}));
+ fs.mkdirSync(path.join(root,'media','subjects',MEMBER),{recursive:true});const image=path.join(root,'media/private.png');fs.writeFileSync(image,Buffer.from([137,80,78,71,13,10,26,10]));
+ const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-member-ws-'));t.after(()=>fs.rmSync(workspace,{recursive:true,force:true}));
+ const wsImage=path.join(workspace,'owner-cat.png');fs.writeFileSync(wsImage,Buffer.from([137,80,78,71,13,10,26,10]));
+ cfg.plugins={entries:{'kurumi-host-control':{enabled:true,config:{hostPaths:{defaultWorkspace:workspace}}}}};
+ await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,mediaUrl:image,key:'private'}),/Image outside staged media/);
+ await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,mediaUrl:wsImage,key:'member-ws'}),/Image outside staged media/);
  policy.subjects[1].permissions['qq.reply']=false;await assert.rejects(sendPayload({cfg,to:'user:'+MEMBER,text:'revoked',key:'revoked'}));assert.equal(calls.length,3);
 });
 test('Member multi-media preflight rejects an owner attachment before sending the valid member image',async t=>{

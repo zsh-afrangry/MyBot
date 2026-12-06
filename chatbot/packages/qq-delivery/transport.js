@@ -8,6 +8,7 @@ import {presentForQQ} from './presentation.js';
 import {imageType, MAX_IMAGE_BYTES} from './image.js';
 import {imageDeliveryPrefix, recordImageFeedback, subjectDeliveryPrefix, writeImageFeedback} from './image-feedback.js';
 import {observeFeedback} from '../feedback-core/index.js';
+import {isRedlineFilename} from '../host-paths/index.js';
 export const MAX_MEDIA_PER_PAYLOAD = 8;
 export async function onebot(a,action,params,signal,{timeoutMs=15000}={}){
  const r=await fetch(new URL('/'+action,a.httpUrl),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${token(a,'http')}`},body:JSON.stringify(params),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs)});
@@ -18,9 +19,24 @@ export async function onebot(a,action,params,signal,{timeoutMs=15000}={}){
  return data.data;
 }
 export function localImage(file,a){
- // Only explicitly staged media; symlink escapes and arbitrary files are rejected.
- const root=fs.realpathSync(a.mediaRoot);const target=fs.realpathSync(file.replace(/^file:\/\//,''));
- if(!target.startsWith(root+path.sep)||!fs.statSync(target).isFile())throw Error('Image outside staged media');
+ // Only explicitly staged media (plus owner-configured workspace roots when supplied);
+ // symlink escapes, redline filenames and arbitrary files are rejected.
+ const stateRoot=a.stateDir&&fs.existsSync(a.stateDir)?fs.realpathSync(a.stateDir):undefined;
+ const roots=[fs.realpathSync(a.mediaRoot)];
+ for(const extra of a.extraMediaRoots??[]){
+  if(typeof extra!=='string'||!path.isAbsolute(extra)||extra===path.parse(extra).root)continue;
+  try{
+   const stat=fs.lstatSync(extra);
+   if(!stat.isDirectory()||stat.isSymbolicLink())continue;
+   const real=fs.realpathSync(extra);
+   if(stateRoot&&(real===stateRoot||real.startsWith(stateRoot+path.sep)))continue;
+   roots.push(real);
+  }catch{}
+ }
+ const target=fs.realpathSync(file.replace(/^file:\/\//,''));
+ const matchedRoot=roots.find(root=>target.startsWith(root+path.sep));
+ if(!matchedRoot||!fs.statSync(target).isFile())throw Error('Image outside staged media');
+ if(path.relative(matchedRoot,target).split(path.sep).some(isRedlineFilename))throw Error('Image outside staged media');
  const bytes=fs.readFileSync(target);if(bytes.length>MAX_IMAGE_BYTES)throw Error('Image exceeds 8 MiB');
  if(!imageType(bytes))throw Error('Unsupported image bytes');
  return {type:'image',data:{file:'base64://'+bytes.toString('base64')}};
@@ -120,7 +136,12 @@ export async function sendImages({cfg,to,images,text='',key,signal,dailyLimit=20
 export async function sendPayload({cfg,to,text='',mediaUrl,mediaUrls,replyToId,key,deliveryQueueId,deliveryPartIndex,signal,onPlatformSendDispatch,assertDirectAdapterHandoff,onDeliveryResult,onTextPlan}){
  key??=deliveryQueueId?`delivery:${deliveryQueueId}:${deliveryPartIndex??0}`:randomUUID();
  const a=account(cfg),target=ownerTarget(to,a);
- const mediaAccount=target===a.ownerId?a:{...a,mediaRoot:path.join(a.mediaRoot,'subjects',target)};
+ const hostControl=cfg.plugins?.entries?.['kurumi-host-control'];
+ const ownerWorkspace=target===a.ownerId&&hostControl?.enabled===true&&typeof hostControl.config?.hostPaths?.defaultWorkspace==='string'
+  ?hostControl.config.hostPaths.defaultWorkspace:undefined;
+ const mediaAccount=target===a.ownerId
+  ?(ownerWorkspace?{...a,extraMediaRoots:[ownerWorkspace]}:a)
+  :{...a,mediaRoot:path.join(a.mediaRoot,'subjects',target)};
  if(replyToId!=null&&!/^-?[1-9]\d*$/.test(String(replyToId)))throw Error('Invalid reply id');
  if(mediaUrls!==undefined&&!Array.isArray(mediaUrls))throw Error('Invalid mediaUrls');
  const rawUrls=Array.isArray(mediaUrls)&&mediaUrls.length?mediaUrls:(mediaUrl?[mediaUrl]:[]);

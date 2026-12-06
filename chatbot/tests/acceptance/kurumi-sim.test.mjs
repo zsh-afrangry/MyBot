@@ -271,16 +271,21 @@ test('mock models replace all model overrides and never read production credenti
   assert.equal(cfg.tools.web.search.enabled, false);
   for (const liveExternal of [false, true]) {
     const env = buildSimEnv({prodRoot, liveExternal, mockModel: 'http://127.0.0.1:1',
-      env: {DEEPSEEK_API_KEY: 'do-not-inherit', KURUMI_IMAP_HOST: 'imap.synthetic.invalid', KURUMI_IMAP_PORT: '993'}});
+      env: {DEEPSEEK_API_KEY: 'do-not-inherit', CORTEX_API_KEY_2: 'do-not-inherit-2', KURUMI_IMAP_HOST: 'imap.synthetic.invalid', KURUMI_IMAP_PORT: '993'}});
     assert(!('DEEPSEEK_API_KEY' in env));
+    assert(!('CORTEX_API_KEY_2' in env));
     assert.equal(env.KURUMI_IMAP_HOST, '127.0.0.1'); assert.equal(env.KURUMI_IMAP_PORT, '9');
   }
-  put(path.join(prodRoot, 'runtime-env.json'), JSON.stringify({DEEPSEEK_API_KEY: 'synthetic-model-secret', QWEATHER_API_HOST: 'fixture.invalid',
+  put(path.join(prodRoot, 'runtime-env.json'), JSON.stringify({DEEPSEEK_API_KEY: 'synthetic-model-secret',
+    CORTEX_API_KEY_2: 'synthetic-cortex-high-secret', OPENCLAW_GATEWAY_TOKEN: 'forbidden-gateway-token',
+    QWEATHER_API_HOST: 'fixture.invalid',
     KURUMI_MAIL_USER: 'synthetic@example.test', KURUMI_MAIL_AUTH_CODE: 'synthetic-mail-secret',
     KURUMI_IMAP_HOST: 'imap.synthetic.invalid', KURUMI_IMAP_PORT: '993'}));
   for (const liveExternal of [false, true]) {
     const env = buildSimEnv({prodRoot, liveExternal, env: {OPENCLAW_STATE_DIR: '/forbidden', NODE_OPTIONS: '--forbidden'}});
     assert.equal(env.DEEPSEEK_API_KEY, 'synthetic-model-secret');
+    assert.equal(env.CORTEX_API_KEY_2, 'synthetic-cortex-high-secret');
+    assert(!('OPENCLAW_GATEWAY_TOKEN' in env));
     assert.equal(env.KURUMI_SMTP_HOST, '127.0.0.1'); assert.equal(env.KURUMI_SMTP_PORT, '9');
     assert.equal(env.KURUMI_MAIL_HOST, '127.0.0.1'); assert.equal(env.KURUMI_MAIL_PORT, '9');
     assert.equal(env.KURUMI_IMAP_HOST, liveExternal ? 'imap.synthetic.invalid' : '127.0.0.1');
