@@ -57,10 +57,10 @@
 - 任何远端写入：`git push`、改远端分支或标签。
 - 停写快照与备份恢复：`backup-state.mjs --quiesce`、`restore-verify.mjs`。
 - 整套启停：`kurumi-stack start`、`kurumi-stack stop`（默认停管理台/Fusion，保留 QQ/SnowLuma/KnowledgeMap）、`stop --all`、`restart <组件>`（桌面点击等价于 `start`）。安装/部署：`kurumi-stack install`（仅用户级步骤）。
-- 真实外发：`scripts/fusion/test-*.mjs` 会真实发本人 QQ、创建任务或重启服务；`testIngress` 保持关闭。
+- 真实外发：头部注释写明会真实发 QQ/邮件、创建任务或重启服务的 `acceptance-*` 脚本（如 `knowledgemap/acceptance-live.mjs --qq`）；`testIngress` 保持关闭。
 - 清理或删除：运行目录的数据库与账本是投递对账证据，不删除、不重建。
 
-脚本能否直接运行按文件名判断：只有 `*.test.mjs`、`*.test.js`、`*.test.ts` 是离线测试，可以批量运行。`scripts/fusion/test-*.mjs` 一律需要授权。`acceptance-*`（尤其带 `live`、`model` 的）和其余运维脚本，运行前先读脚本头部注释确认副作用；会真实外发、调用付费模型或写运行目录的需要授权。`kurumi-stack status`/`doctor`/`logs` 只读，可直接运行；`start`/`stop`/`restart`/`install` 按上一节的授权规则处理。
+脚本能否直接运行按文件名判断：只有 `*.test.mjs`、`*.test.js`、`*.test.ts` 是离线测试，可以批量运行；`node --test` 必须显式给出这类路径或 glob，不带路径参数时 Node 会默认匹配 `test-*` 和 `test/` 下的任意脚本（含未跟踪的构建产物），不得使用。`acceptance-*`（尤其带 `live`、`model` 的）和其余运维脚本，运行前先读脚本头部注释确认副作用；会真实外发、调用付费模型或写运行目录的需要授权。`kurumi-stack status`/`doctor`/`logs` 只读，可直接运行；`start`/`stop`/`restart`/`install` 按上一节的授权规则处理。
 
 ## 触及禁用限制时必须先告知
 
@@ -144,7 +144,7 @@
 | --- | --- | --- |
 | 离线测试 `*.test.*` | 与代码同目录或 `chatbot/tests/<领域>/` | 随功能保留，功能删除时一起删除 |
 | 运维和领域脚本 | `scripts/fusion/`、`chatbot/scripts/` | 同一用途只留一个版本，新版直接替换旧版 |
-| 真实外发的验收脚本 | `scripts/fusion/test-*.mjs`、`chatbot/tests/<领域>/acceptance-*.mjs` | 只保留可重复使用的；文件头注释写明副作用（发给谁、改什么），命名上与离线测试区分 |
+| 验收脚本（可能真实外发或调用付费模型） | `chatbot/tests/<领域>/acceptance-*.mjs`、`chatbot/scripts/acceptance-*.mjs` | 只保留可重复使用的；文件头注释写明副作用（发给谁、改什么）；统一用 `acceptance-` 前缀，不用 `test-` 前缀 |
 | 一次性的探查、迁移、调试脚本 | 不进仓库 | 放临时目录；迁移完成后即删，结论写进对应文档或提交信息 |
 
 脚本的输出写到 `test-output/`，不写进 `docs/`。

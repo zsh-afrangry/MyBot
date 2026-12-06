@@ -184,12 +184,11 @@ systemctl show dsh-web.service -p ActiveState -p UnitFileState
 | 确认核心 | `npm --prefix chatbot/packages/confirmation-core run build`；`npm --prefix chatbot/packages/confirmation-core test` |
 | 确认入口 | `npm --prefix chatbot/plugins/personal-confirmation run build` |
 | 四领域共享实现 | `npm --prefix chatbot/packages/personal-domains test` |
-| QQ、记忆、后台任务、研究 | `node --test chatbot/plugins/kurumi-qq/test/*.test.js chatbot/plugins/kurumi-memory/test/*.test.js chatbot/plugins/kurumi-tasks/test/*.test.js chatbot/plugins/kurumi-research/test/*.test.js` |
+| QQ、记忆、后台任务、研究 | `node --test chatbot/plugins/kurumi-qq/test/*.test.js chatbot/plugins/kurumi-memory/test/*.test.js chatbot/plugins/kurumi-tasks/test/*.test.mjs chatbot/plugins/kurumi-research/test/*.test.js` |
 | 提醒列表 | `node --test chatbot/tests/reminder-list/*.test.mjs` |
 | 后端边界 | `node --test chatbot/tests/backend-boundaries/*.test.mjs` |
 | 适配器 | `node --test chatbot/tests/domain-adapters/*.test.mjs` |
 | 权限 | `node --test chatbot/tests/access-control/*.test.mjs` |
-| 编码委托 | `node --test chatbot/tests/coding/*.test.mjs` |
 | E7 | `npm --prefix chatbot/plugins/kurumi-e7 run build`；`node --test chatbot/tests/e7/*.test.mjs` |
 | 人格与记忆 | `node --test chatbot/tests/persona/*.test.mjs chatbot/tests/memory/*.test.mjs` |
 | KnowledgeMap 桥接 | `node --test chatbot/tests/knowledgemap/*.test.mjs` |
@@ -199,7 +198,7 @@ systemctl show dsh-web.service -p ActiveState -p UnitFileState
 | 统一启停 | `node --test scripts/fusion/test/stack.test.mjs`；`kurumi-stack status` / `doctor` |
 | 运行健康判定 | `node --test scripts/fusion/test/health-cron.test.mjs` |
 
-哪些脚本可以直接运行，见 [AGENTS.md](../AGENTS.md#需要单独授权的操作)。`scripts/fusion/test-*.mjs` 会真实发 QQ、创建任务或重启服务，不能当离线测试批量运行。
+哪些脚本可以直接运行，见 [AGENTS.md](../AGENTS.md#需要单独授权的操作)。
 
 构建注意：`build-personal-plugins.mjs` 会先删后建 `personal-weather/dist`，服务运行时不要执行。不要删除旧的 `personal-weather/dist/reminder-cli.js`：恢复的旧 Cron 可能仍用它作执行地址，新提醒由 `personal-reminders` 处理。
 
