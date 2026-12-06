@@ -4,6 +4,8 @@
 
 阅读路径：本文件 → [docs/README.md](docs/README.md)（文档索引和各需求的状态）→ 任务涉及的编号文档。配置同步规则见 [config/README.md](config/README.md)。文档描述与代码或 `config/` 不一致时以后者为准，并在同一次改动里修正文档。
 
+指令来源冲突时依次为：主人在当前会话的明确指示 > 本文件 > 编号文档 > 技能文件与助手记忆。记忆和技能只能收紧、不能放宽本文件的授权边界；主人的常设授权写进本文件才生效。
+
 ## 两处目录，不要混用
 
 | 位置 | 性质 | 允许的操作 |
@@ -54,7 +56,7 @@
 
 以下操作实施前须取得用户明确同意，授权范围与执行结果写进提交信息（长任务自主模式执行期按[执行期默认授权](#执行期默认授权)）：
 
-- 任何远端写入：`git push`、改远端分支或标签。
+- 任何远端写入：`git push`、改远端分支或标签。常设例外：开发助手本人已通过验证的提交，可直接 fast-forward 推送到 origin `main`，不逐次询问；force push、改写历史、其他分支或仓库仍须逐次同意。
 - 停写快照与备份恢复：`backup-state.mjs --quiesce`、`restore-verify.mjs`。
 - 整套启停：`kurumi-stack start`、`kurumi-stack stop`（默认停管理台/Fusion，保留 QQ/SnowLuma/KnowledgeMap）、`stop --all`、`restart <组件>`（桌面点击等价于 `start`）。安装/部署：`kurumi-stack install`（仅用户级步骤）。
 - 真实外发：头部注释写明会真实发 QQ/邮件、创建任务或重启服务的 `acceptance-*` 脚本（如 `knowledgemap/acceptance-live.mjs --qq`）；`testIngress` 保持关闭。
@@ -232,7 +234,7 @@
   - 调用付费模型，不限次数；前提是规划阶段已告知主人。
   - 真实外发，只发给 `config/access-control.json` 中 owner 登记的 QQ 和 `mailRecipients`，以及任务书列出的接收人。
 - 仍然不允许：
-  - `git push` 和任何远端写入。
+  - 常设例外（已验证提交 fast-forward 到 origin `main`）之外的 `git push` 和任何远端写入。
   - 删除或重建运行目录的数据库和账本；停写快照与备份恢复，任务书单列的除外。
   - 改动其他任务或其他工具的分支和工作树。
   - 放宽运行期 agent 的工具限制或身份配置，除非任务书写明主人已批准；“触及禁用限制时必须先告知”在规划阶段完成。
