@@ -18,7 +18,8 @@
       "continuityStoreAdapter": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,47}$"}
       ,"system": {"type":"object","additionalProperties":false,"properties":{
         "enabled":{"type":"boolean"},"records":{"type":"boolean"},"raw":{"type":"boolean"},"l0":{"type":"boolean"},
-        "organizer":{"const":false},"hostDatabase":{"type":"string"}
+        "organizer":{"const":false},"hostDatabase":{"type":"string"},
+        "organizerModel":{"type":"string","minLength":3,"maxLength":200}
       }}
     },
     "additionalProperties": false

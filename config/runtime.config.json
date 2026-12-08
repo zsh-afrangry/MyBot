@@ -42,7 +42,7 @@
       "model": {
         "primary": "cortex-high/gpt-6.1-sol",
         "fallbacks": [
-          "deepseek/deepseek-flash",
+          "volc-ark/deepseek-v4-1-flash-economy-261017",
           "cortex/gpt-6.1-sol",
           "cortex-gemini/gemini-4-neon"
         ]
@@ -53,7 +53,7 @@
             "thinking": "high"
           }
         },
-        "deepseek/deepseek-flash": {},
+        "volc-ark/deepseek-v4-1-flash-economy-261017": {},
         "cortex/gpt-6.1-sol": {
           "params": {
             "thinking": "max"
@@ -164,7 +164,7 @@
         "model": {
           "primary": "cortex-high/gpt-6.1-sol",
           "fallbacks": [
-            "deepseek/deepseek-flash",
+            "volc-ark/deepseek-v4-1-flash-economy-261017",
             "cortex/gpt-6.1-sol",
             "cortex-gemini/gemini-4-neon"
           ]
@@ -219,6 +219,28 @@
           {
             "id": "deepseek-flash",
             "name": "DeepSeek Flash",
+            "reasoning": true,
+            "input": [
+              "text",
+              "image"
+            ],
+            "contextWindow": 1048576,
+            "maxTokens": 32768
+          }
+        ]
+      },
+      "volc-ark": {
+        "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+        "api": "openai-completions",
+        "apiKey": {
+          "source": "env",
+          "provider": "default",
+          "id": "VOLC_ARK_API_KEY"
+        },
+        "models": [
+          {
+            "id": "deepseek-v4-1-flash-economy-261017",
+            "name": "DeepSeek V4.1 Flash Economy (Volcengine Ark)",
             "reasoning": true,
             "input": [
               "text",
@@ -445,7 +467,7 @@
             "timeoutMs": 180000,
             "model": "cortex/gpt-6.1-sol",
             "fallbackModels": [
-              "deepseek/deepseek-flash"
+              "volc-ark/deepseek-v4-1-flash-economy-261017"
             ],
             "notifyEnabled": true,
             "reads": [
@@ -540,7 +562,8 @@
             "raw": true,
             "l0": true,
             "organizer": false,
-            "hostDatabase": "/home/afrangry/.openclaw-fusion/agents/main/agent/openclaw-agent.sqlite"
+            "hostDatabase": "/home/afrangry/.openclaw-fusion/agents/main/agent/openclaw-agent.sqlite",
+            "organizerModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
           }
         },
         "hooks": {
@@ -613,7 +636,7 @@
             "enabled": false,
             "paused": true,
             "intervalMs": 1800000,
-            "visionModel": "deepseek/deepseek-flash",
+            "visionModel": "volc-ark/deepseek-v4-1-flash-economy-261017",
             "discovery": {
               "source": "search",
               "keyword": "AI测试 蓝色方块 橙色圆点"

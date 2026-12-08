@@ -403,3 +403,45 @@ test('CLI --live refuses unmigrated P2 stores and organizes migrated v3 stores w
   assert.equal(trace.kind, 'memory.organizer_pass'); assert.equal(trace.data.recordsWritten, 1);
   assert(!traceLine.includes('最近准备数分考试')); assert(!traceLine.includes('synthetic-live-key'));
 });
+
+test('system.organizerModel selects the organizer model, explicit CLI flags still win, and bad values fail before any model call', async t => {
+  const f = productionFixture(t);
+  const configFile = path.join(f.prodRoot, 'openclaw.json');
+  const withModel = organizerModel => {
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    config.plugins = {entries: {'kurumi-memory': {config: {system: {organizerModel}}}}};
+    fs.writeFileSync(configFile, JSON.stringify(config), {mode: 0o600});
+  };
+  const reply = () => ({ok: true, json: async () => ({choices: [{message: {content: JSON.stringify({commands: []})}}]})});
+  const run = (extra, fetchImpl) => cli(['--snapshot-prod', '--prod-root', f.prodRoot, '--apply', ...extra, '--out', path.join(f.root, 'report.md')],
+    {tempParent: f.tempParent, fetchImpl});
+  let urls = [], models = [];
+  const record = async (url, request) => {urls.push(url); models.push(JSON.parse(request.body).model); return reply();};
+
+  withModel('expensive/large-model');
+  const configured = await run([], record);
+  assert.equal(configured.status, 0, configured.stderr);
+  assert(urls.length > 0);
+  assert(urls.every(url => url === 'https://expensive.invalid/v1/chat/completions'));
+  assert(models.every(model => model === 'large-model'));
+
+  urls = []; models = [];
+  const override = await run(['--provider', 'deepseek'], record);
+  assert.equal(override.status, 0, override.stderr);
+  assert(urls.length > 0);
+  assert(urls.every(url => url === 'https://deepseek.invalid/chat/completions'));
+  assert(models.every(model => model === 'deepseek-flash'));
+
+  for (const [value, code] of [
+    ['expensive/missing-model', 'memory_organizer_model_unavailable'],
+    ['absent/large-model', 'memory_organizer_chat_provider_required'],
+    ['no-slash', 'memory_organizer_invalid_model_config'],
+    [42, 'memory_organizer_invalid_model_config'],
+  ]) {
+    withModel(value);
+    const result = await run([], async () => assert.fail('invalid organizerModel must not reach the model'));
+    assert.equal(result.status, 1); assert.equal(result.stdout, '');
+    assert.equal(JSON.parse(result.stderr).error, code);
+    assert.deepEqual(fs.readdirSync(f.tempParent), []);
+  }
+});

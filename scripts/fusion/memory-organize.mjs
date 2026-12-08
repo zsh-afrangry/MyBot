@@ -32,7 +32,7 @@ const usage = `Usage: node scripts/fusion/memory-organize.mjs (--snapshot-prod |
   --prod-root DIR    runtime root (default: ${DEFAULT_PROD_ROOT})
   --dry-run          denoised ingestion and JSON counts only; default, no model calls
   --apply            organize using the configured paid model
-  --provider NAME    prefer deepseek when omitted; Chat Completions providers only
+  --provider NAME    default: kurumi-memory system.organizerModel, else prefer deepseek; Chat Completions only
   --model ID         configured model ID, optionally provider/ID
   --batch-limit N    raw rows per batch, 1–100 (default: 35)
   --max-batches N    successful batches per pass (default: 30)
@@ -188,7 +188,11 @@ function configuredModel(config, prodRoot, options) {
   const env = {...process.env, ...runtimeEnv, ...(fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {})};
   const expand = value => typeof value === 'string' ? value.replace(/\$\{([A-Z_][A-Z0-9_]*)\}/gu, (_, key) => env[key] ?? '') : '';
   const providers = config.models?.providers ?? {};
+  // Explicit CLI selection wins; otherwise the repo-managed organizerModel; otherwise legacy deepseek preference.
+  const configured = config.plugins?.entries?.['kurumi-memory']?.config?.system?.organizerModel;
+  if (configured !== undefined && (typeof configured !== 'string' || !/^[^/\s]+\/\S+$/u.test(configured))) throw fail('memory_organizer_invalid_model_config');
   let providerName = options.provider, modelId = options.model;
+  if (providerName === undefined && modelId === undefined && configured) modelId = configured;
   if (modelId?.includes('/')) {
     const slash = modelId.indexOf('/'), prefix = modelId.slice(0, slash);
     if (providerName && providerName !== prefix) throw fail('memory_organizer_model_provider_mismatch');
