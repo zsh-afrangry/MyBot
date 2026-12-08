@@ -43,7 +43,9 @@ export function periodicSessionKey(agentId, subjectId) {
   if ([agentId,subjectId].some(value => typeof value !== 'string' || !value.trim())) throw fail('assistant_notice_invalid_periodic_session');
   return `agent:${agentId}:kurumi-periodic:${subjectId}`;
 }
-export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
+// Periodic notices have no interactive fallback path: try the primary, then the configured fallback chain,
+// within one budget that stays below the 65s gateway call and the 75s Cron command limit.
+export function createAssistantComposer({runtime, config, timeoutMs = 45000, periodicTimeoutMs = 55000, primaryAttemptMs = 30000}) {
   return async ({facts, request, sourceTool, instructions, deliveryKind = 'interactive', required = [], check = () => {}, signal}) => {
     if (!['interactive','periodic'].includes(deliveryKind)) throw fail('assistant_notice_invalid_delivery_kind');
     const verify = () => {signal?.throwIfAborted();check();};
@@ -53,7 +55,8 @@ export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
     const periodic = deliveryKind === 'periodic';
     const sessionKey = periodic ? periodicSessionKey(request.agentId,request.subjectId) : request.sessionKey;
     const cfg = config(), storePath = agent.session.resolveStorePath(cfg.session?.store, {agentId:request.agentId});
-    const modelSignal = signal ? AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+    const budgetMs = periodic ? Math.max(timeoutMs, periodicTimeoutMs) : timeoutMs;
+    const modelSignal = signal ? AbortSignal.any([signal,AbortSignal.timeout(budgetMs)]) : AbortSignal.timeout(budgetMs);
     const runId = randomUUID();
     let sessionId;
     try {
@@ -75,17 +78,42 @@ export function createAssistantComposer({runtime, config, timeoutMs = 45000}) {
         const noticeConfig={...cfg,tools:{...cfg.tools,allow:[],deny:['*'],toolSearch:false,codeMode:false},
           agents:{...cfg.agents,entries:{...cfg.agents?.entries,[request.agentId]:{...cfg.agents?.entries?.[request.agentId],
             tools:{allow:[],deny:['*']}}}}};
-        return agent.runEmbeddedAgent({config:noticeConfig,agentId:request.agentId,sessionKey,sessionId,
-          workspaceDir:agent.resolveAgentWorkspaceDir(cfg,request.agentId),agentDir:agent.resolveAgentDir(cfg,request.agentId),
-          provider:ref.slice(0,slash),model:ref.slice(slash+1),runId,timeoutMs,abortSignal,
-          ...(periodic?{sessionPersistence:'detached',disableTrajectory:true}:{}),
-          disableTools:true,toolsAllow:[],toolExecutionAllow:[],disableMessageTool:true,disableToolSearch:true,codeModeOverride:false,
-          extraSystemPrompt:'本回合仅生成后台通知，不调用任何工具。当前通知要求：'+instructions,
-          trigger:'manual',messageChannel:'kurumi-qq',messageTo:request.to,agentAccountId:request.accountId,
-          inputProvenance:{kind:periodic?'periodic_broadcast':'internal_system',sourceTool},transcriptPrompt:prompt,prompt,
-        });
+        // Interactive notices keep a single model. Periodic notices fall back through the agent's chain.
+        const chain = periodic && selected && typeof selected === 'object' && Array.isArray(selected.fallbacks) ? selected.fallbacks : [];
+        const models = [...new Set([ref, ...chain.filter(value => typeof value === 'string' && value.indexOf('/') > 0)])];
+        const deadline = Date.now() + budgetMs;
+        let lastError;
+        for (let index = 0; index < models.length; index++) {
+          verify();abortSignal.throwIfAborted();
+          const candidate = models[index], cut = candidate.indexOf('/'), remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          const attemptMs = models.length > 1 && index === 0 ? Math.min(remaining, primaryAttemptMs) : remaining;
+          // Pin each attempt to one model so the host does not run its own chain on top of this loop.
+          const pinned = {primary:candidate,fallbacks:[]};
+          const attemptConfig = periodic ? {...noticeConfig,agents:{...noticeConfig.agents,
+            defaults:{...noticeConfig.agents?.defaults,model:pinned},
+            entries:{...noticeConfig.agents.entries,[request.agentId]:{...noticeConfig.agents.entries[request.agentId],model:pinned}}}} : noticeConfig;
+          try {
+            const attempt = await agent.runEmbeddedAgent({config:attemptConfig,agentId:request.agentId,sessionKey,sessionId,
+              workspaceDir:agent.resolveAgentWorkspaceDir(cfg,request.agentId),agentDir:agent.resolveAgentDir(cfg,request.agentId),
+              provider:candidate.slice(0,cut),model:candidate.slice(cut+1),runId,timeoutMs:periodic?attemptMs:timeoutMs,abortSignal,
+              ...(periodic?{sessionPersistence:'detached',disableTrajectory:true}:{}),
+              disableTools:true,toolsAllow:[],toolExecutionAllow:[],disableMessageTool:true,disableToolSearch:true,codeModeOverride:false,
+              extraSystemPrompt:'本回合仅生成后台通知，不调用任何工具。当前通知要求：'+instructions,
+              trigger:'manual',messageChannel:'kurumi-qq',messageTo:request.to,agentAccountId:request.accountId,
+              inputProvenance:{kind:periodic?'periodic_broadcast':'internal_system',sourceTool},transcriptPrompt:prompt,prompt,
+            });
+            return {text:assistantText(attempt,{required})};
+          } catch (error) {
+            lastError = error;
+            // Authorization/cancellation failures are final; only model-side failures move down the chain.
+            if (abortSignal.aborted || index === models.length - 1) throw error;
+            verify();
+          }
+        }
+        throw lastError ?? fail('assistant_notice_run_failed');
       });
-      verify();return {text:assistantText(result,{required}),runId,sessionId};
+      verify();return {text:result.text,runId,sessionId};
     } catch (error) {
       try {verify();} catch(currentError) {error=currentError;}
       const failure = /^assistant_notice_[a-z_]+$/.test(error?.code ?? '') && Object.isExtensible(error) ? error : fail('assistant_notice_run_failed',error);

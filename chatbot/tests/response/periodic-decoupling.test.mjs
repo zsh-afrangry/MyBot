@@ -149,3 +149,62 @@ test('interactive delivery still fails if the main session is missing',async () 
   }
   assert.equal(f.runs.length,0);
 });
+
+function chainFixture({config, outcomes}) {
+  const runs = [];
+  const runtime = {agent:{
+    session:{
+      resolveStorePath:() => storePath,
+      async runWithWorkAdmission(options,run) {return run(new AbortController().signal);},
+      async getSessionEntryAsync() {return {sessionId:'main-session'};},
+    },
+    resolveAgentWorkspaceDir:(cfg,id) => '/fixture/workspace/'+id,
+    resolveAgentDir:(cfg,id) => '/fixture/agents/'+id,
+    async runEmbeddedAgent(args) {
+      runs.push(args);
+      const outcome = outcomes[runs.length-1];
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    },
+  }};
+  return {compose:createAssistantComposer({runtime,config:()=>config}),runs};
+}
+const chainConfig = {agents:{entries:{main:{model:{primary:'cortex-high/gpt',fallbacks:['volc-ark/flash','cortex/gpt','cortex-high/gpt']}}}}};
+const reset = () => Object.assign(Error('fetch failed'),{cause:{code:'ECONNRESET'}});
+const refOf = run => run.provider+'/'+run.model;
+
+test('periodic notices fall back through the agent chain with pinned single-model attempts inside one budget',async () => {
+  const f = chainFixture({config:chainConfig,outcomes:[reset(),{payloads:[{text:'方舟开场。'}]}]});
+  const result = await f.compose({...input,deliveryKind:'periodic'});
+  assert.equal(result.text,'方舟开场。');
+  assert.deepEqual(f.runs.map(refOf),['cortex-high/gpt','volc-ark/flash']);
+  assert(f.runs[0].timeoutMs > 0 && f.runs[0].timeoutMs <= 30000);
+  assert(f.runs[1].timeoutMs > 0 && f.runs[1].timeoutMs <= 55000);
+  for (const run of f.runs) {
+    assert.deepEqual(run.config.agents.entries.main.model,{primary:refOf(run),fallbacks:[]});
+    assert.deepEqual(run.config.agents.defaults.model,{primary:refOf(run),fallbacks:[]});
+    assert.equal(run.sessionPersistence,'detached');
+    assert.deepEqual(run.config.agents.entries.main.tools,{allow:[],deny:['*']});
+  }
+  assert.equal(f.runs[0].sessionId,f.runs[1].sessionId);
+});
+
+test('periodic empty replies move down the chain; duplicates are skipped and exhaustion fails closed',async () => {
+  const empty = chainFixture({config:chainConfig,outcomes:[{payloads:[]},{payloads:[{text:'第二个模型的开场。'}]}]});
+  assert.equal((await empty.compose({...input,deliveryKind:'periodic'})).text,'第二个模型的开场。');
+  assert.equal(empty.runs.length,2);
+  const exhausted = chainFixture({config:chainConfig,outcomes:[reset(),reset(),reset(),reset()]});
+  await assert.rejects(exhausted.compose({...input,deliveryKind:'periodic'}),{code:'assistant_notice_run_failed'});
+  assert.deepEqual(exhausted.runs.map(refOf),['cortex-high/gpt','volc-ark/flash','cortex/gpt']);
+});
+
+test('interactive notices keep one model and the original timeout; authorization loss stops the periodic chain',async () => {
+  const interactive = chainFixture({config:chainConfig,outcomes:[reset(),{payloads:[{text:'不应使用'}]}]});
+  await assert.rejects(interactive.compose({...input,deliveryKind:'interactive'}),{code:'assistant_notice_run_failed'});
+  assert.equal(interactive.runs.length,1); assert.equal(interactive.runs[0].timeoutMs,45000);
+  assert.equal(interactive.runs[0].config.agents.entries.main.model,chainConfig.agents.entries.main.model);
+  const revoked = chainFixture({config:chainConfig,outcomes:[reset(),{payloads:[{text:'不应使用'}]}]});
+  const check = () => {if (revoked.runs.length >= 1) throw Object.assign(Error('revoked'),{code:'access_revoked'});};
+  await assert.rejects(revoked.compose({...input,deliveryKind:'periodic',check}),{code:'assistant_notice_run_failed'});
+  assert.equal(revoked.runs.length,1);
+});
