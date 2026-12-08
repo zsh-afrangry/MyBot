@@ -36,10 +36,10 @@ test('strict token thresholds and inclusive idle thresholds govern daytime and 4
     [59_999, 120, nightly, false, 'below_threshold'],
     [60_000, 120, nightly, false, 'below_threshold'],
     [60_001, 15, nightly, true, 'nightly_threshold'],
-    [65_000, 120, daytime, false, 'not_idle_enough'],
+    [65_000, 120, daytime, false, 'below_idle_threshold'],
     [65_000, 15, nightly, true, 'nightly_threshold'],
     [65_000, 15 - 1 / minute, nightly, false, 'not_idle_enough'],
-    [100_000, 120, daytime, false, 'not_idle_enough'],
+    [100_000, 120, daytime, false, 'below_idle_threshold'],
     [100_001, 120 - 1 / minute, daytime, false, 'not_idle_enough'],
     [100_001, 120, daytime, true, 'idle_threshold'],
     [100_001, 15, nightly, true, 'nightly_threshold'],
@@ -163,9 +163,27 @@ test('idle organization fails open without leaking exception content, paths or c
   assert.equal(result.compacted, false); assert.equal(result.organized, false); assert.equal(result.dryRun, false);
   assert.equal(result.reason, result.decision.reason); assert.equal(result.idleOrganizeDecision.shouldOrganize, true);
   assert.deepEqual(traces, [{source: 'session-maintenance', kind: 'session.idle_organize', correlation: {sessionKey},
-    data: {organized: false, dryRun: false, reason: 'organize_failed', idleMs: null}}]);
+    data: {organized: false, dryRun: false, reason: 'organize_failed', error: 'memory_organizer_failed', idleMs: null}}]);
   for (const privateText of [chat, secret, '/private/synthetic/path']) {
     assert(!JSON.stringify(traces).includes(privateText)); assert(!JSON.stringify(result).includes(privateText));
+  }
+});
+
+test('idle organization traces only fixed memory_* error codes and treats ok:false passes as failures', async () => {
+  for (const [onIdleOrganize, code] of [
+    [() => {throw Object.assign(Error('private detail'), {code: 'memory_organizer_model_http_failed'});}, 'memory_organizer_model_http_failed'],
+    [() => {throw Object.assign(Error('private detail'), {code: 'ERR_SQLITE_ERROR'});}, 'memory_organizer_failed'],
+    [() => {throw Object.assign(Error('private detail'), {code: 'memory_/private/path'});}, 'memory_organizer_failed'],
+    [async () => ({ok: false, organizer: {reason: 'memory_cursor_conflict'}}), 'memory_cursor_conflict'],
+    [async () => ({ok: false, reason: 'Private Reason With Spaces'}), 'memory_organizer_failed'],
+  ]) {
+    const traces = [];
+    const result = await runSilentCompaction({sessionKey, now: () => daytime,
+      inspectSession: () => ({...eligible, sessionId: null, estimatedTokens: 30_000, lastUserMessageAtMs: null}), hasPendingRaw: true,
+      compactSession: () => assert.fail('organizer failure must not trigger compaction'), onIdleOrganize, onTrace: trace => traces.push(trace)});
+    assert.equal(result.organized, false);
+    assert.equal(traces.length, 1); assert.equal(traces[0].data.reason, 'organize_failed'); assert.equal(traces[0].data.error, code);
+    assert(!/private/iu.test(JSON.stringify(traces)));
   }
 });
 
@@ -768,6 +786,7 @@ test('CLI idle organizer errors fail open with metadata only', async t => {
   assert.equal(result.organized, false); assert.equal(result.reason, result.decision.reason);
   const raw = fs.readFileSync(path.join(f.runtimeRoot, 'channel/trace-events.jsonl'), 'utf8');
   assert.equal(JSON.parse(raw).data.reason, 'organize_failed');
+  assert.equal(JSON.parse(raw).data.error, 'memory_organizer_failed');
   for (const privateText of [chat, secret, f.root]) {
     assert(!raw.includes(privateText)); assert(!output.join('').includes(privateText));
   }

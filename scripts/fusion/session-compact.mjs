@@ -11,6 +11,7 @@ import {primaryOwner, sessionFor, validatePolicy} from '../../chatbot/packages/a
 import {createTraceSink} from '../../chatbot/packages/observability/index.js';
 import {inspectRuntimeMainSession, runSilentCompaction} from '../../chatbot/packages/session-maintenance/index.js';
 import {runLiveOrganizerPass} from './memory-organize.mjs';
+import {organizerErrorCode} from '../../chatbot/packages/session-maintenance/index.js';
 import {REPO_ROOT, STATE_DIR} from './lib/runtime-paths.mjs';
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -79,12 +80,15 @@ export async function runSessionCompactCli(argv = process.argv.slice(2), {
   const organizeEnabled = v3Enabled && !values['skip-organize'] && typeof organize === 'function';
   const beforeCompact = !dryRun && organizeEnabled
     ? async () => {
+      let error;
       try {
-        await organize({runtimeRoot, apply: true, batchLimit: 50, maxBatches: 10});
-      } catch {
-        // Metadata-only failure trace; never block silent compaction on organizer errors.
-        sink?.emit({source: 'session-maintenance', kind: 'memory.organizer_before_compact_failed', data: {sessionKey}});
+        const result = await organize({runtimeRoot, apply: true, batchLimit: 50, maxBatches: 10});
+        if (result?.ok === false) error = organizerErrorCode(result.organizer?.reason ?? result.reason);
+      } catch (failure) {
+        error = organizerErrorCode(failure);
       }
+      // Metadata-only failure trace with a fixed code; never block silent compaction on organizer errors.
+      if (error) sink?.emit({source: 'session-maintenance', kind: 'memory.organizer_before_compact_failed', data: {sessionKey, error}});
     }
     : undefined;
   const outcome = await runSilentCompaction({sessionKey, dryRun, mode: values.mode, now,

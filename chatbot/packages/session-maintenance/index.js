@@ -34,7 +34,10 @@ export function evaluateCompactionDecision({estimatedTokens, lastUserMessageAtMs
   if ((mode === 'idle' || mode === 'auto') && estimatedTokens > policy.idleTokenThreshold && idleMs >= policy.idleMinMs) {
     return decision(true, 'idle_threshold');
   }
-  return decision(false, estimatedTokens <= policy.nightlyTokenThreshold ? 'below_threshold' : 'not_idle_enough');
+  if (estimatedTokens <= policy.nightlyTokenThreshold) return decision(false, 'below_threshold');
+  // Outside the nightly window a mid-size session waits on the daytime token threshold, not on idleness.
+  if (!nightly && estimatedTokens <= policy.idleTokenThreshold) return decision(false, 'below_idle_threshold');
+  return decision(false, 'not_idle_enough');
 }
 
 export function evaluateIdleOrganizeDecision({lastUserMessageAtMs, foregroundActive = false, hasPendingRaw = false,
@@ -51,6 +54,13 @@ function isForegroundRace(error) {
   return ['SESSION_LIFECYCLE_CHANGED', 'FOREGROUND_ACTIVE', 'SESSION_ACTIVE'].includes(error?.code)
     || error?.details?.reason === 'session-changed'
     || /SESSION_LIFECYCLE_CHANGED|Session .* changed before compaction|Session .* has an active run|foreground[_ ]active/iu.test(error?.message ?? '');
+}
+
+// Only fixed lowercase memory_* codes may reach a trace; messages, paths and foreign codes collapse to a generic code.
+const MEMORY_ERROR_CODE = /^memory_[a-z0-9_]{1,80}$/u;
+export function organizerErrorCode(value) {
+  const code = typeof value === 'string' ? value : value?.code;
+  return typeof code === 'string' && MEMORY_ERROR_CODE.test(code) ? code : 'memory_organizer_failed';
 }
 
 export async function runSilentCompaction({sessionKey, inspectSession, compactSession, beforeCompact, onIdleOrganize, hasPendingRaw, onTrace,
@@ -72,15 +82,17 @@ export async function runSilentCompaction({sessionKey, inspectSession, compactSe
     if (!idleOrganizeDecision.shouldOrganize || dryRun) {
       return finish({compacted: false, organized: false, dryRun, decision, idleOrganizeDecision});
     }
-    let organized = true;
+    let organized = true, error;
     try {
-      await onIdleOrganize?.({sessionKey, sessionId: initial.sessionId, decision, idleOrganizeDecision});
-    } catch {
-      organized = false;
+      const result = await onIdleOrganize?.({sessionKey, sessionId: initial.sessionId, decision, idleOrganizeDecision});
+      // A pass that stops early (e.g. exhausted cursor-conflict retries) resolves with ok:false instead of throwing.
+      if (result?.ok === false) {organized = false; error = organizerErrorCode(result.organizer?.reason ?? result.reason);}
+    } catch (failure) {
+      organized = false; error = organizerErrorCode(failure);
     }
     await onTrace?.({source: 'session-maintenance', kind: 'session.idle_organize',
       correlation: {sessionKey, ...(initial.sessionId ? {sessionId: initial.sessionId} : {})},
-      data: {organized, dryRun: false, reason: organized ? 'idle_organize' : 'organize_failed',
+      data: {organized, dryRun: false, reason: organized ? 'idle_organize' : 'organize_failed', ...(organized ? {} : {error}),
         idleMs: Number.isFinite(idleOrganizeDecision.idleMs) ? idleOrganizeDecision.idleMs : null}});
     return {compacted: false, organized, dryRun: false, ...(!organized ? {reason: decision.reason} : {}), decision, idleOrganizeDecision};
   }

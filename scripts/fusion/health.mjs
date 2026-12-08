@@ -1,7 +1,7 @@
 // Read-only operational health: valid scheduled jobs are not failures. No credentials or message contents.
 import fs from 'node:fs';import {spawnSync} from 'node:child_process';import {DatabaseSync} from 'node:sqlite';import {rpc} from './rpc.mjs';import {account} from '../../chatbot/packages/qq-delivery/index.js';import {onebot} from '../../chatbot/packages/qq-delivery/index.js';
 import {KnowledgeMapClient} from '../../chatbot/packages/knowledgemap-client/client.js';
-import {readListSource} from '../../chatbot/plugins/personal-reminder-list/data-source.js';import {cronIssues} from './lib/health-cron.mjs';
+import {readListSource} from '../../chatbot/plugins/personal-reminder-list/data-source.js';import {cronIssues} from './lib/health-cron.mjs';import {checkOrganizerHealth} from './lib/health-organizer.mjs';
 const state='/home/afrangry/.openclaw-fusion',cfg=JSON.parse(fs.readFileSync(state+'/openclaw.json')),acceptance=process.argv.includes('--acceptance'),r={at:new Date().toISOString(),ok:true,issues:[]};
 const issue=x=>{r.ok=false;r.issues.push(x);};
 try{await rpc('health',{},8000);r.gateway=true;}catch{issue('Gateway is unavailable');r.gateway=false;}
@@ -41,4 +41,5 @@ if(sharedList?.dataSource==='knowledgemap'){
 r.services={};for(const name of ['kurumi-fusion','qq-bridge','openclaw-gateway','snowluma','snowluma-qq',...(sharedList?.dataSource==='knowledgemap'?['knowledgemap-assistant']:[])]){const p=spawnSync('systemctl',['--user','show',name+'.service','-p','ActiveState','-p','UnitFileState'],{encoding:'utf8',timeout:3000});r.services[name]=Object.fromEntries((p.stdout??'').trim().split('\n').filter(x=>x.includes('=')).map(x=>x.split('=')));}
 if(r.services['qq-bridge'].ActiveState==='active')issue('Old bridge is active: duplicate consumer risk');
 if(!acceptance){if(r.services['kurumi-fusion'].ActiveState!=='active'||r.services['kurumi-fusion'].UnitFileState!=='enabled')issue('Fusion default service is not active and enabled');for(const name of ['openclaw-gateway'])if(r.services[name].ActiveState==='active')issue('Legacy assistant still active: '+name);}
+if(cfg.plugins?.entries?.['kurumi-memory']?.config?.system?.enabled===true){try{r.memoryOrganizer=checkOrganizerHealth(state);if(r.memoryOrganizer.failing)issue(`Memory organizer failed ${r.memoryOrganizer.consecutiveFailures} consecutive runs (last error: ${r.memoryOrganizer.lastError})`);}catch{issue('Memory organizer health could not be checked');}}
 console.log(JSON.stringify(r,null,2));if(!r.ok)process.exitCode=1;
