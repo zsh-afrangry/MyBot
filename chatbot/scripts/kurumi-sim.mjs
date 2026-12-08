@@ -11,7 +11,7 @@ const help = `kurumi-sim: reusable isolated mock QQ client
 
   start [--session ID] [--clean | --snapshot-prod] [--live-external]
         [--enable-proactive] [--mock-model http://127.0.0.1:PORT/v1]
-        [--idle-timeout-ms 1800000]
+        [--idle-timeout-ms 1800000] [--fail-model PROVIDER ...]
   send --session ID [--message TEXT] [--image PATH] [--file PATH]
        [--reply-to MESSAGE_ID] [--as owner|member:QQ] [--timeout-ms 180000]
   status [--session ID]
@@ -26,6 +26,8 @@ const help = `kurumi-sim: reusable isolated mock QQ client
 Default models use runtime environment credentials and may incur charges.
 --mock-model uses only a loopback model fixture and reads no runtime credentials.
 --live-external enables external reads; SMTP, sudo, bridge and Bilibili writes stay blocked.
+--fail-model PROVIDER (repeatable) points only that sandbox provider at a loopback port that resets every
+  connection, for isolated failover tests. Other providers stay real and may incur charges; not with --mock-model.
 Each send includes frontend captures and a backend turn audit. Reports are private.
 `;
 
@@ -41,6 +43,11 @@ function parse(argv) {
     if (flag === '--snapshot-prod') {options.snapshotProd = true; continue;}
     if (flag === '--live-external') {options.liveExternal = true; continue;}
     if (flag === '--enable-proactive') {options.enableProactive = true; continue;}
+    if (flag === '--fail-model') {
+      const name = argv.shift();
+      if (!/^[a-z0-9][a-z0-9-]{0,47}$/u.test(name ?? '')) throw Error('invalid_sim_fail_model');
+      (options.failModels ??= []).push(name); continue;
+    }
     if (flag === '--turn-audit') continue; // Always enabled; accepted for scripts shared with kurumi log.
     const key = flags.get(flag) ?? ({'--message': 'messages', '--image': 'images', '--file': 'files'})[flag];
     if (!key || !argv.length) throw Error('invalid_sim_cli_argument');

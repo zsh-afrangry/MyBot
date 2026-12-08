@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {randomBytes, randomUUID, timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
+import net from 'node:net';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {compileAccessConfig} from '../../packages/access-control/config.js';
@@ -31,8 +32,23 @@ const sessionName = value => {
 const reportPath = (repo, id) => path.join(repo, 'test-output/sim-sessions', sessionName(id));
 const hostWorkspaceFor = sandboxRoot => path.join(path.dirname(sandboxRoot), path.basename(sandboxRoot) + '-space');
 
+// Fault injection: accept, then reset every connection so a selected provider fails like ECONNRESET.
+export async function startResetServer() {
+  const sockets = new Set();
+  const server = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {});
+    socket.resetAndDestroy();
+  });
+  server.listen(0, '127.0.0.1');
+  try {await once(server, 'listening');} catch (error) {server.close(); throw error;}
+  const {port} = server.address();
+  return {url: `http://127.0.0.1:${port}/v1`,
+    close: () => new Promise(resolve => {for (const socket of sockets) socket.destroy(); server.close(() => resolve());})};
+}
+
 export function buildSimConfig({repo = SIM_REPO, sandboxRoot, prodRoot = DEFAULT_PROD_ROOT, onebot,
-  botId = '1794511189', snapshotProd = true, liveExternal = false, enableProactive = false, mockModel} = {}) {
+  botId = '1794511189', snapshotProd = true, liveExternal = false, enableProactive = false, mockModel,
+  failModels = [], failModelUrl} = {}) {
   if (!path.isAbsolute(sandboxRoot ?? '')) throw Error('sim_sandbox_must_be_absolute');
   sandboxRoot = path.resolve(sandboxRoot);
   privateDir(sandboxRoot);
@@ -123,6 +139,18 @@ export function buildSimConfig({repo = SIM_REPO, sandboxRoot, prodRoot = DEFAULT
     for (const id of ['tavily', 'deepseek']) if (entries[id]) entries[id].enabled = false;
     for (const id of ['personal-weather', 'personal-profile']) Object.assign(plugin(id), {apiHost: 'mock.invalid', apiKey: 'mock-key'});
     plugin('kurumi-papers').liveTranslationEnabled = false;
+  }
+  if (failModels.length) {
+    // Only the endpoint of the named providers changes; credentials, models and fallback chains stay real.
+    if (mockModel) throw Error('sim_fail_model_conflicts_mock_model');
+    let url;
+    try {url = new URL(failModelUrl);} catch {throw Error('sim_fail_model_url_required');}
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password || url.search || url.hash) throw Error('sim_fail_model_must_be_loopback');
+    for (const name of new Set(failModels)) {
+      const provider = typeof name === 'string' ? config.models.providers?.[name] : undefined;
+      if (!provider || !Object.hasOwn(config.models.providers, name)) throw Error('sim_fail_model_unknown_provider');
+      provider.baseUrl = url.href.replace(/\/$/u, '');
+    }
   }
   config.plugins.load.paths = config.plugins.load.paths.filter(file => {
     const name = path.basename(file), id = name === 'tavily-plugin' ? 'tavily' : name === 'deepseek-provider' ? 'deepseek' : name;
@@ -269,7 +297,8 @@ globalThis.fetch = async (input, init) => {
 
 export async function createSimController(options = {}) {
   const {repo = SIM_REPO, prodRoot = DEFAULT_PROD_ROOT, snapshotProd = true, liveExternal = false,
-    enableProactive = false, mockModel, botId = '1794511189', idleTimeoutMs = 30 * 60 * 1000} = options;
+    enableProactive = false, mockModel, botId = '1794511189', idleTimeoutMs = 30 * 60 * 1000, failModels = []} = options;
+  if (!Array.isArray(failModels) || failModels.some(name => typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(name))) throw Error('invalid_sim_fail_model');
   const sessionId = sessionName(options.sessionId ?? randomUUID());
   if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 1) throw Error('invalid_sim_idle_timeout');
   const env = buildSimEnv({prodRoot, liveExternal, mockModel});
@@ -282,7 +311,7 @@ export async function createSimController(options = {}) {
   const hostWorkspace = hostWorkspaceFor(sandboxRoot);
   const token = randomBytes(32).toString('hex'), gatewayToken = randomBytes(32).toString('hex');
   const controlToken = randomBytes(32).toString('hex');
-  let peer, gateway, server, closeExternal, timer, stopped, closing = false, tail = Promise.resolve(), turn = 0, pending = 0;
+  let peer, gateway, server, closeExternal, closeFailModel, timer, stopped, closing = false, tail = Promise.resolve(), turn = 0, pending = 0;
   let ownsHostWorkspace = false;
   let snapshot = {clonedDatabases: [], copiedFiles: [], skipped: []}, config, info, stage = 'snapshot';
   const redact = reportRedactor([token, gatewayToken, controlToken,
@@ -299,7 +328,7 @@ export async function createSimController(options = {}) {
     await tail.catch(() => {});
     const errors = []; let gatewayGraceful = null;
     try {if (gateway) gatewayGraceful = await gateway.close();} catch {errors.push('sim_gateway_cleanup_failed');}
-    for (const cleanup of [() => peer?.close(), () => closeExternal?.(), () => server && closeServer(server)]) {
+    for (const cleanup of [() => peer?.close(), () => closeExternal?.(), () => closeFailModel?.(), () => server && closeServer(server)]) {
       try {await cleanup();} catch {errors.push('sim_resource_cleanup_failed');}
     }
     // A failed Gateway stop must preserve evidence rather than deleting live state.
@@ -396,7 +425,10 @@ export async function createSimController(options = {}) {
         return {url: row.url};
       }}});
     stage = 'config';
-    config = buildSimConfig({repo, sandboxRoot, prodRoot, onebot: {...peer, token}, botId, snapshotProd, liveExternal, enableProactive, mockModel});
+    let failModelUrl;
+    if (failModels.length) {const reset = await startResetServer(); closeFailModel = reset.close; failModelUrl = reset.url;}
+    config = buildSimConfig({repo, sandboxRoot, prodRoot, onebot: {...peer, token}, botId, snapshotProd, liveExternal, enableProactive, mockModel,
+      failModels, failModelUrl});
     if (liveExternal) closeExternal = await guardSimExternal(config);
     const preload = filePreload(sandboxRoot, sessionId);
     stage = 'gateway';
@@ -404,7 +436,7 @@ export async function createSimController(options = {}) {
     gateway = await startIsolatedGateway({repo, root: sandboxRoot, token: gatewayToken, configure: () => config, env, preload});
     await gateway.ready();
     await waitForAcceptance(peer.connected, 'simulator OneBot connection', {timeoutMs: 45000});
-    info = {ok: true, sessionId, pid: process.pid, reportDir, sandboxRoot, hostWorkspace, ownerId, botId,
+    info = {ok: true, sessionId, pid: process.pid, reportDir, sandboxRoot, hostWorkspace, ownerId, botId, failModels,
       subjects: subjects.map(({qq, role}) => ({qq, role})), snapshot};
     stage = 'control';
     server = createServer(async (req, res) => {
