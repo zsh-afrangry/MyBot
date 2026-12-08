@@ -320,3 +320,20 @@ test('async sessions_spawn infers completion or failure from child session event
  assert.equal(failReport.verdict.status,'failed');
  assert.ok(failReport.verdict.reasons.includes('subagent_not_succeeded'));
 });
+
+test('model attempts list every assistant model call in order, expose the fallback and never carry error text',async()=>{
+ const {formatTurnAudit}=await import('../../packages/log-query/turn-audit.js');
+ const values=[event('agent.inbound',0,{text:'fixture request'}),
+  event('agent.model_usage',5,{provider:'cortex-high',model:'gpt-6.1-sol',stopReason:'error',usage:{},usageAvailable:false}),
+  event('agent.model_error',5,{provider:'cortex-high',model:'gpt-6.1-sol',stopReason:'error',error:'PRIVATE fetch failed detail'}),
+  event('agent.model_usage',7,{provider:'openclaw',model:'automation-result',stopReason:'stop',usage:{},usageAvailable:false}),
+  event('agent.model_usage',9,{provider:'volc-ark',model:'deepseek-v4-1-flash-economy-261017',stopReason:'stop',usage:{output:5},usageAvailable:true}),
+  event('agent.reply',10,{text:'visible reply'})];
+ const report=buildTurnAudit(values);
+ assert.deepEqual(report.modelAttempts.map(item=>[item.provider,item.model,item.stopReason,item.outcome]),
+  [['cortex-high','gpt-6.1-sol','error','error'],['volc-ark','deepseek-v4-1-flash-economy-261017','stop','ok']]);
+ assert(!JSON.stringify(report.modelAttempts).includes('PRIVATE'));
+ const line=formatTurnAudit(report).find(text=>text.startsWith('模型尝试 '));
+ assert.equal(line,'模型尝试 2：cortex-high/gpt-6.1-sol error → volc-ark/deepseek-v4-1-flash-economy-261017 stop');
+ assert.deepEqual(buildTurnAudit([event('agent.inbound',0,{text:'x'})]).modelAttempts,[]);
+});

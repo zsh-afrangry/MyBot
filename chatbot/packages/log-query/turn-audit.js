@@ -137,6 +137,11 @@ export function buildTurnAudit(events, options = {}) {
     hits:recalls.flatMap(item=>item.hits),
     toolCalls:tools.filter(item=>['kurumi_memory','kurumi_memory_records','kurumi_memory_raw'].includes(item.tool)).map(item=>({tool:item.tool,outcome:item.outcome,businessOutcome:item.businessOutcome})),
     recordChanges:events.filter(item=>item.kind==='memory.record_changed').map(item=>sanitizeMemoryChange(item.data))};
+  // One entry per assistant transcript record, in order: shows which model actually served the turn
+  // and every failed attempt before a fallback. Text and error messages never enter this list.
+  const modelAttempts = events.filter(item=>item.kind==='agent.model_usage' && item.data?.provider!=='openclaw')
+    .sort((a,b)=>a.epochMs-b.epochMs).map(item=>({at:item.at,provider:item.data?.provider??null,model:item.data?.model??null,
+      stopReason:item.data?.stopReason??null,outcome:['error','aborted'].includes(item.data?.stopReason)?'error':'ok'}));
   const reasons = [];
   if (errors.length) reasons.push('errors');
   if (accessDenials.length) reasons.push('access_denied');
@@ -146,7 +151,7 @@ export function buildTurnAudit(events, options = {}) {
   if (warnings.length) reasons.push('host_warnings');
   if (tools.some(tool=>tool.outcome==='pending')) reasons.push('pending_tools');
   if (subagents.some(item=>!succeeded(item.status))) reasons.push('subagent_not_succeeded');
-  return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,warnings,errors,accessDenials,
+  return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,modelAttempts,warnings,errors,accessDenials,
     verdict:{status:failed?'failed':reasons.length?'warn':'clean',reasons}};
 }
 
@@ -155,6 +160,8 @@ export function formatTurnAudit(report) {
     `入站 ${report.inbound.count}，出站 ${report.outbound.count}，工具 ${report.tools.length}，子代理 ${report.subagents.length}，主机管理 ${report.hostAdmin.length}`,
     `错误 ${report.errors.length}，警告 ${report.warnings.length}，权限拒绝 ${report.accessDenials.length}`,
     `记忆召回 ${report.memoryTrace.recalledCount}，注入 ${report.memoryTrace.injectedChars} 字符，记忆工具 ${report.memoryTrace.toolCalls.length}，记录变更 ${report.memoryTrace.recordChanges.length}`,
+    ...(report.modelAttempts?.length ? [`模型尝试 ${report.modelAttempts.length}：`
+      + report.modelAttempts.map(item=>`${item.provider??'?'}/${item.model??'?'} ${item.stopReason??'?'}`).join(' → ')] : []),
     ...report.tools.map(item=>`工具 ${item.tool} ${item.outcome} business=${item.businessOutcome}`
       +(item.errorCode?` code=${item.errorCode}`:'')+(item.durationMs!=null?` ${item.durationMs}ms`:'')
       +[item.browserAction,item.browserTargetId,item.browserUrl].filter(Boolean).map(value=>' '+value).join('')),

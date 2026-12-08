@@ -4,7 +4,7 @@ const containers = new Set(['events', 'calls', 'timeline', 'turns', 'items', 'ac
   'denied', 'retries', 'failures', 'recoveries', 'clarificationRetries', 'correlation', 'data', 'summary', 'evidence',
   'diagnostics', 'functions', 'schemas', 'tools', 'fingerprints', 'targetResults', 'modelTurns', 'models', 'usage', 'sources', 'settings', 'ids', 'contextEvents',
   'nodes','node','detail','details','references','links','sourceStatus','issues','backgroundRequests','backgroundUsage','feedback','notification',
-  'inboundMetrics', 'replyMetrics', 'memoryTrace', 'hits', 'toolCalls', 'recordChanges']);
+  'inboundMetrics', 'replyMetrics', 'memoryTrace', 'hits', 'toolCalls', 'recordChanges', 'modelAttempts']);
 const identifiers = new Set(['id', 'receiptId', 'sessionId', 'sessionKey', 'session', 'runId', 'traceId', 'spanId', 'parentSpanId',
   'qqMessageId', 'replyToId', 'proposalId', 'payloadHash', 'reminderId', 'cronJobId', 'taskId', 'conversationId',
   'senderId', 'recipientId', 'eventKey', 'draftId', 'grantId', 'itemId', 'confirmationMessageId', 'sourceMessageId', 'groupId',
