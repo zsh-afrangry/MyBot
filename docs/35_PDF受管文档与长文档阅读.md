@@ -84,3 +84,10 @@ node chatbot/scripts/scenario-acceptance.mjs --target isolated --scenario pdf-re
 ```
 
 真实公开论文抽样可在最后一条命令前设 `KURUMI_PDF_PUBLIC_SAMPLE_IDS` 为操作者核实的公开受管文档 ID，以逗号分隔；只在隔离目录解析，不把私人 PDF 复制入仓库。离线单测（含真实 `bwrap`+Poppler+Tesseract 扫描件与混合 PDF 端到端）、`pdf-reading` 隔离场景、真实代理下载 `arxiv.org/abs/1706.03762` 及 `kurumi-sim` 扫描件按需 OCR 双验收均已通过。
+
+## 进行中：PDF 文本提取可能有两套实现
+
+- 现象：[文档21](21_后端职责分层与可插拔实现.md)登记 `chatbot/plugins/kurumi-research/papers.js` 自带“论文阅读文本与页图”（缓存目录 `kurumi-research.config.cacheRoot`），而 `kurumi_pdf` 走 `documents` 包。目前只对照了文档，没读代码。
+- 影响：如果确实是两套提取，OCR、页码和沙箱规则可能各自演化，修一处漏一处。
+- 待办：读 `papers.js` 和 `documents` 包的提取入口，确认是否重复。重复就定一套实现，并按“一个事实只写一处”修改21号和本文档；不重复就在本文档写明两者的分工，然后删除本节。
+- 发现日期：2026-12-09。
