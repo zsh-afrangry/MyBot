@@ -14,9 +14,18 @@
 
 ### 主人私聊文件与图片落地工作区
 
-当 `kurumi-host-control` 启用并配置 `hostPaths.defaultWorkspace`，且主人具备 `documents.read` 时，主人 QQ 私聊发送的非 PDF 常见办公/文本文件（`xlsx`、`csv`、`tsv`、`docx`、`txt`、`md`、`json`，单文件 ≤ 20 MiB）由 `qq-delivery.stageAttachment` 清洗文件名（中和红线文件名）后保存至默认工作区 `qq-inbox/<YYYY-MM-DD>/`，并将 `staged_to_workspace` 真实路径交由当前回合的 `office_read` 或后续导入工具处理。PDF 仍按[文档22](22_论文PDF翻译与文件投递.md)进入文档库；成员入口严格维持仅限 PDF。
+当 `kurumi-host-control` 启用并配置 `hostPaths.defaultWorkspace`，且主人具备 `documents.read` 时，主人 QQ 私聊发送的非 PDF 常见办公/文本文件（`xlsx`、`csv`、`tsv`、`docx`、`txt`、`md`、`json`，单文件 ≤ 20 MiB）由 `qq-delivery.stageAttachment` 清洗文件名（中和红线文件名）后保存至默认工作区 `qq-inbox/<YYYY-MM-DD>/`，并将 `staged_to_workspace` 真实路径交由当前回合的 `office_read` 或后续导入工具处理。PDF 按下节[私聊文件入站与分流](#私聊文件入站与分流)进入受管文档库；成员入口严格维持仅限 PDF。
 
 主人 QQ 私聊入站图片（含表情图，每轮最多 3 张）在保持宿主看图 `media` 的同时，向当前回合注入经转义的 `<qq_inbound_images>` 双路径上下文：`mediaRef` 为 `media://inbound/<文件名>`（供浏览器直接上传），并在启用默认工作区时由 `stageWorkspaceImage` 校验普通文件、8 MiB 上限、图像魔数与符号链接祖先，原子抄送（`0600`）至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`（不自动清理），提供 `workspacePath` 供本地脚本处理；抄送失败仅告警不阻断看图。成员不执行抄送且不接收双路引用，`.openclaw-fusion` 的 L3 宿主红线保持不变（见[文档37](37_编码委托扩展与受控电脑管理.md)）。
+
+### 私聊文件入站与分流
+
+已登记身份私聊发送的 PDF 经可信入口与受控下载登记为[受管文档](35_PDF受管文档与长文档阅读.md#受管文档)；主人的非 PDF 文件按上节落地工作区。接线在 `chatbot/plugins/kurumi-qq/src/{attachments,inbound}.js`。
+
+- QQ 文件 URL 取自已鉴权 OneBot 的 `get_private_file_url`，忽略消息正文里的任何 URL。只允许已登记的 QQ CDN，或公开 IPv4 的固定 `/asn.com/` 路径；IPv4 以固定的 `multimedia.nt.qq.com.cn` 做 SNI 和证书校验，不关闭 TLS 验证。内网和保留地址拒绝。
+- 每条消息最多处理前 3 个文件，超量标为 `not_processed`。只有标为 `.pdf` 的候选会下载，随后校验真实字节。`qq_attachment_results` 逐项给出 `registered`、`unsupported_type`、`rejected`、`download_failed`、`validation_failed`、`import_failed`、`not_processed`，只有 `registered` 带本次真实文档 ID。文件名和扩展名是不可信数据。
+- 收到文件不等于请求翻译。成功的 PDF 结合本次文字和前文待续请求处理，用途不明先问。失败附件不能拿历史 PDF 顶替。只有失败附件、没有文字、引用和有效媒体时，由 QQ 频道生成绑定会话的模型说明，不派发业务工具，没有固定兜底文案。带文字的附件消息交给模型。
+- 追踪事件 `paper.qq_receive`（类型、状态、错误码、成功 ID）和 `paper.qq_ingress_route`（是否派发模型）可按 QQ 消息 ID 查询，不记文件名、正文和签名 URL。查询见[文档18](18_跨模块链路日志查询.md)。
 
 ### 私聊出站投递
 

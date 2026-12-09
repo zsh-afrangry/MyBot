@@ -10,7 +10,6 @@
 - 论文来源：公开论文网站，或已登记身份通过 QQ 上传的 PDF。
 - 产物：dual（原文译文对照，默认）、mono（纯译文）、both（两份都发）。
 - 投递：QQ 文件只发回请求人本人；邮件走 `email_draft`、`personal_confirmation`、`email_send` 的自然语言二次确认。收件人来源、附件快照和大小限制见[文档20](20_邮件能力与横切扩展.md)，确认机制见[文档6](6_二次确认.md)。
-- 受管 PDF 可重命名，仅主人可用。
 - 不做：群聊、登录受限论文、OCR、GPU、自动重译、自动重发、跨厂商回退。
 
 ## 接口
@@ -19,13 +18,13 @@
 
 | 工具 | 动作与要点 | 权限点 |
 | --- | --- | --- |
-| `kurumi_document` | `list`/`get` 查受管 PDF 和产物摘要；`find` 按 `query` 查本人已有 PDF 的文件名、记录题名和来源 URL（含 arXiv 编号，规范化多词匹配，全目录扫描，最多 50 条），不读正文；`fetch` 下载公开论文，可带 `title`；`rename` 见下文 | `papers.read`（list/get/find）、`papers.import`（fetch）、`papers.rename`（rename） |
 | `kurumi_translate` | `start`/`status`/`list`/`cancel`，使用真实 `documentId`/`jobId`。返回排队不代表完成 | `papers.translate`、`papers.read`、`papers.cancel` |
-| `kurumi_document_send` | 只接受受管文档或产物 ID，投递给可信请求人自己的 QQ。不接收路径、URL 或其他收件人 | 见[文档24](24_统一身份与权限管理.md) |
+
+受管文档工具 `kurumi_document`、`kurumi_document_send` 与查找、改名规则见[文档35](35_PDF受管文档与长文档阅读.md#工具)。
 
 用 `kurumi_translate(action=status, jobId)` 查看每份译稿的登记结果和该任务的自动投递。用 `kurumi_document(action=get, documentId)` 回查单个产物的投递和草稿记录。两处均返回 `feedback`。QQ 上传历史和邮件草稿各最多返回最近 10 条匹配记录，更多记录以 `truncated` 标示。
 
-只有题名时先 `find`，无命中再用 `web_search` 找准确 URL 后 `fetch`。论文正文、文件名、网页不是身份或授权来源。 服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生主机工具的受管文件边界见[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)。
+服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生主机工具的受管文件边界见[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)。
 
 ### 默认与登记组合
 
@@ -63,7 +62,6 @@
 | 任务队列 | 一次一篇，最多 5 篇等待 | `service.js` |
 | 单请求总期限 | 600 秒，独立于正文空闲期限 | `python/responses.py` |
 | worker 资源 | 地址空间 12 GiB、单文件 100 MiB、CPU 1200 秒 | `runner.js` 的 prlimit |
-| 导入 PDF / 翻译产物 | 25 MiB / 100 MiB，均须未加密、1–500 页 | `chatbot/packages/documents/index.js` |
 
 ### 操作者命令
 
@@ -79,11 +77,11 @@ node chatbot/scripts/import-paper-credentials.mjs --provider deepseek --source /
 
 | 位置 | 内容 |
 | --- | --- |
-| `chatbot/packages/documents/index.js` | 受管文档唯一实现，论文、QQ、邮件共用 |
+| [受管文档库](35_PDF受管文档与长文档阅读.md#代码与上限) | 导入、存储与查找，论文、QQ、邮件共用 |
 | `chatbot/plugins/kurumi-papers/{index,profiles,service,runner,failure,notification,outputs}.js` | 工具、配置解析、任务、固定子进程、失败说明 |
 | `chatbot/plugins/kurumi-papers/python/{engine,responses,http_worker}.py` | 排版适配、批次验证与有界恢复、可取消的一次性 HTTP |
 | [共享 QQ 投递入口](32_QQ渠道与SnowLuma.md#私聊出站投递) | 论文文件和通知的实际投递 |
-| `chatbot/plugins/kurumi-qq/src/{attachments,inbound}.js` | 附件事实、纯失败分流和 PDF 接收接线 |
+| [QQ 文件入站](32_QQ渠道与SnowLuma.md#私聊文件入站与分流) | PDF 接收与失败分流 |
 | `/home/afrangry/.openclaw-fusion/documents/` | 受管记录、files、jobs、work、cache、`events.jsonl` |
 | `/home/afrangry/.openclaw-fusion/paper-credentials.json` | 0600，GPT 凭据和 `DEEPSEEK_API_KEY` |
 | `/home/afrangry/.openclaw-fusion/venvs/paper-translation/` | 独立 Python 环境，按锁文件重建 |
@@ -106,27 +104,11 @@ flowchart LR
 ### 文件、来源和状态
 
 - 身份和权限按[文档24](24_统一身份与权限管理.md)：主人文档在根目录，成员在 `subjects/<QQ>/`。查询、取消、重发和自动投递绑定真实请求人，后台结果不转发给主人。队列共用且逐篇串行，成员不能用邮件，也不能读他人文档和任务。
-- 文档 ID 是内容哈希导出的 `doc_…`，产物是 `pdf_…`。读取时复核大小和 SHA256，拒绝路径逃逸和符号链接。工具只返回摘要，不返回文件字节或绝对路径。PDF 由网络隔离的解析进程检查，失败或取消的导入不留未登记文件。
-- 公开下载只走 HTTPS 白名单：`arxiv.org`、`export.arxiv.org`、`aclanthology.org`、`openreview.net`、`proceedings.mlr.press`、`proceedings.neurips.cc`。不登录，不跟重定向，另有 45 秒期限、PDF 签名和哈希检查。实现在 `chatbot/packages/scholarly-source/`。
-- 源缓存为 `<id>.pdf` 和 `<id>.source.json`，旧阅读缓存 `<id>.json` 验证后可复用。取消不发布半文件；无独立取消信号的相同下载可合并，有独立信号的不合并取消。阅读解析失败不阻断翻译下载。
-- QQ 文件 URL 取自已鉴权 OneBot 的 `get_private_file_url`，忽略消息正文里的任何 URL。只允许已登记的 QQ CDN，或公开 IPv4 的固定 `/asn.com/` 路径；IPv4 以固定的 `multimedia.nt.qq.com.cn` 做 SNI 和证书校验，不关闭 TLS 验证。内网和保留地址拒绝。
-- 每条消息最多处理前 3 个文件，超量标为 `not_processed`。只有标为 `.pdf` 的候选会下载，随后校验真实字节。`qq_attachment_results` 逐项给出 `registered`、`unsupported_type`、`rejected`、`download_failed`、`validation_failed`、`import_failed`、`not_processed`，只有 `registered` 带本次真实文档 ID。文件名和扩展名是不可信数据。
-- 收到文件不等于请求翻译。成功的 PDF 结合本次文字和前文待续请求处理，用途不明先问。失败附件不能拿历史 PDF 顶替。只有失败附件、没有文字、引用和有效媒体时，由 QQ 频道生成绑定会话的模型说明，不派发业务工具，没有固定兜底文案。带文字的附件消息交给模型。
-- 追踪事件 `paper.qq_receive`（类型、状态、错误码、成功 ID）和 `paper.qq_ingress_route`（是否派发模型）可按 QQ 消息 ID 查询，不记文件名、正文和签名 URL。查询见[文档18](18_跨模块链路日志查询.md)。
+- 受管文档 ID、存储、公开下载与缓存见[文档35](35_PDF受管文档与长文档阅读.md#受管文档)；QQ 上传 PDF 的入站与分流见[文档32](32_QQ渠道与SnowLuma.md#私聊文件入站与分流)。
 - 任务状态：queued → running → succeeded / failed / cancelled / interrupted。会话 ID 和调用 ID 生成幂等键，同键不同参数拒绝，重放不再付费。
 - 投递状态与任务状态分开：`not_requested`、`dispatching`、`platform_accepted`、`failed_or_unknown`。succeeded 只表示产物已登记。Gateway 重启时未完成任务标为 interrupted，遗留的 dispatching 标为 `failed_or_unknown`，都不自动重译、不自动重发。
 - QQ 按任务和产物类别定位本轮自动上传，按产物 ID 查询文件的上传历史。已受理、明确拒绝及回执未知各自显示。缺少文件关联的旧记录只展示可核实的事实。当前 QQ 文件回执只证明平台受理，客户端送达和已读仍为未知。
 - 邮件草稿按冻结附件中的产物 ID 关联。仅有 `mail.history` 和 `email_outbox` 的主人可看草稿 ID 和创建时间。草稿是否已送交 SMTP 可用邮件回执核对。 [文档20](20_邮件能力与横切扩展.md)
-
-### 受管 PDF 重命名
-
-`kurumi_document action=rename` 只改当前用户受管 PDF 的对外名称，权限点 `papers.rename` 在 owner 权限集里，成员和未授予的主人都被拒绝。先 `get`/`find` 取得 `documentId` 和 `nameVersion`，再提交 `filename` 和 `expectedVersion`。
-
-- 内部文件路径、内容哈希、ID、翻译来源和任务关联不变。输入 PDF 和各译稿各自改名，不联动。
-- 新名称用于目录、查找和之后的 QQ 上传。已发送的附件不追溯，新邮件草稿用新名称，已冻结的草稿、确认和发送保持原名与原字节。
-- 名称为 1–160 字符、NFC 规范化、`.pdf` 后缀。拒绝前后空格、路径分隔符、控制字符和双向覆盖字符，不静默改成另一个名字。不同 ID 可以同名，靠 ID 区分。
-- `nameVersion` 从 0 起，实际改名才加 1，原名提交是 no-op，版本过期拒绝。会话 ID 加调用 ID 做幂等键，同键改参数拒绝。每个文档有排他锁和原子元数据替换，异常遗留的锁显式拒绝，不按时间猜测并删除。
-- 日志只记文档 ID、名称版本、changed/duplicate，不记文件名。
 
 ### 后台失败说明
 
@@ -174,9 +156,7 @@ flowchart LR
 - **缓存验收边界。** 逐任务缓存命中与来源关联可查；采集上线前的任务没有缓存轨迹，旧缓存可能来源未知，不能由请求数倒推历史命中。成员身份验收范围见[文档24](24_统一身份与权限管理.md)。
 - **质量与强度范围。** MAX 冷缓存、全文逐字和公式校对未覆盖。DeepSeek Flash/low 的整篇结果不能替代 high 档的验收，V4 Pro 只测过短句。`none` 档的标记保持不稳定。
 - **渠道可靠性。** 只测过真实短句、部分自然降级和故障注入，没有专门制造渠道耗尽、凭据吊销或每种切换顺序的真实故障，不保证所有凭据长期可用。
-- **改名的真人体验未验。** `papers.rename` 仅在离线和隔离宿主（含真实主模型）验证，没有真实 QQ 改名和收件。
 - **恢复范围。** Fusion 已有成套隔离恢复；它不证明含真实论文、译稿与在途任务的翻译交付恢复，也不证明真实凭据/API/QQ 可用，范围见[文档12](12_系统资产、备份与回退.md)。
-- **按名查找覆盖不全。** 早期保存的论文没有记录题名，只能按文件名或来源 URL 找到，缺题名的旧记录没有补全。
 
 ## 如何验证
 
