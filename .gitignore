@@ -17,3 +17,6 @@ openclaw.json.*
 # 验收探针产生的 Python 字节码
 __pycache__/
 *.pyc
+
+# 本地导出的账单/用量数据（含令牌名与请求 ID），不提交
+/*.csv
