@@ -74,7 +74,7 @@
 
 - 共享运行代码归 `chatbot/packages/`，不得反向导入具体插件或 `scripts/fusion/`；插件组合入口可接线实际投递器。天气、Profile、行程、一次性提醒分别独立启停，默认实现共用 `personal-domains` 包和集中构建，历史数据库与旧 Cron 执行地址保持兼容。公开 PDF 下载归 `scholarly-source`，阅读解析仍归研究插件，翻译不依赖阅读提取。现行代码归属与生命周期见[文档21](docs/21_后端职责分层与可插拔实现.md)，待实施的Search/Fetch provider设计见[文档8](docs/8_检索功能.md)，首批E7只读查询的实现范围与分层验收见[文档27](docs/27_E7数据插件设计.md)。
 - 领域默认策略放 `policy.js`，可信入站放 `inbound.js`，写入编排放 `service.js`；`store.js` 不读取聊天原文。提醒列表的SQLite兼容实现与记忆通过 `application.js` 组合入口、`adapters.js` 注册表和 `contracts.d.ts` 消费 Policy/Store 接口，服务不导入具体实现。共享注册/选择机制在 `chatbot/packages/domain-adapters/`；不可热切换或静默回退。
-- KnowledgeMap 共享业务（提醒列表、账单）走显式异步 HTTP 边界，不能注册为同步 Store；事项唯一事实与版本/幂等在业务 API，本地只保留设置和投递账本。目标选择、账单维护、多项维护、runId 关联与持久切换标记的规则见[文档23](docs/23_KnowledgeMap共享业务.md)。
+- KnowledgeMap 共享业务（提醒列表、账单）走显式异步 HTTP 边界，不能注册为同步 Store；事项唯一事实与版本/幂等在业务 API，本地只保留设置和投递账本。目标选择、多项维护、runId 关联与持久切换标记的规则见[文档23](docs/23_KnowledgeMap共享业务.md)，账单维护与导入见[文档38](docs/38_KnowledgeMap账单维护与导入.md)。
 - 自然语言二次确认及旧带码兼容只通过 `@kurumi/confirmation-core`；业务插件提供自己的适配器，在业务事务内消费 grant。交互钩子不签发授权。规则见[文档 6](docs/6_二次确认.md)。
 - 新业务工具/action 须登记 `chatbot/packages/access-control/permissions.js` 并在执行处检查权限；未知映射拒绝。成员若尚无资源归属/确认隔离则保持 owner-only，不靠分会话冒充数据隔离。后台任务持久绑定实际请求者，回传前复核，不改发给主人。细则见文档24。
 - 新增领域后端脚本放 `chatbot/scripts/`，测试放 `chatbot/tests/<领域>/`；SQL 迁移随对应插件留在仓库。部署和运维脚本归 `scripts/fusion/`。

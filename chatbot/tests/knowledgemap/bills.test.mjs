@@ -1,5 +1,5 @@
 import {withAccess} from '../access-control/fixtures.mjs';
-// 对应文档：docs/23_KnowledgeMap共享业务.md「账单维护」与「如何验证」。
+// 对应文档：docs/38_KnowledgeMap账单维护与导入.md「账单维护」与「如何验证」。
 // Plugin factories and host-shaped hooks. The receipt scenario uses loopback FastAPI and disposable SQLite.
 // No real QQ, paid model or production state.
 import {test} from 'node:test';

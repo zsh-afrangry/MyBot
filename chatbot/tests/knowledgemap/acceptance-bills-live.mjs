@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 对应文档：docs/23_KnowledgeMap共享业务.md「账单维护」与「如何验证」。
+// 对应文档：docs/38_KnowledgeMap账单维护与导入.md「账单维护」与「如何验证」。
 // Real model/host, production API/MySQL/browser and weather; synthetic owner ingress.
 // Explicit --live required. Restarts Fusion; no real QQ send. Cleans only marked test bills.
 import {compileAccessConfig} from '../../packages/access-control/config.js';
