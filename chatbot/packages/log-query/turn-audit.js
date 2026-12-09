@@ -142,17 +142,34 @@ export function buildTurnAudit(events, options = {}) {
   const modelAttempts = events.filter(item=>item.kind==='agent.model_usage' && item.data?.provider!=='openclaw')
     .sort((a,b)=>a.epochMs-b.epochMs).map(item=>({at:item.at,provider:item.data?.provider??null,model:item.data?.model??null,
       stopReason:item.data?.stopReason??null,outcome:['error','aborted'].includes(item.data?.stopReason)?'error':'ok'}));
+  // A model error is recovered when a later attempt (fallback or retry) ended the turn normally.
+  // The errors stay listed; only unrecovered model errors or other errors fail the turn.
+  const recovered = modelAttempts.at(-1)?.outcome === 'ok';
+  const modelErrors = errors.filter(item=>item.kind==='agent.model_error');
+  const blocking = recovered ? errors.filter(item=>item.kind!=='agent.model_error') : errors;
   const reasons = [];
-  if (errors.length) reasons.push('errors');
+  if (blocking.length) reasons.push('errors');
   if (accessDenials.length) reasons.push('access_denied');
   if (inbound.aborted) reasons.push('turn_aborted');
   if (outbound.silentDropSuspected) reasons.push('silent_drop_suspected');
   const failed = reasons.length>0;
+  if (recovered && modelErrors.length) reasons.push('model_fallback');
   if (warnings.length) reasons.push('host_warnings');
   if (tools.some(tool=>tool.outcome==='pending')) reasons.push('pending_tools');
   if (subagents.some(item=>!succeeded(item.status))) reasons.push('subagent_not_succeeded');
   return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,modelAttempts,warnings,errors,accessDenials,
     verdict:{status:failed?'failed':reasons.length?'warn':'clean',reasons}};
+}
+
+// Consecutive identical attempts collapse into one run for the text summary; JSON keeps every entry.
+function collapseAttempts(attempts) {
+  const runs = [];
+  for (const item of attempts) {
+    const label = `${item.provider??'?'}/${item.model??'?'} ${item.stopReason??'?'}`;
+    if (runs.at(-1)?.label === label) runs.at(-1).count++;
+    else runs.push({label,count:1});
+  }
+  return runs;
 }
 
 export function formatTurnAudit(report) {
@@ -161,7 +178,7 @@ export function formatTurnAudit(report) {
     `错误 ${report.errors.length}，警告 ${report.warnings.length}，权限拒绝 ${report.accessDenials.length}`,
     `记忆召回 ${report.memoryTrace.recalledCount}，注入 ${report.memoryTrace.injectedChars} 字符，记忆工具 ${report.memoryTrace.toolCalls.length}，记录变更 ${report.memoryTrace.recordChanges.length}`,
     ...(report.modelAttempts?.length ? [`模型尝试 ${report.modelAttempts.length}：`
-      + report.modelAttempts.map(item=>`${item.provider??'?'}/${item.model??'?'} ${item.stopReason??'?'}`).join(' → ')] : []),
+      + collapseAttempts(report.modelAttempts).map(run=>run.label+(run.count>1?` ×${run.count}`:'')).join(' → ')] : []),
     ...report.tools.map(item=>`工具 ${item.tool} ${item.outcome} business=${item.businessOutcome}`
       +(item.errorCode?` code=${item.errorCode}`:'')+(item.durationMs!=null?` ${item.durationMs}ms`:'')
       +[item.browserAction,item.browserTargetId,item.browserUrl].filter(Boolean).map(value=>' '+value).join('')),

@@ -337,3 +337,25 @@ test('model attempts list every assistant model call in order, expose the fallba
  assert.equal(line,'模型尝试 2：cortex-high/gpt-6.1-sol error → volc-ark/deepseek-v4-1-flash-economy-261017 stop');
  assert.deepEqual(buildTurnAudit([event('agent.inbound',0,{text:'x'})]).modelAttempts,[]);
 });
+
+test('a model error recovered by a later attempt warns as model_fallback; unrecovered or other errors still fail; repeats collapse in the summary',()=>{
+ const primary=n=>[event('agent.model_usage',n,{provider:'cortex-high',model:'gpt-6.1-sol',stopReason:'error'}),
+  event('agent.model_error',n,{provider:'cortex-high',model:'gpt-6.1-sol',stopReason:'error'})];
+ const fallback=n=>event('agent.model_usage',n,{provider:'volc-ark',model:'deepseek-v4-1-flash-economy-261017',stopReason:'stop'});
+ const delivered=event('qq.delivery_state',100,{status:'sent',ledgerId:'in:1:1:101:0:0'},{},'channel-delivery');
+ const base=[event('agent.inbound',0,{text:'fixture request'}),...[1,2,3,4,5,6,7,8].flatMap(primary)];
+ const recovered=buildTurnAudit([...base,fallback(9),event('agent.reply',10,{text:'visible reply'}),delivered]);
+ assert.deepEqual(recovered.verdict,{status:'warn',reasons:['model_fallback']});
+ assert.equal(recovered.errors.length,8);assert.equal(recovered.modelAttempts.length,9);
+ assert.equal(formatTurnAudit(recovered).find(text=>text.startsWith('模型尝试 ')),
+  '模型尝试 9：cortex-high/gpt-6.1-sol error ×8 → volc-ark/deepseek-v4-1-flash-economy-261017 stop');
+ const unrecovered=buildTurnAudit(base);
+ assert.equal(unrecovered.verdict.status,'failed');assert(unrecovered.verdict.reasons.includes('errors'));
+ assert(!unrecovered.verdict.reasons.includes('model_fallback'));
+ const prompt=buildTurnAudit([...base,event('agent.prompt_error',9,{}),fallback(10),delivered]);
+ assert.equal(prompt.verdict.status,'failed');assert(prompt.verdict.reasons.includes('errors'));
+ const tool=buildTurnAudit([...base,fallback(9),delivered,
+  event('agent.tool_call',11,{tool:'browser'},{toolCallId:'t1'}),event('agent.tool_result',12,{tool:'browser',isError:true},{toolCallId:'t1'})]);
+ assert(tool.errors.some(item=>item.type==='tool_error'),'fixture tool result must register as a tool error');
+ assert.equal(tool.verdict.status,'failed');assert(tool.verdict.reasons.includes('errors'));assert(tool.verdict.reasons.includes('model_fallback'));
+});
