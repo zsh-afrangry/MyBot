@@ -150,7 +150,7 @@ OpenClaw 每回合重新核对 bootstrap 文件，Workspace Skills 按需发现�
 | 四领域：`plugins.entries.personal-{weather,profile,planning,reminders}` | 独立allow/load/开关；天气持天气参数，Profile持地理解析和可选地点目录，一次性提醒的`reminderRunnerRoot`指持久reminders插件 | [2天气与资料](../docs/2_天气模块.md#接口)、[21插件生命周期](../docs/21_后端职责分层与代码整理.md#插件生命周期) |
 | 共享城市：`personal-profile.config.shareDefaultCity` | 当前为 true；只读接口与网站鉴权边界见业务文档 | [23共享城市](../docs/23_KnowledgeMap业务能力桥接.md#原理) |
 | 阅读：`kurumi-research.config.cacheRoot` | 显式缓存位置，不从QQ频道目录推导 | [21共享边界](../docs/21_后端职责分层与代码整理.md#共享代码的唯一实现) |
-| 记忆：`continuity.enabled/summaryTtlDays/maxContextChars` | 仓库为true/7/6000；TTL范围1–30天、缺省7；资料预算2000–12000字符、缺省6000 | [25存储与检索](../docs/25_人格、记忆与会话连续性.md#记忆存储与检索) |
+| 记忆：`continuity.enabled/summaryTtlDays/maxContextChars` | 仓库为true/7/6000；TTL范围1–30天、缺省7；资料预算2000–12000字符、缺省6000 | [29配置与运维入口](../docs/29_记忆系统.md#配置与运维入口) |
 | 连续性适配器：`continuityPolicyAdapter/continuityStoreAdapter` | 当前`current-owner/sqlite`，不与旧`policyAdapter/storeAdapter`混用；配置选择不自动迁移数据 | [25](../docs/25_人格、记忆与会话连续性.md)、[21适配器](../docs/21_后端职责分层与代码整理.md#适配器注册表) |
 | 旧本地列表/显式记忆：`policyAdapter/storeAdapter` | 缺省分别`default/sqlite`、`explicit/memory-file`；未知ID失败，连续性启用后旧记忆写入拒绝 | [21适配器](../docs/21_后端职责分层与代码整理.md#适配器注册表) |
 | 论文：`root/python/credentialsFile/liveTranslationEnabled` | 路径与付费开关属于受管配置；成员目录/任务绑定不靠模型参数选择，凭据不写入配置 | [22文件与路径](../docs/22_论文PDF翻译与文件投递.md#文件与路径)、[24隔离](../docs/24_统一身份与权限管理.md#资源与投递隔离) |
@@ -169,7 +169,7 @@ node chatbot/scripts/memory-migrate.mjs --apply \
   --backup-root /home/afrangry/kurumi-backups/.working/memory-migration
 ```
 
-迁移会把原 `MEMORY.md` 保存到私密备份、建立 `.kurumi-memory/state.sqlite` 并把 `MEMORY.md` 替换为说明文本；已有连续性数据库若与导入事实不一致会拒绝覆盖。当前记忆规则与生命周期见[文档25](../docs/25_人格、记忆与会话连续性.md#可信来源与会话生命周期)，恢复范围和核验入口见[文档12](../docs/12_目录资产与Git备份整理.md)。备份需核验 `state/runtime/home/afrangry/.openclaw-fusion/workspace/.kurumi-memory/state.sqlite` 条目，不把首次迁移的版本号当成当前库版本。
+迁移会把原 `MEMORY.md` 保存到私密备份、建立 `.kurumi-memory/state.sqlite` 并把 `MEMORY.md` 替换为说明文本；已有连续性数据库若与导入事实不一致会拒绝覆盖。当前记忆规则与生命周期见[文档29](../docs/29_记忆系统.md#原理)，恢复范围和核验入口见[文档12](../docs/12_目录资产与Git备份整理.md)。备份需核验 `state/runtime/home/afrangry/.openclaw-fusion/workspace/.kurumi-memory/state.sqlite` 条目，不把首次迁移的版本号当成当前库版本。
 
 ## 自检
 

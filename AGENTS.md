@@ -38,19 +38,8 @@
 
 ## 常用日志排查与通用模拟验收（文档18 / 文档36）
 
-- **链路日志排查（`chatbot/scripts/log-query.mjs`，详规见[文档18](docs/18_跨模块链路日志查询.md)）**：
-  - 单回合一键体检（默认首选，查入站/实收/0出站告警 `qq.silent_drop_suspected`、工具链、`browser`、子代理 `task_runs`、`host-admin`、越权拒绝与 `clean/warn/failed` 判定）：
-    `node chatbot/scripts/log-query.mjs --message-id <QQ消息ID> --since all --turn-audit --json`
-  - 常用排查：`--since 2h --errors --json`（错误）、`--overview`（概览）、`--turns --last-turns 5`（回合时间线）、`--source host-admin|papers --tree`（业务执行树）、`--runtime-root <沙盒目录>`（查模拟沙盒）。CLI 严格只读，输出落 `test-output/`，不向回复/仓库粘贴私聊原文或凭据。
-- **通用模拟 QQ 通道（`chatbot/scripts/kurumi-sim.mjs`，详规见[文档36](docs/36_通用场景验收.md)）**：
-  - 常驻多轮会话（默认 `--snapshot-prod` 只读克隆生产库与记忆到写隔离沙盒，零改生产；默认拦截 `sudo`/SMTP/B站/KnowledgeMap 写入；`--clean` 空态启动；`--live-external` 开启外部只读代理与只读 IMAP；`--mock-model <URL>` 零费模型桩）：
-    ```bash
-    node chatbot/scripts/kurumi-sim.mjs start --session <会话ID>
-    node chatbot/scripts/kurumi-sim.mjs send --session <会话ID> --message "<消息>" [--image <图>] [--file <文件>] [--reply-to <ID>] [--as owner|member:<QQ>] [--timeout-ms 180000]
-    node chatbot/scripts/kurumi-sim.mjs stop --session <会话ID>
-    ```
-  - 单次运行：`node chatbot/scripts/kurumi-sim.mjs run --message "<消息>" [--out test-output/<文件>.json]`
-  - 每轮同时返回前端 OneBot 实收文本/落盘图片（`test-output/sim-sessions/<id>/received-media/`，可直接用读图工具检查）与后端 `--turn-audit`；验收须同时核对前后端，覆盖不到的真实 QQ 服务端限流与客户端渲染单列“需主人验收”。调用付费模型遵循[授权规则](#需要单独授权的操作)。
+- 单回合体检（默认首选）：`node chatbot/scripts/log-query.mjs --message-id <QQ消息ID> --since all --turn-audit --json`；其余查询见[文档18](docs/18_跨模块链路日志查询.md#命令行)。
+- 通用模拟 QQ 通道：`node chatbot/scripts/kurumi-sim.mjs start|send|stop --session <会话ID>`（`send` 另带 `--message`）；默认只读克隆生产状态并拦截外部写入，参数、报告位置与通过判据见[文档36](docs/36_通用场景验收.md#通用模拟-qq-通道kurumi-sim)。调用付费模型遵循[授权规则](#需要单独授权的操作)。
 
 ## 需要单独授权的操作
 
@@ -67,7 +56,7 @@
 ## 触及禁用限制时必须先告知
 
 运行期 agent 的能力由 `config/runtime.config.json` 的 `agents.entries.<id>.tools` 决定，**不是由提示词决定**。
-`main` 已开放 `read`、`write`、`edit`、`apply_patch`、`exec`、`process`、`sessions_spawn`、`browser`；`message`、`gateway` 禁用。原生主机操作须保留可信宿主授权与 `host-guard` 的 L1/L2/L3 边界，见[文档37](docs/37_编码委托扩展与受控电脑管理.md)；工作目录不是隔离边界，不能移除执行层检查。成员及 `researcher` 的窄工具上限与独立工作区保持，具体准入见[文档24](docs/24_统一身份与权限管理.md#执行)。群聊入口关闭；不得只放宽入口、伪造 owner 标志或用模型参数决定身份/投递对象。
+原生主机操作须保留可信宿主授权与 `host-guard` 的 L1/L2/L3 边界，见[文档37](docs/37_编码委托扩展与受控电脑管理.md)；工作目录不是隔离边界，不能移除执行层检查。成员及 `researcher` 的窄工具上限与独立工作区保持，具体准入见[文档24](docs/24_统一身份与权限管理.md#执行)。群聊入口关闭；不得只放宽入口、伪造 owner 标志或用模型参数决定身份/投递对象。
 
 身份的唯一来源是 `config/access-control.json`；新增身份由操作者显式登记，测试夹具号码不写入生产配置。文档写明“生产未启用”的能力，启用前须主人具体批准，不因代码已存在而开启。
 
@@ -85,9 +74,7 @@
 
 - 共享运行代码归 `chatbot/packages/`，不得反向导入具体插件或 `scripts/fusion/`；插件组合入口可接线实际投递器。天气、Profile、行程、一次性提醒分别独立启停，默认实现共用 `personal-domains` 包和集中构建，历史数据库与旧 Cron 执行地址保持兼容。公开 PDF 下载归 `scholarly-source`，阅读解析仍归研究插件，翻译不依赖阅读提取。现行代码归属与生命周期见[文档21](docs/21_后端职责分层与代码整理.md)，待实施的Search/Fetch provider设计见[文档8](docs/8_检索功能.md)，首批E7只读查询的实现范围与分层验收见[文档27](docs/27_E7数据插件设计.md)。
 - 领域默认策略放 `policy.js`，可信入站放 `inbound.js`，写入编排放 `service.js`；`store.js` 不读取聊天原文。提醒列表的SQLite兼容实现与记忆通过 `application.js` 组合入口、`adapters.js` 注册表和 `contracts.d.ts` 消费 Policy/Store 接口，服务不导入具体实现。共享注册/选择机制在 `chatbot/packages/domain-adapters/`；不可热切换或静默回退。
-- KnowledgeMap共享业务走显式异步HTTP边界，不能注册为同步Store。事项唯一事实与版本/幂等在业务API，本地只保留设置和投递账本；持久切换标记防止旧runner写旧库。桥接接口与测试入口见文档23。
-- 账单增查改删/月汇总同样通过KnowledgeMap业务接口；单笔维护先查真实ID/version，明确唯一请求直接执行、歧义先澄清。业务规则与测试边界见[账单维护](docs/23_KnowledgeMap业务能力桥接.md#账单维护)，不把账单实际删除当成事项作废。关联runId取自可信宿主工具调用钩子，不读模型参数或假定工厂上下文提供runId。
-- 提醒列表已有项的动作和对话指代由模型转换成 ID/版本，后端不重判原文动词/标题。可信当前请求、事务、版本和幂等是执行契约；多项维护与请求键契约统一见[共享事项维护规则](docs/23_KnowledgeMap业务能力桥接.md#一条消息维护多项)及[版本与幂等](docs/23_KnowledgeMap业务能力桥接.md#写入与查询契约)。替换列表存储必须同时覆盖工具、调度器和独立固定 runner，参见文档21。
+- KnowledgeMap 共享业务（提醒列表、账单）走显式异步 HTTP 边界，不能注册为同步 Store；事项唯一事实与版本/幂等在业务 API，本地只保留设置和投递账本。目标选择、账单维护、多项维护、runId 关联与持久切换标记的规则见[文档23](docs/23_KnowledgeMap业务能力桥接.md)。
 - 自然语言二次确认及旧带码兼容只通过 `@kurumi/confirmation-core`；业务插件提供自己的适配器，在业务事务内消费 grant。交互钩子不签发授权。规则见[文档 6](docs/6_二次确认.md)。
 - 新业务工具/action 须登记 `chatbot/packages/access-control/permissions.js` 并在执行处检查权限；未知映射拒绝。成员若尚无资源归属/确认隔离则保持 owner-only，不靠分会话冒充数据隔离。后台任务持久绑定实际请求者，回传前复核，不改发给主人。细则见文档24。
 - 新增领域后端脚本放 `chatbot/scripts/`，测试放 `chatbot/tests/<领域>/`；SQL 迁移随对应插件留在仓库。部署和运维脚本归 `scripts/fusion/`。
