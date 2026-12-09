@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 对应文档：docs/23_KnowledgeMap业务能力桥接.md「如何验证」。
+// 对应文档：docs/23_KnowledgeMap共享业务.md「如何验证」。
 // Real model + real isolated OpenClaw dispatch + FastAPI/SQLite; mock OneBot. No QQ/production writes.
 import {withHostControl} from '../access-control/host-config.mjs';
 import {compileAccessConfig} from '../../packages/access-control/config.js';

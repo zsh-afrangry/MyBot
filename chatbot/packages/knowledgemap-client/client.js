@@ -1,4 +1,4 @@
-// Fixed-origin asynchronous API client. Contract: docs/23_KnowledgeMap业务能力桥接.md.
+// Fixed-origin asynchronous API client. Contract: docs/23_KnowledgeMap共享业务.md.
 import {readFileSync, statSync, mkdirSync, appendFileSync, existsSync, renameSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import {createHash} from 'node:crypto';

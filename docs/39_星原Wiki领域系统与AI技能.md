@@ -29,7 +29,7 @@
 
 ## 原理
 
-- `index.js` 组合可信宿主身份、权限、日志、确认后端与 `createQqDelivery` 投递适配；`service.js` 编排公开取数、投影及私有状态；`account.js`/`account-grounding.js` 处理账号协议校验、路径边界与计算融合；`media-content.js`/`media.js` 处理媒体发现、有界缓存与 `ffmpeg` 原子转码；`calculator.js` 装配数据和纯公式，分层遵循[文档 21](21_后端职责分层与代码整理.md)。
+- `index.js` 组合可信宿主身份、权限、日志、确认后端与 `createQqDelivery` 投递适配；`service.js` 编排公开取数、投影及私有状态；`account.js`/`account-grounding.js` 处理账号协议校验、路径边界与计算融合；`media-content.js`/`media.js` 处理媒体发现、有界缓存与 `ffmpeg` 原子转码；`calculator.js` 装配数据和纯公式，分层遵循[文档 21](21_后端职责分层与可插拔实现.md)。
 - 公开资料从 `catalogs/<模块>.json.gz` 与 `details/<模块>/<ID>.json.gz` 读取，Next 页面（含 `/videos`）仅做无执行静态数据提取；生产仅固定来源 HTTPS GET，两并发、有界下载/解压/解析，已审脚本核验原始 SHA256 且绝不执行下载代码。
 - 没有查询接口的计算按同版公开前端逻辑独立适配，保留 float32、逐命中 round-to-even 和未核实条件；开发基准在无网络 VM 调用已审原函数，不提交无许可证前端源码整包。
 - 存储物理分离：公共缓存（`public-cache.sqlite` + `cacheRoot/media/` 有界 LRU）可重建；私有试算（`plans.sqlite`）与个人账号档案（`accounts.sqlite`，单身份绑定单 UID，保留未知扩展字段，默认 UID 打码）独立隔离，互不干扰。

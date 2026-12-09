@@ -75,3 +75,13 @@ test('Markdown 相对链接与标题锚点均存在', () => {
 test('代码与脚本中引用的 docs/<编号>_*.md 路径均存在', () => {
   assert.deepEqual(brokenCodeDocRefs(), []);
 });
+
+test('编号文档的文件名与一级标题（去掉空格）一致', () => {
+  const mismatched = [];
+  for (const rel of files.filter(f => /^docs\/\d+_[^/]+\.md$/.test(f))) {
+    const h1 = fs.readFileSync(path.join(root, rel), 'utf8').match(/^# (.+)$/m)?.[1] ?? '';
+    const name = path.basename(rel, '.md').replace(/^\d+_/, '');
+    if (h1.replace(/\s/g, '') !== name) mismatched.push(`${rel}: ${h1}`);
+  }
+  assert.deepEqual(mismatched, []);
+});

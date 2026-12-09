@@ -1,4 +1,4 @@
-// Contract and development record: docs/23_KnowledgeMap业务能力桥接.md.
+// Contract and development record: docs/23_KnowledgeMap共享业务.md.
 import {KnowledgeMapClient, BridgeError, requestKey} from '../../packages/knowledgemap-client/client.js';
 import {createBridgeInbound} from '../../packages/knowledgemap-client/inbound.js';
 import {createToolTrace} from '../../packages/knowledgemap-client/tool-trace.js';

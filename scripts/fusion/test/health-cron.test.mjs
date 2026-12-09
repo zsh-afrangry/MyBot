@@ -1,5 +1,5 @@
 // Cron 健康判定的离线测试；不读取运行数据库、不调用 Gateway。
-// 对应文档：docs/9_QQ融合助手架构与开发计划.md「如何验证」。
+// 对应文档：docs/9_运行维护.md「如何验证」。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cronIssues} from '../lib/health-cron.mjs';

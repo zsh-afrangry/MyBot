@@ -6,7 +6,7 @@
 | --- | --- |
 | 源码仓库 | `/home/afrangry/kurumi-fusion`，main 单线维护 |
 | 私有运行目录 | `/home/afrangry/.openclaw-fusion`，身份、凭据、状态和人格投影 |
-| 恢复材料 | `/home/afrangry/kurumi-backups`，已验证恢复点和共享工件，按[文档12](docs/12_目录资产与Git备份整理.md)管理 |
+| 恢复材料 | `/home/afrangry/kurumi-backups`，已验证恢复点和共享工件，按[文档12](docs/12_系统资产、备份与回退.md)管理 |
 | 独立业务依赖 | KnowledgeMap，不合入本仓库，Fusion 通过接口使用 |
 | 主机与委托能力 | L1/L2/L3 主机管理、办公读取与强模型子代理，见[文档37](docs/37_编码委托扩展与受控电脑管理.md)；旧 dsh-pilot 试点入口已退役，仅作恢复材料保留 |
 

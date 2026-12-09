@@ -1,5 +1,5 @@
 // kurumi-stack 决策与清单的离线测试；不起停任何服务。
-// 对应文档：docs/9_QQ融合助手架构与开发计划.md「统一启停（kurumi-stack）」。
+// 对应文档：docs/9_运行维护.md「统一管理（清单 + 收敛式启停）」。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

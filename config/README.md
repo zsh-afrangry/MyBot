@@ -39,7 +39,7 @@
 > **业务记忆不在 `state/` 里。** 连续性模式下 `workspace/.kurumi-memory/state.sqlite` 是唯一事实，
 > `workspace/MEMORY.md` 只保留迁移说明；当前连续性模式不允许旧写入接口把它当作第二事实源。
 > `state/personal-weather/weather.sqlite` 存 Profile/行程，`state/personal-reminders/` 存提醒。
-> 成套采集范围见[文档12](../docs/12_目录资产与Git备份整理.md)。仅备份 `state/` 会遗漏人格和主人记忆。
+> 成套采集范围见[文档12](../docs/12_系统资产、备份与回退.md)。仅备份 `state/` 会遗漏人格和主人记忆。
 
 `runtime.config.json` **不含任何真实凭据**。其凭据来源包含运行目录和业务服务的专用私密文件：
 
@@ -146,13 +146,13 @@ OpenClaw 每回合重新核对 bootstrap 文件，Workspace Skills 按需发现�
 
 | 领域 / 来源键 | 配置与同步边界 | 详细规则 |
 | --- | --- | --- |
-| 列表：`dataSource/bridgeBaseUrl/bridgeTokenFile/backendRoot/defaultTimes` | 共享工具及固定runner共同读取；`backendRoot`指持久`/home/afrangry/kurumi-fusion/chatbot`。`defaultTimes`只用于首次建库，个人设置不被同步覆盖 | [每日播报](../docs/23_KnowledgeMap业务能力桥接.md#每日播报)、[存储与切换](../docs/23_KnowledgeMap业务能力桥接.md#原理) |
-| 四领域：`plugins.entries.personal-{weather,profile,planning,reminders}` | 独立allow/load/开关；天气持天气参数，Profile持地理解析和可选地点目录，一次性提醒的`reminderRunnerRoot`指持久reminders插件 | [2天气与资料](../docs/2_天气模块.md#接口)、[21插件生命周期](../docs/21_后端职责分层与代码整理.md#插件生命周期) |
-| 共享城市：`personal-profile.config.shareDefaultCity` | 当前为 true；只读接口与网站鉴权边界见业务文档 | [23共享城市](../docs/23_KnowledgeMap业务能力桥接.md#原理) |
-| 阅读：`kurumi-research.config.cacheRoot` | 显式缓存位置，不从QQ频道目录推导 | [21共享边界](../docs/21_后端职责分层与代码整理.md#共享代码的唯一实现) |
+| 列表：`dataSource/bridgeBaseUrl/bridgeTokenFile/backendRoot/defaultTimes` | 共享工具及固定runner共同读取；`backendRoot`指持久`/home/afrangry/kurumi-fusion/chatbot`。`defaultTimes`只用于首次建库，个人设置不被同步覆盖 | [每日播报](../docs/23_KnowledgeMap共享业务.md#每日播报)、[存储与切换](../docs/23_KnowledgeMap共享业务.md#原理) |
+| 四领域：`plugins.entries.personal-{weather,profile,planning,reminders}` | 独立allow/load/开关；天气持天气参数，Profile持地理解析和可选地点目录，一次性提醒的`reminderRunnerRoot`指持久reminders插件 | [2天气与资料](../docs/2_天气模块.md#接口)、[21插件生命周期](../docs/21_后端职责分层与可插拔实现.md#插件生命周期) |
+| 共享城市：`personal-profile.config.shareDefaultCity` | 当前为 true；只读接口与网站鉴权边界见业务文档 | [23共享城市](../docs/23_KnowledgeMap共享业务.md#原理) |
+| 阅读：`kurumi-research.config.cacheRoot` | 显式缓存位置，不从QQ频道目录推导 | [21共享边界](../docs/21_后端职责分层与可插拔实现.md#共享代码的唯一实现) |
 | 记忆：`continuity.enabled/summaryTtlDays/maxContextChars` | 仓库为true/7/6000；TTL范围1–30天、缺省7；资料预算2000–12000字符、缺省6000 | [29配置与运维入口](../docs/29_记忆系统.md#配置与运维入口) |
-| 连续性适配器：`continuityPolicyAdapter/continuityStoreAdapter` | 当前`current-owner/sqlite`，不与旧`policyAdapter/storeAdapter`混用；配置选择不自动迁移数据 | [25](../docs/25_人格、记忆与会话连续性.md)、[21适配器](../docs/21_后端职责分层与代码整理.md#适配器注册表) |
-| 旧本地列表/显式记忆：`policyAdapter/storeAdapter` | 缺省分别`default/sqlite`、`explicit/memory-file`；未知ID失败，连续性启用后旧记忆写入拒绝 | [21适配器](../docs/21_后端职责分层与代码整理.md#适配器注册表) |
+| 连续性适配器：`continuityPolicyAdapter/continuityStoreAdapter` | 当前`current-owner/sqlite`，不与旧`policyAdapter/storeAdapter`混用；配置选择不自动迁移数据 | [25](../docs/25_人格、记忆与会话连续性.md)、[21适配器](../docs/21_后端职责分层与可插拔实现.md#适配器注册表) |
+| 旧本地列表/显式记忆：`policyAdapter/storeAdapter` | 缺省分别`default/sqlite`、`explicit/memory-file`；未知ID失败，连续性启用后旧记忆写入拒绝 | [21适配器](../docs/21_后端职责分层与可插拔实现.md#适配器注册表) |
 | 论文：`root/python/credentialsFile/liveTranslationEnabled` | 路径与付费开关属于受管配置；成员目录/任务绑定不靠模型参数选择，凭据不写入配置 | [22文件与路径](../docs/22_论文PDF翻译与文件投递.md#文件与路径)、[24隔离](../docs/24_统一身份与权限管理.md#资源与投递隔离) |
 | 论文：`maxPages/maxRequests/maxReportedTokens/apiConcurrency/apiQps` | 源码缺省、仓库生产配置与可配置范围统一查参数表，模型不能改预算/并发 | [22配置键](../docs/22_论文PDF翻译与文件投递.md#配置键) |
 | 论文：`batchValidationRetries/channelRecoveryRetries/requestIdleTimeoutSeconds/timeoutSeconds` | 参数表包含缺省与范围；两类重试独立计数，共同受任务预算约束 | [22重试与时限](../docs/22_论文PDF翻译与文件投递.md#重试与渠道切换) |
@@ -169,7 +169,7 @@ node chatbot/scripts/memory-migrate.mjs --apply \
   --backup-root /home/afrangry/kurumi-backups/.working/memory-migration
 ```
 
-迁移会把原 `MEMORY.md` 保存到私密备份、建立 `.kurumi-memory/state.sqlite` 并把 `MEMORY.md` 替换为说明文本；已有连续性数据库若与导入事实不一致会拒绝覆盖。当前记忆规则与生命周期见[文档29](../docs/29_记忆系统.md#原理)，恢复范围和核验入口见[文档12](../docs/12_目录资产与Git备份整理.md)。备份需核验 `state/runtime/home/afrangry/.openclaw-fusion/workspace/.kurumi-memory/state.sqlite` 条目，不把首次迁移的版本号当成当前库版本。
+迁移会把原 `MEMORY.md` 保存到私密备份、建立 `.kurumi-memory/state.sqlite` 并把 `MEMORY.md` 替换为说明文本；已有连续性数据库若与导入事实不一致会拒绝覆盖。当前记忆规则与生命周期见[文档29](../docs/29_记忆系统.md#原理)，恢复范围和核验入口见[文档12](../docs/12_系统资产、备份与回退.md)。备份需核验 `state/runtime/home/afrangry/.openclaw-fusion/workspace/.kurumi-memory/state.sqlite` 条目，不把首次迁移的版本号当成当前库版本。
 
 ## 自检
 
@@ -180,21 +180,21 @@ node scripts/fusion/sync-persona.mjs          # 角色卡是否与运行工作�
 node scripts/fusion/health.mjs                # 服务、QQ、频道、数据库
 ```
 
-四项自检分别核对配置、人格、依赖和服务状态。`health.mjs` 的 Cron 判定缺口见[文档9](../docs/9_QQ融合助手架构与开发计划.md#限制与已知问题)。版本收录单独检查。
+四项自检分别核对配置、人格、依赖和服务状态。`health.mjs` 的 Cron 判定缺口见[文档9](../docs/9_运行维护.md#限制与已知问题)。版本收录单独检查。
 
 | 概念 | 由什么证明 | 不证明什么 |
 | --- | --- | --- |
 | 配置对齐 | `sync-config.mjs`（漂移时非零退出）与 `sync-persona.mjs` | 代码已提交、已推送；模型风格符合主观预期 |
 | 依赖自持 | `verify-dependencies.mjs` | 领域功能正确、隔离恢复可运行 |
 | 服务健康 | `health.mjs` | 真实模型理解、真实 QQ 往返、提醒一定送达 |
-| 版本收录 | `git status` / `git log` / 远端实查 SHA（见[文档12](../docs/12_目录资产与Git备份整理.md)） | 运行配置与仓库一致 |
+| 版本收录 | `git status` / `git log` / 远端实查 SHA（见[文档12](../docs/12_系统资产、备份与回退.md)） | 运行配置与仓库一致 |
 
 **四项自检全过不等于改动已提交或已推送。** 提交范围与远端同步状态必须单独用 Git 命令核对，
 远端要看实查 SHA（`git ls-remote`），不能只看缓存的 `origin/main`。
 
 ## 恢复副本
 
-生产配置包含本机路径，不能原样用于隔离启动。恢复工具会重映射配置和符号链接，换成测试凭据，并只在Bubblewrap中执行构建与Gateway探针。详见[文档12](../docs/12_目录资产与Git备份整理.md)；不要直接运行恢复仓库中的生产启动脚本。
+生产配置包含本机路径，不能原样用于隔离启动。恢复工具会重映射配置和符号链接，换成测试凭据，并只在Bubblewrap中执行构建与Gateway探针。详见[文档12](../docs/12_系统资产、备份与回退.md)；不要直接运行恢复仓库中的生产启动脚本。
 
 返回[文档入口](../docs/README.md)。
 
@@ -208,7 +208,7 @@ QQ 与 `kurumi-host-control` 作为一组随受管配置同步。宿主控制服
 
 ### N3自主行动的可选配置（生产未启用）
 
-N3由`kurumi-host-control`内的`proactive/`组件装配。禁用示例见`config/proactive.example.json`，配置位置为`plugins.entries.kurumi-host-control.config.proactive`。仓库将该组件设为`enabled=false`，main没有`kurumi_proactive`，身份未授予四项proactive权限。原生心跳停用状态按[文档12](../docs/12_目录资产与Git备份整理.md#原理)核对；Code Mode、main禁用项及既有Cron保持。
+N3由`kurumi-host-control`内的`proactive/`组件装配。禁用示例见`config/proactive.example.json`，配置位置为`plugins.entries.kurumi-host-control.config.proactive`。仓库将该组件设为`enabled=false`，main没有`kurumi_proactive`，身份未授予四项proactive权限。原生心跳停用状态按[文档12](../docs/12_系统资产、备份与回退.md#原理)核对；Code Mode、main禁用项及既有Cron保持。
 
 启用候选须一起审阅：intervalMs/timeoutMs、night明确时段/时区/真实主人活动新鲜度、reads四类只读用途、publicSearch及notifyEnabled；仅主人显式`proactive.use/notify/read/manage`和main新增窄工具`kurumi_proactive`，不扩大原生主机工具或消息权限。参数修改使活跃凭据失效，重新装配后生效；暂停跨重启保留。示例的30分钟/60秒、23–08点/15分钟是待审核参数，不是已批准生产取值。具体功能/权限契约见文档25/24。
 

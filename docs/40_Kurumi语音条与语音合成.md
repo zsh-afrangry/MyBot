@@ -25,7 +25,7 @@
 ## 原理
 
 - **SnowLuma 1.14.21 原生 Silk 转码**：SnowLuma 内置原生 `ffmpegAddon.linux.x64.node`（`convertToNTSilkTct` 与 `getDuration`），收到 OneBot `record` 消息段（`file://` 本地路径）后自动将常见音频转为 NTQQ Silk 并上传，无需外部 Silk 编码器。
-- **TTS 合成与安全隔离**：`chatbot/packages/voice-tts/` 不反向依赖任何插件，遵循[文档 21](21_后端职责分层与代码整理.md)；合成结果原子落盘至 `<stateDir>/voice-cache/`（权限 `0700`/`0600`），日志仅记录字数、音色与耗时，不记录正文原文或密钥；Edge TTS 依赖通过动态 `import` 按需加载，避免可选依赖故障影响宿主启动。
+- **TTS 合成与安全隔离**：`chatbot/packages/voice-tts/` 不反向依赖任何插件，遵循[文档 21](21_后端职责分层与可插拔实现.md)；合成结果原子落盘至 `<stateDir>/voice-cache/`（权限 `0700`/`0600`），日志仅记录字数、音色与耗时，不记录正文原文或密钥；Edge TTS 依赖通过动态 `import` 按需加载，避免可选依赖故障影响宿主启动。
 
 ## 限制与已知问题
 

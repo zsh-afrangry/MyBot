@@ -2,7 +2,7 @@
 
 # QQ 渠道与 SnowLuma
 
-本文按接入方式记录 QQ 的消息行为、配置和验证，范围包括 SnowLuma、QQ 开放平台和 QQ 开发者平台。当前功能只涉及 SnowLuma 的 OneBot 私聊。服务和启停见[文档 9](9_QQ融合助手架构与开发计划.md#服务)，链路查询见[文档 18](18_跨模块链路日志查询.md)，QQ 语音条（`record`）与未来 TTS 合成见[文档 40](40_Kurumi语音条与语音合成.md)。
+本文按接入方式记录 QQ 的消息行为、配置和验证，范围包括 SnowLuma、QQ 开放平台和 QQ 开发者平台。当前功能只涉及 SnowLuma 的 OneBot 私聊。服务和启停见[文档 9](9_运行维护.md#服务)，链路查询见[文档 18](18_跨模块链路日志查询.md)，QQ 语音条（`record`）与未来 TTS 合成见[文档 40](40_Kurumi语音条与语音合成.md)。
 
 ## 功能
 
@@ -68,7 +68,7 @@
 
 ## 如何验证
 
-按[文档 9](9_QQ融合助手架构与开发计划.md#开发与验证)准备本地 SDK 并构建确认核心后运行：
+按[文档 9](9_运行维护.md#开发与验证)准备本地 SDK 并构建确认核心后运行：
 
 ```bash
 node --test chatbot/tests/qq-delivery/media-delivery.test.mjs chatbot/tests/acceptance/kurumi-sim.test.mjs

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 独立启动 DSH；不调用 Kurumi 整套服务。
-# 对应文档：docs/9_QQ融合助手架构与开发计划.md「统一启停（kurumi-stack）」。
+# 对应文档：docs/9_运行维护.md「统一管理（清单 + 收敛式启停）」。
 set -euo pipefail
 if [[ $# -ne 0 ]]; then
   printf '用法：%s（不接受参数）\n' "$0" >&2

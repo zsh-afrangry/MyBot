@@ -1,6 +1,6 @@
 状态：已完成（2026-12-06，共享业务桥接、账单维护与定时播报格式设置离线及 kurumi-sim 验收）
 
-# KnowledgeMap共享业务：提醒列表、记账与天气
+# KnowledgeMap 共享业务
 
 网站和 QQ 助手共用 KnowledgeMap 的业务能力和同一份 MySQL 数据：待做事项（提醒列表）、记账、天气。模型理解表达、查询候选、组织参数并调用工具；业务端负责校验、事务和持久化，返回真实结果。业务 API 的精确路由和 SQL 在 KnowledgeMap 仓库的 `/home/afrangry/repository/docs/18_助手业务接口与共享数据.md` 维护。
 
@@ -127,7 +127,7 @@ flowchart LR
 - **调度与投递**仍由 Fusion/OpenClaw 负责。本地 `state/personal-reminder-list/list.sqlite` 只保存播报设置、投递账本、审计和原请求账本，不构成第二份业务事项；其中旧 `items` 表仅作历史保留。
 - **格式持久化与统一渲染**：本地库 schema v2 的 `settings.format_json` 保存格式，v1 打开时在构造事务内加列升级，保留原有五张表的记录。`formatter.js` 的两个输出入口共用排序和事项渲染；定时通知把已持久化格式用于完整事实，开场生成只接收时刻、时区和数量。
 - **持久切换标记** `state/personal-reminder-list/data-source.json`：固定 runner 即使收到旧 Cron 参数也读取共享数据，旧 SQLite 的业务读写遇到标记会拒绝。工具、调度器和 runner 必须同批使用共享模式，不从旧库静默回退。
-- **同步 Store 不能承载 HTTP**：Fusion 的同步 Policy/Store 拒绝 Promise/thenable，共享待做走显式异步应用边界（`remote.js`）。`policyAdapter/storeAdapter`、同步 `application.js` 和 `intake.js` 只服务未切换的 SQLite 实现与隔离回归。适配器契约见[文档21](21_后端职责分层与代码整理.md)。
+- **同步 Store 不能承载 HTTP**：Fusion 的同步 Policy/Store 拒绝 Promise/thenable，共享待做走显式异步应用边界（`remote.js`）。`policyAdapter/storeAdapter`、同步 `application.js` 和 `intake.js` 只服务未切换的 SQLite 实现与隔离回归。适配器契约见[文档21](21_后端职责分层与可插拔实现.md)。
 - **不引入**通用工作流引擎或另一套同步机制；模型先查列表/标签，再调用维护接口。
 - **共享城市**：本人确认的 Profile 所在地是唯一事实，网站默认跟随；页面可见时每 5 分钟及重新可见时刷新。网页选点只保存本浏览器偏好，可恢复跟随，不写 QQ 所在地或播报。旧浏览器地点保留作读取失败时的回退，并显示原因；无旧地点时回退网站默认地点。未经本人确认的操作者地点不向网站投影。
 
@@ -137,7 +137,7 @@ flowchart LR
 
 ### 配对备份
 
-Fusion 和 KnowledgeMap 分别采集，Fusion 的 SQLite 快照不含 MySQL，两者分时采集，不是同一时刻停写的跨系统快照。Fusion 备份与恢复归[文档12](12_目录资产与Git备份整理.md)，这里只记录与本文档配对的两项。
+Fusion 和 KnowledgeMap 分别采集，Fusion 的 SQLite 快照不含 MySQL，两者分时采集，不是同一时刻停写的跨系统快照。Fusion 备份与恢复归[文档12](12_系统资产、备份与回退.md)，这里只记录与本文档配对的两项。
 
 - **代码配对备份**：`node chatbot/scripts/backup-knowledgemap-code.mjs --output-dir <新的绝对路径>`，手工执行，目标目录必须不存在。对 `/home/afrangry/kurumi-fusion` 和 `/home/afrangry/repository` 各保存 `history.bundle`（全部分支）、`working-tree.tar.gz`（含未提交和未跟踪文件）、`index`、`staged.patch`、`unstaged.patch`、`status.txt` 和带 SHA256 的 `manifest.json`。只读 Git 工作树，不停服务、不碰运行状态和远端；不含被忽略文件、依赖、凭据和数据库。采集期间工作树变化则失败，保留 `INCOMPLETE` 标记，换新目录重试。恢复时在新目录克隆 bundle、检出 manifest 的 head、叠加工作树包并逐个核对哈希，不替换正在使用的检出的 index。
 - **MySQL 备份**：KnowledgeMap 仓库的 `backend/scripts/backup_assistant.py`（single-transaction 导出），配置和 token 另行私密备份。
@@ -146,7 +146,7 @@ Fusion 和 KnowledgeMap 分别采集，Fusion 的 SQLite 快照不含 MySQL，�
 ## 限制与已知问题
 
 - 地点无和风 Location ID 时，网站天气接口使用保留两位小数的经纬度。
-- 播报开场、失败输出与诊断的规则见[文档21](21_后端职责分层与代码整理.md#统一表达与通知)。播报成功以事项正文和投递账本为准。
+- 播报开场、失败输出与诊断的规则见[文档21](21_后端职责分层与可插拔实现.md#统一表达与通知)。播报成功以事项正文和投递账本为准。
 - 账单字段或分类选择错误时，后端拒绝执行，模型可以根据错误结果重新提出正确的操作。
 - 单消息多项维护的本人 QQ 验证样本为每消息 3 项；8/9 项上限、重试和冲突只有离线与隔离 HTTP 证据。
 - 一次天气定时任务的投递状态仍未知，按计划时刻回查。

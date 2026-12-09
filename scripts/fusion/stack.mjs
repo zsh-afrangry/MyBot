@@ -1,6 +1,6 @@
 #!/usr/bin/node
 // kurumi-stack：本机整套服务的统一入口。
-// 对应文档：docs/9_QQ融合助手架构与开发计划.md「统一启停（kurumi-stack）」；清单：config/stack.json。
+// 对应文档：docs/9_运行维护.md「统一管理（清单 + 收敛式启停）」；清单：config/stack.json。
 //
 // 边界（重要）：
 //   - start 只做“收敛”，不是 restart-all。健康组件只检查不重启；只有单元已退出/失败才拉起；

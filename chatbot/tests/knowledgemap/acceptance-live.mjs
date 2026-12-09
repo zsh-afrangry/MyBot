@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 对应文档：docs/23_KnowledgeMap业务能力桥接.md「如何验证」。
+// 对应文档：docs/23_KnowledgeMap共享业务.md「如何验证」。
 // Real model/production API/MySQL/browser + one owner QQ digest. Explicit --live --qq required.
 // Briefly enables synthetic owner ingress, restarts Fusion and restores the disabled ingress.
 import {compileAccessConfig} from '../../packages/access-control/config.js';

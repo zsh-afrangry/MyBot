@@ -82,7 +82,7 @@ node chatbot/scripts/import-paper-credentials.mjs --provider deepseek --source /
 | `chatbot/packages/documents/index.js` | 受管文档唯一实现，论文、QQ、邮件共用 |
 | `chatbot/plugins/kurumi-papers/{index,profiles,service,runner,failure,notification,outputs}.js` | 工具、配置解析、任务、固定子进程、失败说明 |
 | `chatbot/plugins/kurumi-papers/python/{engine,responses,http_worker}.py` | 排版适配、批次验证与有界恢复、可取消的一次性 HTTP |
-| [共享 QQ 投递入口](21_后端职责分层与代码整理.md#共享代码的唯一实现) | 论文文件和通知的实际投递 |
+| [共享 QQ 投递入口](21_后端职责分层与可插拔实现.md#共享代码的唯一实现) | 论文文件和通知的实际投递 |
 | `chatbot/plugins/kurumi-qq/src/{attachments,inbound}.js` | 附件事实、纯失败分流和 PDF 接收接线 |
 | `/home/afrangry/.openclaw-fusion/documents/` | 受管记录、files、jobs、work、cache、`events.jsonl` |
 | `/home/afrangry/.openclaw-fusion/paper-credentials.json` | 0600，GPT 凭据和 `DEEPSEEK_API_KEY` |
@@ -135,7 +135,7 @@ flowchart LR
 - 说明区分：单篇 token 或请求上限、上游余额/配额/鉴权、渠道中断、总时限、输出校验、文件投递。`translation_budget_exhausted` 不解释成账号余额不足，未知用量不计作 0。
 - 失败说明只使用响应状态、未完成原因和实际输出上限，不把上游任意正文带进通知。`max_output_tokens` 解释为本次输出（含推理）到限，`content_filter` 单独说明，缺少原因时不猜。
 - status 和 list 只返回有界的任务视图和用量汇总，不含逐请求回执、请求人绑定和内部路径。
-- 摘要交给请求人绑定的原会话和 Agent，经 `response-core` 与公开会话准入生成说明，沿用该会话的人格、近期聊天和模型。说明回合关闭工具执行，发送前复核身份和权限。不自动重译、不调预算、不换厂商、不重发文件，成员的结果不改发给主人。生成失败记 `generation_failed`，不发固定兜底，也不假记已通知。通知经 QQ 公开接口，沿用原幂等键，未知不补发。表达边界见[文档21](21_后端职责分层与代码整理.md)。
+- 摘要交给请求人绑定的原会话和 Agent，经 `response-core` 与公开会话准入生成说明，沿用该会话的人格、近期聊天和模型。说明回合关闭工具执行，发送前复核身份和权限。不自动重译、不调预算、不换厂商、不重发文件，成员的结果不改发给主人。生成失败记 `generation_failed`，不发固定兜底，也不假记已通知。通知经 QQ 公开接口，沿用原幂等键，未知不补发。表达边界见[文档21](21_后端职责分层与可插拔实现.md)。
 
 ### 用量与空闲超时
 
@@ -165,7 +165,7 @@ flowchart LR
 
 ### Worker 隔离
 
-固定 worker 只挂载系统文件、只读 Python/适配器/日志辅助模块、单任务目录与缓存、诊断目录，清空宿主环境，凭据只经 stdin 传入。取消或超时终止整个进程组。翻译允许出站网络，用于调用固定 API、下载布局模型和字体，网络并未隔离。备份和恢复规则见[文档12](12_目录资产与Git备份整理.md)；恢复演练的副本会关闭 `liveTranslationEnabled` 并清空论文凭据。
+固定 worker 只挂载系统文件、只读 Python/适配器/日志辅助模块、单任务目录与缓存、诊断目录，清空宿主环境，凭据只经 stdin 传入。取消或超时终止整个进程组。翻译允许出站网络，用于调用固定 API、下载布局模型和字体，网络并未隔离。备份和恢复规则见[文档12](12_系统资产、备份与回退.md)；恢复演练的副本会关闭 `liveTranslationEnabled` 并清空论文凭据。
 
 ## 限制与已知问题
 
@@ -175,7 +175,7 @@ flowchart LR
 - **质量与强度范围。** MAX 冷缓存、全文逐字和公式校对未覆盖。DeepSeek Flash/low 的整篇结果不能替代 high 档的验收，V4 Pro 只测过短句。`none` 档的标记保持不稳定。
 - **渠道可靠性。** 只测过真实短句、部分自然降级和故障注入，没有专门制造渠道耗尽、凭据吊销或每种切换顺序的真实故障，不保证所有凭据长期可用。
 - **改名的真人体验未验。** `papers.rename` 仅在离线和隔离宿主（含真实主模型）验证，没有真实 QQ 改名和收件。
-- **恢复范围。** Fusion 已有成套隔离恢复；它不证明含真实论文、译稿与在途任务的翻译交付恢复，也不证明真实凭据/API/QQ 可用，范围见[文档12](12_目录资产与Git备份整理.md)。
+- **恢复范围。** Fusion 已有成套隔离恢复；它不证明含真实论文、译稿与在途任务的翻译交付恢复，也不证明真实凭据/API/QQ 可用，范围见[文档12](12_系统资产、备份与回退.md)。
 - **按名查找覆盖不全。** 早期保存的论文没有记录题名，只能按文件名或来源 URL 找到，缺题名的旧记录没有补全。
 
 ## 如何验证

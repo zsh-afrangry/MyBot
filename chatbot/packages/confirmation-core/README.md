@@ -59,4 +59,4 @@ natural path can authorize them. The additive `confirmation_previews` and
 Domain consumers import the package root. The trusted acceptance host uses
 `@kurumi/confirmation-core/acceptance`. Registration and receipt APIs are internal
 trusted-plugin capabilities, never tools exposed directly to the model.
-Current integration and verification: [docs/21](../../../docs/21_后端职责分层与代码整理.md).
+Current integration and verification: [docs/21](../../../docs/21_后端职责分层与可插拔实现.md).
