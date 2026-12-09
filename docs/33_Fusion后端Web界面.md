@@ -49,3 +49,10 @@ v0.1.0 通过隔离 HTTP 和桌面、移动浏览器验收，覆盖成员与收�
 ## 进行中：服务列表剥离 DSH
 
 - 任务、授权与部署验收统一见[运行维护任务书](9_运行维护.md#进行中统一服务剥离-dsh)。
+
+## 进行中：管理台日志接口离线测试 503
+
+- 现象：`chatbot/tests/admin-web/console.test.mjs` 的 “real read adapters bound the content of diagnostics and expose numbered docs only” 在第 181 行失败：`/logs?source=trace-events&runId=fixture-run` 返回 503，来自 `chatbot/admin-web/logs.mjs` 的日志查询 Worker（没有返回结果或 10 秒超时）。不含当时改动的 `HEAD` 上同样失败，属既有问题。
+- 影响：断言停在第 181 行，该测试后半段（只暴露编号文档等检查）没有执行。管理台 9 项离线测试实际只验证了 8 项。
+- 待办：查清 Worker 在测试环境是起不来还是超时（先看它的 error/exit 事件和 stderr），修好后确认后半段断言通过。
+- 备注：2026-12-09 文档整理时发现，提交 75fcdda 的说明里已记录。与 GVG 分页上限一并处理，见 [27 号](27_E7数据插件设计.md)底部“进行中”一节。
