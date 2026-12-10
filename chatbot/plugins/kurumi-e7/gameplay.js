@@ -1,5 +1,5 @@
 // Fixed 2C text contracts only. No arbitrary paths, images, writes or game actions.
-import {codePattern,fail,object} from './policy.js';
+import {codePattern,fail,object,GVG_HOMEWORK_PAGE_SIZE,GVG_HOMEWORK_MAX_PAGES} from './policy.js';
 import {text} from './text.js';
 export const GAMEPLAY_KINDS=['gvgHomework','gvgHot','fates','fateHeroes','heroFates','packs'];
 export const FATE_TIERS=['T0','T0.5','T1','T1.5','T2','T3'];
@@ -34,9 +34,9 @@ export function validateGameplayQuery(a){
 export function gameplayRows(kind,data){return kind==='gvgHomework'?data?.list:kind==='fateHeroes'?data?.heroes:kind==='heroFates'?data?.items:data;}
 export function validateGameplayData(kind,data,params={}){
  const rows=gameplayRows(kind,data);
- if(!Array.isArray(rows)||rows.length>(['gvgHomework','gvgHot'].includes(kind)?100:10000))invalid();
+ if(!Array.isArray(rows)||rows.length>(kind==='gvgHomework'?GVG_HOMEWORK_PAGE_SIZE:kind==='gvgHot'?100:10000))invalid();
  if(kind==='gvgHomework'){
-  const p=data.pagination;if(!object(p)||p.page!==(params.page??1)||p.size!==100||!Number.isInteger(p.total)||p.total<0||(rows.length>0&&p.total<(p.page-1)*100+rows.length))invalid();
+  const p=data.pagination;if(!object(p)||p.page!==(params.page??1)||p.size!==GVG_HOMEWORK_PAGE_SIZE||!Number.isInteger(p.total)||p.total<0||(rows.length>0&&p.total<(p.page-1)*GVG_HOMEWORK_PAGE_SIZE+rows.length))invalid();
  }
  if(kind==='fateHeroes'&&(!object(data)||data.seasonId!==params.seasonId||!Array.isArray(data.seasons)||data.seasons.some(v=>!stable(v))||!Array.isArray(data.tiers)||data.tiers.some(v=>typeof v!=='string')))invalid();
  if(kind==='heroFates'&&(!object(data)||data.seasonId!==params.seasonId||data.heroCode!==params.heroCode))invalid();
@@ -65,7 +65,7 @@ const pack=r=>({packId:String(r.packId),name:text(r.packName),price:r.packPrice,
  valuationBasis:{source:'E7·WIKI',realtimePriceVerified:false,ratioFormula:null,note:'站点按道具天青石估值计算；保留来源单价/数量/总值。币种和比率公式未注明，不推算或作为实时商城价格/购买建议。'}});
 
 async function readHomework(get) {
- const pageSize=100,maxPages=30,rows=[],hashes=[],ids=new Set();
+ const pageSize=GVG_HOMEWORK_PAGE_SIZE,maxPages=GVG_HOMEWORK_MAX_PAGES,rows=[],hashes=[],ids=new Set();
  const read=page=>get('gvgHomework',{page});
  const first=await read(1),total=first.data.pagination.total;
  if(total>pageSize*maxPages)fail('gvg_catalog_too_large');
@@ -86,7 +86,7 @@ async function readHomework(get) {
   batch.forEach((record,i)=>append(record,indexes[i]));
  }
  return {rows,stamp:hashes,coverage:{scope:'complete_verified_pages',fetched:rows.length,totalAvailable:total,
-  note:'固定每页100条、最多3000条，核对总数/重复ID后在本地按无槽位顺序的阵容筛选；分页不是上游跨页事务。'}};
+  note:`固定每页${pageSize}条、最多${pageSize*maxPages}条，核对总数/重复ID后在本地按无槽位顺序的阵容筛选；分页不是上游跨页事务。`}};
 }
 
 export async function queryGameplay(args,{get,pageRows}){

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setup} from './fixtures.mjs';
-import {E7Error, RESULT_BYTES} from '../../plugins/kurumi-e7/policy.js';
+import {E7Error, RESULT_BYTES, GVG_HOMEWORK_PAGE_SIZE, GVG_HOMEWORK_MAX_PAGES} from '../../plugins/kurumi-e7/policy.js';
+import {endpoint} from '../../plugins/kurumi-e7/client.js';
 import {E7Store} from '../../plugins/kurumi-e7/store.js';
 import {E7Service} from '../../plugins/kurumi-e7/service.js';
 
@@ -356,6 +357,9 @@ test('GVG overlaps two follow-up pages and keeps page order when the second resp
   assert.deepEqual(requested, [1, 2, 3, 4]);
   assert.deepEqual(returned, [1, 3, 2, 4]);
   assert.equal(result.data.coverage.fetched, total);
+  assert.equal(endpoint('gvgHomework', {page: GVG_HOMEWORK_MAX_PAGES}).body.size, GVG_HOMEWORK_PAGE_SIZE);
+  assert.throws(() => endpoint('gvgHomework', {page: GVG_HOMEWORK_MAX_PAGES + 1}), e => e.code === 'invalid_query');
+  assert.match(result.data.coverage.note, new RegExp(`固定每页${GVG_HOMEWORK_PAGE_SIZE}条、最多${GVG_HOMEWORK_PAGE_SIZE * GVG_HOMEWORK_MAX_PAGES}条`));
   for (let i = 0; i < 10; i++) result = await service.query({action: 'gvg', limit: 10, cursor: result.data.nextCursor});
   assert.equal(result.data.items[0].id, '101');
   assert.deepEqual(requested, [1, 2, 3, 4]);

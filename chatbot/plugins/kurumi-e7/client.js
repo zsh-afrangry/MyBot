@@ -1,6 +1,6 @@
 // Exact public read endpoints only. No arbitrary URL, redirect, cookie, write API or automatic retry.
 import {fetchWithSsrFGuard} from 'openclaw/plugin-sdk/ssrf-runtime';
-import {E7Error, fail, codePattern} from './policy.js';
+import {E7Error, fail, codePattern, GVG_HOMEWORK_PAGE_SIZE, GVG_HOMEWORK_MAX_PAGES} from './policy.js';
 import {acceptedImagePath} from './images.js';
 import {MAX_IMAGE_BYTES, IMAGE_TYPES, imageType} from '../../packages/qq-delivery/index.js';
 
@@ -23,8 +23,8 @@ export function endpoint(kind, params = {}) {
   if (Object.hasOwn(fixed, kind)) return {url: API + fixed[kind], method: 'GET', envelope: kind !== 'summary'};
   if (kind === 'gvgHomework') {
     const page=params.page??1;
-    if(!Number.isInteger(page)||page<1||page>30)fail('invalid_query');
-    return {url:API+'/open/epicseven/gvg_homework/page',method:'POST',envelope:true,body:{page,size:100}};
+    if(!Number.isInteger(page)||page<1||page>GVG_HOMEWORK_MAX_PAGES)fail('invalid_query');
+    return {url:API+'/open/epicseven/gvg_homework/page',method:'POST',envelope:true,body:{page,size:GVG_HOMEWORK_PAGE_SIZE}};
   }
   if(kind==='gvgHot')return {url:API+'/open/epicseven/gvg_defense/hot-defenses?limit=100',method:'GET',envelope:true};
   if(kind==='fates'||kind==='packs')return {url:API+'/open/epicseven/'+(kind==='fates'?'chaos_fate/fate-list':'gift-pack/list'),method:'GET',envelope:true};
