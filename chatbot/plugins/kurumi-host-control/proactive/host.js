@@ -57,15 +57,24 @@ export function createHostAdapter({api,getConfig,timeoutMs=180000,settings={},pr
         if(signal?.aborted){const failure=error('wake_aborted');failure.usage=usage;throw failure;}
         const ref=models[i],slash=ref.indexOf('/');
         if(i>0 && /^cortex-high\//i.test(ref))throw error('invalid_proactive_config');
+        let attemptTimer;
         try {
           const remaining=deadline-Date.now();if(remaining<=0)throw error('wake_aborted');
+          // Reserve fallback budget when additional models remain so a hung
+          // primary cannot consume 100% of the wake deadline and starve failover.
+          const hasFallback=i<models.length-1;
+          const fallbackReserve=hasFallback?Math.min(45000,Math.floor(remaining/3)):0;
+          const attemptTimeout=Math.max(1,remaining-fallbackReserve);
+          const attemptController=hasFallback?new AbortController():null;
+          if(attemptController)attemptTimer=setTimeout(()=>attemptController.abort(error('wake_attempt_timeout')),attemptTimeout);
+          const attemptSignal=attemptController?(signal?AbortSignal.any([signal,attemptController.signal]):attemptController.signal):signal;
           const modelConfig={primary:ref,fallbacks:[]};
           const result=await agent.runEmbeddedAgent({config:{...cfg,tools:{...cfg.tools,toolSearch:false,codeMode:false},
             agents:{...cfg.agents,defaults:{...cfg.agents.defaults,model:modelConfig},
               entries:{...cfg.agents.entries,main:{...cfg.agents.entries.main,model:modelConfig}}}},
             agentId:'main',sessionKey:binding.sessionKey,sessionId:binding.sessionId,runId,
             workspaceDir:agent.resolveAgentWorkspaceDir(cfg,'main'),agentDir:agent.resolveAgentDir(cfg,'main'),
-            provider:ref.slice(0,slash),model:ref.slice(slash+1),timeoutMs:remaining,abortSignal:signal,
+            provider:ref.slice(0,slash),model:ref.slice(slash+1),timeoutMs:attemptTimeout,abortSignal:attemptSignal,
             sessionPersistence:'detached',disableTrajectory:true,toolsAllow:binding.tools,toolExecutionAllow:binding.tools,
             disableMessageTool:true,disableToolSearch:true,codeModeOverride:false,trigger:'heartbeat',
             inputProvenance:{kind:'internal_system',sourceTool:'kurumi-proactive'},
@@ -79,6 +88,8 @@ export function createHostAdapter({api,getConfig,timeoutMs=180000,settings={},pr
           if(signal?.aborted || Date.now()>=deadline || i===models.length-1) {
             const failure=error(signal?.aborted?'wake_aborted':e.code??'wake_model_failed');failure.usage=usage;throw failure;
           }
+        } finally {
+          if(attemptTimer)clearTimeout(attemptTimer);
         }
       }
     },

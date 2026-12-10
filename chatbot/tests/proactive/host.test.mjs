@@ -56,3 +56,20 @@ test('timeout default and maximum are 180s and 300s; invalid restraint settings 
   assert.equal(schema.properties.timeoutMs.maximum,300000);assert(schema.properties.reads.items.enum.includes('logs'));
   for(const key of ['model','fallbackModels','restraint'])assert(schema.properties[key]);
 });
+test('hung primary reserves fallback timeout budget instead of starving failover until wake deadline',async()=>{
+  const f=fixture((request,n)=>{
+    if(n===1)return new Promise((_,reject)=>{
+      request.abortSignal.addEventListener('abort',()=>reject(Error('primary attempt timed out')),{once:true});
+    });
+    return success({input:5,output:2,total:7});
+  },{timeoutMs:300,settings:{model:'cortex/gpt-6.1-sol',fallbackModels:['volc-ark/deepseek-v4-1-flash-economy-261017']}});
+  const result=await f.model();
+  assert.deepEqual(result.decision,{kind:'silent'});
+  assert.equal(result.usage.total,7);
+  assert.deepEqual(f.calls.map(r=>r.provider+'/'+r.model),['cortex/gpt-6.1-sol','volc-ark/deepseek-v4-1-flash-economy-261017']);
+  assert(f.calls[0].timeoutMs<=200 && f.calls[0].timeoutMs>=100,'primary attempt should reserve ~1/3 budget for fallback');
+  assert(f.calls[1].timeoutMs>0 && f.calls[1].timeoutMs<=150,'fallback should receive the remaining budget');
+  const single=fixture(()=>success(),{timeoutMs:180000,settings:{model:'cortex/gpt-6.1-sol',fallbackModels:[]}});
+  await single.model();
+  assert(single.calls[0].timeoutMs>=179000,'single-model run keeps the full wake timeout');
+});
