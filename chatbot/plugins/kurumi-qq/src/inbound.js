@@ -14,6 +14,48 @@ import {createTurnProgressController} from './progress.js';
 const MAX_TEXT_LENGTH=16000;
 const MAX_BATCH_MESSAGES=16;
 const shanghaiDateTime=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const inFlightContinuations=new Map();
+
+function continuationKey(stateDir,peer){
+ return stateDir&&peer?`${path.resolve(stateDir)}\0${peer}`:null;
+}
+
+function claimContinuationInFlight(stateDir,peer,{timestamp,broadcasts,quotedMessageId}){
+ const key=continuationKey(stateDir,peer);
+ if(!key)return ()=>{};
+ let state=inFlightContinuations.get(key);
+ if(!state){state={broadcastIds:new Map(),quotedMessageIds:new Map(),activeTimestamps:new Set()};inFlightContinuations.set(key,state);}
+ const timestampToken=Number.isSafeInteger(timestamp)?{timestamp}:null;
+ if(timestampToken)state.activeTimestamps.add(timestampToken);
+ const claimedIds=broadcasts.map(item=>item.id);
+ for(const id of claimedIds)state.broadcastIds.set(id,(state.broadcastIds.get(id)??0)+1);
+ const quotedKey=quotedMessageId!=null?String(quotedMessageId):null;
+ if(quotedKey)state.quotedMessageIds.set(quotedKey,(state.quotedMessageIds.get(quotedKey)??0)+1);
+ let released=false;
+ return ()=>{
+  if(released)return;
+  released=true;
+  if(timestampToken)state.activeTimestamps.delete(timestampToken);
+  for(const id of claimedIds){
+   const next=(state.broadcastIds.get(id)??0)-1;
+   if(next>0)state.broadcastIds.set(id,next);else state.broadcastIds.delete(id);
+  }
+  if(quotedKey){
+   const next=(state.quotedMessageIds.get(quotedKey)??0)-1;
+   if(next>0)state.quotedMessageIds.set(quotedKey,next);else state.quotedMessageIds.delete(quotedKey);
+  }
+  if(!state.activeTimestamps.size&&!state.broadcastIds.size&&!state.quotedMessageIds.size)inFlightContinuations.delete(key);
+ };
+}
+
+function readContinuationInFlight(stateDir,peer){
+ const key=continuationKey(stateDir,peer);
+ const state=key?inFlightContinuations.get(key):undefined;
+ if(!state)return {maxTimestamp:null,broadcastIds:null,quotedMessageIds:null};
+ let maxTimestamp=null;
+ for(const {timestamp} of state.activeTimestamps)if(maxTimestamp===null||timestamp>maxTimestamp)maxTimestamp=timestamp;
+ return {maxTimestamp,broadcastIds:state.broadcastIds,quotedMessageIds:state.quotedMessageIds};
+}
 
 function shanghaiTime(at,withDate=false){
  const parts=Object.fromEntries(shanghaiDateTime.formatToParts(at).map(({type,value})=>[type,value]));
@@ -105,6 +147,7 @@ function finishBatch(ledger,entries,status){
 }
 
 async function runAdmittedInbound(options,ledger,entries,turnAdoptionLifecycle){
+ const cleanups=[];
  try{
   options.signal?.throwIfAborted();
   await Promise.all(entries.map(entry=>entry.activity));
@@ -112,10 +155,11 @@ async function runAdmittedInbound(options,ledger,entries,turnAdoptionLifecycle){
   const {msg}=entries.at(-1);
   const feedback=options.ingressKind==='onebot' && options.a.privateTextFeedback!==false
    ?privateTextFeedback(ledger.db,{selfId:options.selfId,peer:msg.senderId,sourceMessage:msg.messageId,log:options.log}):undefined;
-  const result=await dispatchInbound(options,entries,turnAdoptionLifecycle,feedback,ledger);
+  const result=await dispatchInbound(options,entries,turnAdoptionLifecycle,feedback,ledger,cleanups);
   finishBatch(ledger,entries,'completed');
   return result;
  }catch(e){finishBatch(ledger,entries,'failed');throw e;}
+ finally{for(const release of cleanups)release();}
 }
 
 export async function handleInbound(options){
@@ -170,7 +214,7 @@ export function createOneBotInbound(options){
  };
 }
 
-async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,stageFile=stageAttachment,stageMedia=stageImage,stageImageToWorkspace=stageWorkspaceImage,composeNotice,progressMinIntervalMs,progressMaxCount,silenceFallbackMs,formatSilenceFallback},entries,turnAdoptionLifecycle,feedback,ledger){
+async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,stageFile=stageAttachment,stageMedia=stageImage,stageImageToWorkspace=stageWorkspaceImage,composeNotice,progressMinIntervalMs,progressMaxCount,silenceFallbackMs,formatSilenceFallback},entries,turnAdoptionLifecycle,feedback,ledger,cleanups=[]){
   const {msg,route,timestamp,senderName}=entries.at(-1);
   const subject=activeSubject(cfg,msg.senderId,'chat.use');
   assertInboundRoute(cfg,subject,route);
@@ -208,14 +252,22 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
     feedback?.acknowledge(String(msg.replyId),entries.at(-1).receiptObservedAt);
    quote=original?.text;
    if(quote)body+='\n<quoted_message_untrusted>\n'+quote+'\n</quoted_message_untrusted>';else body+='\n[引用正文未加载]';}
-  const continuationBridge=subject.role==='owner'&&!msg.text.trim().startsWith('/');
+  const failedAttachmentOnly=shouldReplyToFailedAttachments(msg,attachments,media);
+  const continuationBridge=!failedAttachmentOnly&&subject.role==='owner'&&!msg.text.trim().startsWith('/');
   let broadcasts=[];
   if(continuationBridge){
-   const prevAt=ledger?.lastCompletedInboundAt(subject.qq,msg.id);
+   const inFlight=readContinuationInFlight(a.stateDir,subject.qq);
+   const completedPrevAt=ledger?.lastCompletedInboundAt(subject.qq,msg.id);
+   const prevAt=completedPrevAt!=null&&inFlight.maxTimestamp!=null
+    ?Math.max(completedPrevAt,inFlight.maxTimestamp)
+    :(completedPrevAt??inFlight.maxTimestamp);
    if(prevAt!=null&&timestamp-prevAt>=(a.gapHintThresholdMs??60*60*1000))body=formatElapsedGapHint(timestamp-prevAt,timestamp)+'\n'+body;
-   broadcasts=ledger?.readUnseenBroadcasts(subject.qq,{sinceMs:timestamp-12*60*60*1000,maxItems:3,maxChars:600,
+   const rawBroadcasts=ledger?.readUnseenBroadcasts(subject.qq,{sinceMs:timestamp-12*60*60*1000,maxItems:3,maxChars:600,
     ...(msg.replyId!=null?{excludeMessageId:String(msg.replyId)}:{})})??[];
+   broadcasts=rawBroadcasts.filter(item=>!inFlight.broadcastIds?.has(item.id)
+    &&(item.messageId==null||!inFlight.quotedMessageIds?.has(item.messageId)));
    if(broadcasts.length)body+='\n'+formatRecentBroadcastsContext(broadcasts);
+   cleanups.push(claimContinuationInFlight(a.stateDir,subject.qq,{timestamp,broadcasts,quotedMessageId:msg.replyId}));
   }
   // Only the agent-facing body is joined. Commands and trusted request hooks
   // still see one original message with its own ID and timestamp.
@@ -228,7 +280,7 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
   const storePath=runtime.channel.session.resolveStorePath(cfg.session?.store,{agentId:route.agentId});
   await runtime.channel.session.recordInboundSession({storePath,sessionKey:route.sessionKey,ctx,updateLastRoute:{sessionKey:route.sessionKey,channel:CHANNEL,to,accountId:a.accountId},onRecordError:e=>{throw e;}});
   signal?.throwIfAborted();
-  if(shouldReplyToFailedAttachments(msg,attachments,media)){
+  if(failedAttachmentOnly){
    traceFile(cfg,{kind:'paper.qq_ingress_route',correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey},data:{decision:'assistant_notice',modelDispatched:true,attachmentCount:attachments.length}});
    const check=()=>{signal?.throwIfAborted();activeSubject(cfg,msg.senderId,'chat.use');targetSubject(to,cfg,'qq.reply');};
    const compose=composeNotice??createAssistantComposer({runtime,config:()=>cfg});

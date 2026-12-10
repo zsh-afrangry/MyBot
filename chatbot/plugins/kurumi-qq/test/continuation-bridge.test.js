@@ -313,3 +313,110 @@ test('Only successful owner cron deliveries with nonempty text and a platform re
  await assert.rejects(sendQueuedText({cfg:f.cfg,to:'user:'+OWNER,text:'失败播报',deliveryQueueId:queueId()}));
  assert.deepEqual(f.unseen(),[]);
 });
+
+test('Concurrent owner turns do not duplicate elapsed hints or unseen host broadcasts while earlier turn is in flight',async t=>{
+ const f=fixture(t);
+ f.previous(OWNER,NOW-19*HOUR-37*MINUTE);
+ f.broadcast('bc-1',NOW-5*HOUR,{messageId:'601',text:'早间播报'});
+ f.broadcast('bc-2',NOW-3*HOUR,{messageId:'602',text:'天气播报'});
+ f.broadcast('bc-3',NOW-HOUR,{messageId:'603',text:'午间播报'});
+ const gates=[];
+ f.dispatch=()=>new Promise(resolve=>{gates.push(resolve);});
+ const p1=f.receive('第一条',{at:NOW});
+ while(gates.length<1)await new Promise(resolve=>setImmediate(resolve));
+ const p2=f.receive('第二条',{at:NOW+5000});
+ while(gates.length<2)await new Promise(resolve=>setImmediate(resolve));
+ // Also test an image-only concurrent turn (skips debounce in live OneBot).
+ const p3=handleInbound({cfg:f.cfg,runtime:{
+  channel:{
+   routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:`agent:main:kurumi-qq:direct:${OWNER}`})},
+   session:{resolveStorePath:()=>'/fixture',recordInboundSession:async()=>{}},
+   reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async params=>{f.seen.push(params.ctx);await f.dispatch?.(params);}},
+  },
+ },selfId:BOT,ingressKind:'onebot',stageMedia:async()=>({path:path.join(f.channel.mediaRoot,'inbound','img.jpg'),contentType:'image/jpeg'}),
+  stageImageToWorkspace:async()=>({path:'/workspace/img.jpg'}),
+  event:{post_type:'message',message_type:'private',self_id:Number(BOT),user_id:Number(OWNER),message_id:999,
+   time:Math.floor((NOW+14000)/1000),message:[{type:'image',data:{file:'img.jpg',url:'http://127.0.0.1/img.jpg'}}]}});
+ while(gates.length<3)await new Promise(resolve=>setImmediate(resolve));
+
+ assert.equal(f.seen.length,3);
+ assert.match(f.seen[0].Body,/距离上次对话已过去约 19 小时 37 分钟/);
+ assert.match(f.seen[0].Body,/<recent_host_broadcasts>/);
+ assert.equal(f.seen[0].Body.includes('早间播报')&&f.seen[0].Body.includes('天气播报')&&f.seen[0].Body.includes('午间播报'),true);
+ // Neither follow-up receives duplicated gap hint or broadcasts.
+ for(const idx of [1,2]){
+  assert(!f.seen[idx].Body.includes('系统时间提示'),`turn ${idx+1} must not repeat elapsed gap hint`);
+  assert(!f.seen[idx].Body.includes('recent_host_broadcasts'),`turn ${idx+1} must not repeat host broadcasts`);
+ }
+ // Even when turn 2 finishes before turn 1 (e.g. adopted into turn 1's run), turn 1 marks broadcasts consumed cleanly.
+ gates[1]();await p2;
+ gates[2]();await p3;
+ assert.equal(f.consumed('bc-1'),null);
+ gates[0]();await p1;
+ for(const id of ['bc-1','bc-2','bc-3'])assert.equal(f.consumed(id),NOW);
+ assert.deepEqual(f.unseen(),[]);
+});
+
+test('Concurrent turns respect in-flight quoted broadcasts while still delivering newly arrived broadcasts',async t=>{
+ const f=fixture(t);
+ f.quote='被引用的播报';
+ f.broadcast('quoted-bc',NOW-2*MINUTE,{messageId:'701',text:f.quote});
+ f.broadcast('claimed-bc',NOW-MINUTE,{messageId:'702',text:'已被首轮认领'});
+ const gates=[];
+ f.dispatch=()=>new Promise(resolve=>{gates.push(resolve);});
+ const p1=f.receive('回应引用',{replyId:'701',at:NOW});
+ while(gates.length<1)await new Promise(resolve=>setImmediate(resolve));
+ // A brand-new broadcast arrives after turn 1 started.
+ f.broadcast('fresh-bc',NOW+1000,{messageId:'703',text:'新到达播报'});
+ const p2=f.receive('追问一句',{at:NOW+2000});
+ while(gates.length<2)await new Promise(resolve=>setImmediate(resolve));
+ assert(f.seen[0].Body.includes('已被首轮认领'));
+ assert(!f.seen[0].Body.split('<recent_host_broadcasts>')[1].includes('被引用的播报'));
+ assert(f.seen[1].Body.includes('新到达播报'));
+ assert(!f.seen[1].Body.includes('已被首轮认领'));
+ assert(!f.seen[1].Body.includes('被引用的播报'));
+ gates[0]();gates[1]();
+ await Promise.all([p1,p2]);
+ for(const id of ['quoted-bc','claimed-bc','fresh-bc'])assert(f.consumed(id)!=null);
+});
+
+test('A failed in-flight turn releases both elapsed-hint and broadcast claims for subsequent retries',async t=>{
+ const f=fixture(t);
+ f.previous(OWNER,NOW-3*HOUR);
+ f.broadcast('retry-bc',NOW-MINUTE,{messageId:'801',text:'待重试播报'});
+ let rejectFirst;
+ f.dispatch=()=>new Promise((_,reject)=>{rejectFirst=reject;});
+ const p1=f.receive('首条失败',{at:NOW});
+ while(!rejectFirst)await new Promise(resolve=>setImmediate(resolve));
+ rejectFirst(Error('upstream timeout'));
+ await assert.rejects(p1,/upstream timeout/);
+ assert.equal(f.consumed('retry-bc'),null);
+ f.dispatch=undefined;
+ await f.receive('重试成功',{at:NOW+5000});
+ assert.match(f.seen[1].Body,/距离上次对话已过去约 3 小时/);
+ assert(f.seen[1].Body.includes('待重试播报'));
+ assert.equal(f.consumed('retry-bc'),NOW+5000);
+});
+
+test('A failed-attachment-only turn does not claim or consume continuation broadcasts',async t=>{
+ const f=fixture(t);
+ f.previous(OWNER,NOW-3*HOUR);
+ f.broadcast('keep-bc',NOW-MINUTE,{messageId:'901',text:'保留播报'});
+ const res=await handleInbound({cfg:f.cfg,runtime:{
+  channel:{
+   routing:{resolveAgentRoute:()=>({agentId:'main',sessionKey:`agent:main:kurumi-qq:direct:${OWNER}`})},
+   session:{resolveStorePath:()=>'/fixture',recordInboundSession:async()=>{}},
+   reply:{finalizeInboundContext:x=>x,dispatchReplyWithBufferedBlockDispatcher:async()=>{assert.fail('must take attachmentReply path');}},
+  },
+ },selfId:BOT,ingressKind:'onebot',
+  stageFile:async()=>({status:'rejected',reason:'unsupported_type',filename:'bad.exe'}),
+  composeNotice:async()=>({text:'不支持该附件类型'}),
+  deliverOverride:async()=>({messageId:'999'}),
+  event:{post_type:'message',message_type:'private',self_id:Number(BOT),user_id:Number(OWNER),message_id:998,
+   time:Math.floor(NOW/1000),message:[{type:'file',data:{file:'bad.exe',file_id:'f1',file_size:123}}]}});
+ assert.equal(res.attachmentReply,true);
+ assert.equal(f.consumed('keep-bc'),null);
+ await f.receive('正常消息',{at:NOW+10000});
+ assert(f.seen[0].Body.includes('保留播报'));
+ assert.equal(f.consumed('keep-bc'),NOW+10000);
+});
