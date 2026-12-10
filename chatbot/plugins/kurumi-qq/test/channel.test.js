@@ -457,3 +457,20 @@ test('Gateway enqueue and socket errors log bounded sanitized summaries without 
   assert(!JSON.stringify(logs).includes('PRIVATE_CHAT'));
  }finally{controller.abort();await task;}
 });
+test('OpenClaw isFallbackNotice payloads are suppressed from QQ chat and logged as metadata-only trace events',async t=>{
+ const {cfg,dir}=fixture();t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const deliveries=[],results=[];
+ const runtime=inboundRuntime(async({dispatcherOptions})=>{
+  results.push(await dispatcherOptions.deliver({text:'↪️ Model Fallback cleared: cortex-high/gpt-6.1-sol (was deepseek/deepseek-flash)',isFallbackNotice:true},{kind:'final'}));
+  results.push(await dispatcherOptions.deliver({text:'嗯，我在呢。'},{kind:'final'}));
+ });
+ const r=await handleInbound({cfg,runtime,event:{...valid,message_id:9951},selfId:'123456789',deliverOverride:async x=>{deliveries.push(x);return {messageId:'9951'};}});
+ assert.equal(r.ok,true);
+ assert.deepEqual(results,[{visibleReplySent:false},undefined]);
+ assert.deepEqual(deliveries.map(x=>x.text),['嗯，我在呢。']);
+ const traces=fs.readFileSync(path.join(dir,'trace-events.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+ const suppressed=traces.find(row=>row.kind==='qq.fallback_notice_suppressed');
+ assert(suppressed);
+ assert.equal(suppressed.data.phase,'cleared');
+ assert(!JSON.stringify(suppressed).includes('deepseek-flash'));
+});

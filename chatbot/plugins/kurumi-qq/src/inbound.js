@@ -304,6 +304,16 @@ async function dispatchInbound({a,cfg,runtime,selfId,log,deliverOverride,signal,
   const deliverReply=async(payload,info,progressReserved=false)=>{
    const rawText=payload?.text?.trim()??'';
    if(payload?.isSilent===true||/^(?:NO_REPLY|HEARTBEAT_OK)$/u.test(rawText))sawSilentReply=true;
+   // Suppress OpenClaw system fallback/retry notices from leaking raw English
+   // debug lines into private QQ chat, while keeping metadata-only trace evidence.
+   if(payload?.isFallbackNotice===true){
+    try{
+     if(cfg?.channels?.[CHANNEL]?.stateDir)createTraceSink(path.join(cfg.channels[CHANNEL].stateDir,'trace-events.jsonl')).emit({source:'trace-events',kind:'qq.fallback_notice_suppressed',
+      correlation:{qqMessageId:msg.messageId,sessionKey:route.sessionKey,senderId:subject.qq},
+      data:{phase:/cleared/iu.test(rawText)?'cleared':/fallback/iu.test(rawText)?'active':'other'}});
+    }catch{}
+    return {visibleReplySent:false};
+   }
    // Report unsent/filtered replies explicitly so OpenClaw does not treat a suppressed
    // media-bearing block reply as delivered and deduplicate the subsequent final reply.
    if(payload?.isSilent===true||!visibleAssistantReply(payload,info)){

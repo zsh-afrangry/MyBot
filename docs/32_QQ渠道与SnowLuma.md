@@ -65,7 +65,7 @@
 
 `kurumi-qq` 在身份、会话路由校验和入站去重后，按会话使用 [OpenClaw 入站防抖 SDK](https://docs.openclaw.ai/plugins/sdk-channel-inbound#debouncing)。重连的重复事件不延长窗口。每条消息独立保留账本记录，主人活动在接收时上报。
 
-频道通过 SDK 的 `suppressDefaultToolProgressMessages: true` 接管进度呈现，使隐藏工具摘要时仍能接收 preamble 回调；自带工具进度文本保持抑制，自然过渡经 `progress.js` 统一门控后交给原私聊投递器。
+频道通过 SDK 的 `suppressDefaultToolProgressMessages: true` 接管进度呈现，使隐藏工具摘要时仍能接收 preamble 回调；自带工具进度文本保持抑制，自然过渡经 `progress.js` 统一门控后交给原私聊投递器。OpenClaw 发出的 `isFallbackNotice` 系统回退/恢复英文提示同样在出站层抑制（`visibleAssistantReply` 拒绝直发私聊，改为向 `trace-events.jsonl` 写脱敏元数据 `qq.fallback_notice_suppressed`）。
 
 一批最多收集 16 条、正文合计 16,000 个 UTF-16 单元，超过上限分成下一批。模型收到合并的正文，宿主同时收到原消息 ID 列表，并继续管理回合排队。命令和依赖原消息的可信请求取批次最后一条的原文和消息标识；[二次确认](6_二次确认.md)和显式记忆请求宜单独发送，待该轮处理后再发下一条。
 
@@ -93,10 +93,3 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 ```
 
 离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 175/175 含 `workspace-image-ingress` 与 `progress-transitions`）、`kurumi-sim` 真实模型入站图片脚本处理、隔离 Gateway 闭环，以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放，以及语音条 `record` 发送与客户端试听均已验收通过。
-
-## 进行中：OpenClaw 模型回退系统提示直出 QQ 且滞后清除
-
-- 现象：2026-12-10 13:43 主模型 `cortex-high/gpt-6.1-sol` 正常回复且未发生 fallback，但 QQ 私聊收到 `↪️ Model Fallback cleared: cortex-high/gpt-6.1-sol (was deepseek/deepseek-flash)`。追溯日志，该状态残留自 2026-12-06 16:32 的一次超时回退，期间 12-07～12-09 多轮主模型带工具调用的回合均未清除 `fallbackNotice`，直到 12-10 首个无工具纯文本回合才触发清除并直发前端。
-- 影响：英文系统调试提示与已过时的内部模型名直接暴露到私聊，破坏人设且容易误导为当次触发了回退。
-- 待办：查明 12-07～12-09 带工具回合未清除 `fallbackNotice` 的具体条件；评估在 `kurumi-qq` 出站层拦截或转译 `isFallbackNotice` 系统消息并补离线测试。
-- 发现日期：2026-12-10。

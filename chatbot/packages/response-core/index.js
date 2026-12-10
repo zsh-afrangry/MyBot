@@ -14,13 +14,13 @@ export function noticeErrorRecord(error, seen = new Set()) {
 }
 export function assistantText(result, {required = [], maxChars = 3500} = {}) {
   if (result?.meta?.aborted || result?.meta?.error) throw fail('assistant_notice_run_failed', result.meta);
-  const text = (result?.payloads ?? []).filter(p => !p.isReasoning && !p.isCommentary && !p.isError && typeof p.text === 'string')
+  const text = (result?.payloads ?? []).filter(p => !p.isReasoning && !p.isCommentary && !p.isError && !p.isFallbackNotice && typeof p.text === 'string')
     .map(p => p.text.trim()).filter(Boolean).join('\n');
   if (!text || ['NO_REPLY','HEARTBEAT_OK'].includes(text) || text.length > maxChars || required.some(value => !text.includes(value))) throw fail('assistant_notice_reply_missing');
   return text;
 }
 export function visibleAssistantReply(payload, info) {
-  if (!['final','block'].includes(info.kind) || payload.isReasoning || payload.isError) return false;
+  if (!['final','block'].includes(info.kind) || payload.isReasoning || payload.isError || payload.isFallbackNotice) return false;
   if (info.kind === 'final' && payload.isCommentary) return false;
   if (info.kind === 'block' && (payload.isCommentary !== true || payload.mediaUrl || payload.mediaUrls?.length)) return false;
   return !['NO_REPLY','HEARTBEAT_OK'].includes(payload.text?.trim());

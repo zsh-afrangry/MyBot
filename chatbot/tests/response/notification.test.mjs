@@ -20,11 +20,12 @@ function fixture(t){
  return{root,cfg,api,run,now:()=>at,due:()=>{at=Date.parse('2026-11-30T20:00:05+08:00');}};
 }
 test('only successful visible assistant text can accompany business facts; reasoning and errors never become progress',()=>{
- for(const payloads of [[],[{text:'secret',isReasoning:true}],[{text:'tool text',isCommentary:true}],[{text:'NO_REPLY'}],[{text:'error',isError:true}]])assert.throws(()=>assistantText({payloads}),/assistant_notice/);
+ for(const payloads of [[],[{text:'secret',isReasoning:true}],[{text:'tool text',isCommentary:true}],[{text:'NO_REPLY'}],[{text:'error',isError:true}],[{text:'↪️ Model Fallback cleared: a/b',isFallbackNotice:true}]])assert.throws(()=>assistantText({payloads}),/assistant_notice/);
  assert.throws(()=>assistantText({payloads:[{text:'partial'}],meta:{aborted:true}}));
  assert.throws(()=>withFacts('', ['时间：20:00']));
  assert.equal(withFacts('自然说明\n内容：测试',['时间：20:00','内容：测试']),'自然说明\n内容：测试\n\n时间：20:00');
  assert.equal(visibleAssistantReply({text:'内部',isReasoning:true},{kind:'final'}),false);
+ assert.equal(visibleAssistantReply({text:'↪️ Model Fallback cleared: a/b (was c/d)',isFallbackNotice:true},{kind:'final'}),false);
  assert.equal(visibleAssistantReply({text:'工具输出'},{kind:'tool'}),false);
  assert.equal(visibleAssistantReply({text:'只是进度',isCommentary:true},{kind:'final'}),false);
  assert.equal(visibleAssistantReply({text:'可见进度',isCommentary:true},{kind:'block'}),true);
