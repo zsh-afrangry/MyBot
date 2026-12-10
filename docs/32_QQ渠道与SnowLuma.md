@@ -93,3 +93,10 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 ```
 
 离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 175/175 含 `workspace-image-ingress` 与 `progress-transitions`）、`kurumi-sim` 真实模型入站图片脚本处理、隔离 Gateway 闭环，以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放，以及语音条 `record` 发送与客户端试听均已验收通过。
+
+## 进行中：OpenClaw 模型回退系统提示直出 QQ 且滞后清除
+
+- 现象：2026-12-10 13:43 主模型 `cortex-high/gpt-6.1-sol` 正常回复且未发生 fallback，但 QQ 私聊收到 `↪️ Model Fallback cleared: cortex-high/gpt-6.1-sol (was deepseek/deepseek-flash)`。追溯日志，该状态残留自 2026-12-06 16:32 的一次超时回退，期间 12-07～12-09 多轮主模型带工具调用的回合均未清除 `fallbackNotice`，直到 12-10 首个无工具纯文本回合才触发清除并直发前端。
+- 影响：英文系统调试提示与已过时的内部模型名直接暴露到私聊，破坏人设且容易误导为当次触发了回退。
+- 待办：查明 12-07～12-09 带工具回合未清除 `fallbackNotice` 的具体条件；评估在 `kurumi-qq` 出站层拦截或转译 `isFallbackNotice` 系统消息并补离线测试。
+- 发现日期：2026-12-10。
