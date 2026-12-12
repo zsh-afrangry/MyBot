@@ -582,7 +582,7 @@ export async function system(ctx) {
         ...[['固定内核版本', data.release], ['主模型', data.model], ['网页搜索', data.integrations.searchProvider],
           ['提醒列表来源', data.integrations.listSource], ['QQ 私聊频道', toggle(data.integrations.qq)], ['P2 连续性', toggle(data.integrations.memory)],
           ['验收入口', toggle(data.integrations.testIngress)], ['Code Mode', toggle(data.integrations.codeMode)]].map(([label, val]) =>
-          div('', h('small', null, label), typeof val === 'string' || val == null ? mono(val) : val)))),
+          div('', h('small', null, label), typeof val === 'string' || val == null ? mono(val) : val))), link('模型与渠道', 'models', {arrow: true})),
       banner('配置生效', '仓库配置与运行文件各有用途。管理台的保存动作只改源文件，配置同步、重启和备份恢复由 Fusion 的运维入口执行。')));
 }
 
@@ -651,4 +651,341 @@ export async function git(ctx) {
     panel('工作树', '实时来自 git worktree list。detached 表示 HEAD 直接指向某个提交，不占分支名。' +
       (data.counts.missingWorktrees ? ' 有检出目录已不存在，可在终端运行 git worktree prune。' : ''), gitWorktreeTable(data)),
     panel('本地分支', '来自 refs/heads；检出位置为空表示该分支当前没有工作树。', gitBranchTable(data)));
+}
+
+const envStateMap = {
+  set: ['已配置', 'green'],
+  empty: ['空值', 'amber'],
+  missing: ['缺失', 'red'],
+  partial: ['部分配置', 'amber'],
+  none: ['无需密钥', 'neutral'],
+  unconfigured: ['未绑定 Key', 'neutral'],
+  unknown: ['未核对', 'amber'],
+};
+const envStateChip = state => chip(...(envStateMap[state] ?? envStateMap.unknown));
+const bindingCatLabel = {agent: 'Agent', background: '后台任务', voice: '语音/音频', translation: '论文翻译'};
+
+function fmtTokens(value) {
+  if (!Number.isFinite(value)) return '—';
+  if (value >= 1_000_000) return (value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1) + 'M';
+  if (value >= 1_000) return Math.round(value / 1_000) + 'K';
+  return String(value);
+}
+
+function keyJump(key, state) {
+  if (!key) return muted('无需密钥');
+  const tone = state === 'set' ? 'green' : state === 'missing' ? 'red' : state === 'empty' ? 'amber' : 'neutral';
+  return h('a', {href: '#' + routeOf('models/env', {focus: key}), class: 'key-pill ' + tone, title: '点击反查此环境变量'},
+    icon('key'), mono(key));
+}
+
+function providerJump(providerId) {
+  if (!providerId) return muted('—');
+  return h('a', {href: '#' + routeOf('models/providers', {focus: providerId}), class: 'mini-link', title: '查看渠道详情与反向引用'},
+    mono(providerId), icon('chevron'));
+}
+
+function chatChainCards(data) {
+  if (!data.chatChain.length) return empty('未配置主对话模型链');
+  return div('chain-grid', data.chatChain.map(item => div('chain-card' + (item.slot === 'primary' ? ' is-primary' : ''),
+    div('chain-head',
+      chip(item.label, item.slot === 'primary' ? 'rose' : 'blue'),
+      item.aligned === false ? chip('待同步', 'amber') : envStateChip(item.envState)),
+    h('h3', {class: 'chain-ref'}, mono(item.modelRef)),
+    item.providerName ? p(item.providerName, 'small muted') : null,
+    h('dl', {class: 'data-pairs chain-meta'},
+      h('dt', null, '渠道'), h('dd', null, providerJump(item.providerId)),
+      h('dt', null, '接口'), h('dd', null, mono(item.baseUrl ?? '未声明')),
+      h('dt', null, '协议'), h('dd', null, mono(item.api ?? '—')),
+      h('dt', null, '推理/思考'), h('dd', null,
+        item.thinking ? chip('thinking: ' + item.thinking, 'rose')
+          : item.reasoning === true ? chip('reasoning', 'blue')
+            : item.reasoning === false ? chip('非推理') : muted('—')),
+      h('dt', null, '上下文'), h('dd', null,
+        mono(fmtTokens(item.contextWindow) + (item.maxTokens ? ' / 输出 ' + fmtTokens(item.maxTokens) : ''))),
+      h('dt', null, '密钥'), h('dd', null, keyJump(item.envKey, item.envState))))));
+}
+
+function bindingsPanel(data) {
+  const container = div('');
+  const search = h('input', {type: 'search', placeholder: '筛选模块、模型或 Key…', 'aria-label': '筛选业务绑定'});
+  let category = 'all';
+  const catOptions = [['all', '全部'], ['agent', 'Agent'], ['background', '后台任务'], ['voice', '语音/音频'], ['translation', '论文翻译']];
+  const bar = div('filter-pills');
+  const show = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = data.bindings.filter(item => {
+      if (category !== 'all' && item.category !== category) return false;
+      if (!q) return true;
+      return [item.label, item.modelRef, item.providerId, item.baseUrl, item.detail, item.configPath, ...(item.envKeys ?? [])]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    container.replaceChildren(table(['业务模块', '状态', '绑定模型 / 路径', '渠道与协议', '关联 Key', '说明'], rows.map(item => [
+      div('row-title', h('strong', null, item.label), h('small', null, bindingCatLabel[item.category] ?? item.category)),
+      div('tag-wall',
+        item.enabled === true ? chip('启用', 'green') : item.enabled === false ? chip('未启用') : chip('只读'),
+        item.aligned === false ? chip('待同步', 'amber') : null),
+      div('row-title', mono(item.modelRef ?? '—'), h('small', null, item.configPath)),
+      div('row-title',
+        item.providerId && data.providers.some(pr => pr.id === item.providerId) ? providerJump(item.providerId) : mono(item.providerId ?? '—'),
+        h('small', null, (item.api ? item.api + ' · ' : '') + (item.baseUrl ?? '—'))),
+      item.envKeys?.length
+        ? div('tag-wall', item.envKeys.map(k => (item.category === 'translation' ? mono(k) : keyJump(k, item.envState))), envStateChip(item.envState))
+        : envStateChip(item.envState),
+      div('row-title', h('small', null, item.detail ?? item.enabledNote ?? '—')),
+    ]), '没有匹配的业务绑定'));
+  };
+  for (const [id, label] of catOptions) {
+    const btn = button(label, () => {
+      category = id;
+      for (const node of bar.children) node.classList.toggle('is-active', node.dataset.cat === id);
+      show();
+    }, {kind: 'small-button filter-pill' + (id === category ? ' is-active' : '')});
+    btn.dataset.cat = id;
+    bar.append(btn);
+  }
+  search.addEventListener('input', show);
+  show();
+  return panel('业务模块模型绑定', '除主对话链之外，各子代理、后台任务、语音与翻译模块当前绑定的模型及配置位置。',
+    stack(div('action-line', bar, search), container));
+}
+
+function providersView(data, focus) {
+  const container = div('agent-list');
+  const search = h('input', {type: 'search', placeholder: '搜索渠道 ID、URL、模型或引用功能…', 'aria-label': '搜索渠道'});
+  const show = () => {
+    const q = search.value.trim().toLowerCase();
+    const list = data.providers.filter(pr => !q || [
+      pr.id, pr.baseUrl, pr.api, pr.envKey,
+      ...pr.models.flatMap(m => [m.id, m.name]),
+      ...pr.usedBy.map(u => u.label),
+    ].filter(Boolean).join(' ').toLowerCase().includes(q));
+    if (!list.length) {
+      container.replaceChildren(empty('没有匹配的渠道 Provider'));
+      return;
+    }
+    container.replaceChildren(...list.map((pr, idx) => {
+      const focused = focus && pr.id === focus;
+      return h('details', {open: focused || (!focus && idx < 3), class: focused ? 'is-focused' : null},
+        h('summary', null,
+          div('',
+            div('inline', mono(pr.id),
+              pr.inChatChain ? chip('主对话链', 'rose') : chip('未入主链'),
+              pr.usedBy.length ? chip('被 ' + pr.usedBy.length + ' 处引用', 'blue') : chip('暂无功能引用', 'amber'),
+              envStateChip(pr.envState)),
+            h('small', null, (pr.baseUrl ?? '未声明地址') + (pr.api ? ' · ' + pr.api : ''))),
+          icon('down', 'detail-arrow')),
+        div('agent-policy provider-detail',
+          div('summary-grid provider-meta-grid',
+            div('', h('small', null, '接口地址'), mono(pr.baseUrl ?? '—')),
+            div('', h('small', null, '通信协议'), mono(pr.api ?? '—')),
+            div('', h('small', null, '绑定环境变量 Key'), keyJump(pr.envKey, pr.envState)),
+            div('', h('small', null, '配置声明'), div('tag-wall',
+              pr.sourceDeclared ? chip('仓库已声明', 'green') : chip('仓库未声明', 'amber'),
+              pr.runtimeDeclared ? chip('运行态已声明', 'green') : chip('运行态未声明', 'amber')))),
+          div('', h('h3', null, '反向引用（修改此渠道会影响的功能）'),
+            pr.usedBy.length
+              ? div('tag-wall', pr.usedBy.map(u => chip(u.label + (u.enabled === false ? ' · 未启用' : ''), u.enabled === false ? 'neutral' : 'rose')))
+              : p('当前没有任何对话槽位或后台模块引用此 Provider（例如仅保留凭据给 TTS 或备用）。', 'small muted')),
+          div('', h('h3', null, '已声明模型'),
+            table(['模型 ID', '展示名', '思考 / 推理', '输入模态', '上下文 / 输出'], pr.models.map(m => [
+              mono(m.id), m.name ?? '—',
+              div('tag-wall',
+                m.thinking ? chip('thinking: ' + m.thinking, 'rose') : null,
+                m.reasoning === true ? chip('reasoning', 'blue') : m.reasoning === false ? chip('非推理') : null,
+                m.supportedReasoningEfforts ? muted('支持: ' + m.supportedReasoningEfforts.join('/')) : null),
+              m.input.length ? m.input.join(', ') : '—',
+              mono(fmtTokens(m.contextWindow) + ' / ' + fmtTokens(m.maxTokens)),
+            ]), '该渠道未声明模型'))));
+    }));
+  };
+  search.addEventListener('input', show);
+  show();
+  return stack(
+    focus ? banner('已定位渠道：' + focus, '已展开该渠道的完整反向引用与模型列表。点击上方导航或清空筛选可查看全部渠道。') : null,
+    panel('渠道 Provider 清单（' + data.providers.length + '）',
+      '来自 config/runtime.config.json 的 models.providers，点击可展开查看模型与反向引用。', container, search));
+}
+
+function voiceAndPapersView(data) {
+  const v = data.voice;
+  const voiceSummary = panel('QQ 语音合成与音频配置', '来自 channels.kurumi-qq.voice 与 kurumi-media 配置。',
+    div('summary-grid',
+      ...[
+        ['默认音色', mono(v.defaultVoice ?? '未配置')],
+        ['运行态对齐', aligned(v.aligned)],
+        ['每日条数 / 字数上限', mono((v.dailyLimit ?? '—') + ' 条 / ' + (v.maxTextChars ?? '—') + ' 字')],
+        ['TTS 自动回退', chip('无自动回退 · 需显式指定', 'amber')],
+        ['B 站本地 ASR', mono(v.asrModelPath ?? '未配置')],
+        ['已禁用内置语音技能', v.disabledSkills.length ? div('tag-wall', v.disabledSkills.map(s => mono(s))) : muted('无')],
+      ].map(([label, content]) => div('', h('small', null, label), content))));
+
+  const ttsPanels = v.providers.length
+    ? div('dashboard-grid voice-grid', v.providers.map(vp => panel(
+      vp.name + ' TTS (' + vp.id + ')',
+      vp.endpoint ?? '',
+      stack(
+        div('tag-wall',
+          chip('输出 .' + vp.format, 'blue'),
+          vp.supportsRate ? chip('支持语速 rate', 'green') : chip('不支持语速', 'neutral'),
+          vp.envKey ? keyJump(vp.envKey, vp.envState) : chip('无需 API Key', 'green'),
+          vp.envKey ? envStateChip(vp.envState) : null),
+        table(['音色 ID', '名称', '风格标签', '默认'], vp.voices.map(item => [
+          mono(item.id), item.name, item.tag ?? '—', item.isDefault ? chip('默认音色', 'rose') : muted('—'),
+        ]))))))
+    : panel('TTS 引擎目录', '未能加载 chatbot/packages/voice-tts 注册表。', empty('未读取到 TTS 音色列表'));
+
+  const pData = data.papers;
+  const papersPanel = panel('论文 PDF 翻译渠道（profiles.json）',
+    '使用独立凭据文件 ' + (pData.credentialsFile ?? 'paper-credentials.json') + '，不参与主对话回退链。',
+    pData.available ? stack(
+      div('tag-wall',
+        chip('付费翻译：' + (pData.liveTranslationEnabled ? '已开启' : '未开启'), pData.liveTranslationEnabled ? 'green' : 'neutral'),
+        chip('默认厂商：' + (pData.defaultProvider ?? '—'), 'rose'),
+        chip(pData.credentialsFileExists ? '凭据文件存在' : '凭据文件缺失', pData.credentialsFileExists ? 'green' : 'amber')),
+      table(['厂商 / 渠道', '接口与协议', '默认模型与强度', '登记模型', '凭据键状态（仅键名）'], pData.providers.map(pr => [
+        div('row-title', h('strong', null, pr.provider), h('small', null, pr.channel)),
+        div('row-title', mono(pr.baseUrl ?? '—'), h('small', null, pr.protocol)),
+        div('row-title', mono(pr.defaultModel), h('small', null, '默认强度 ' + pr.defaultEffort)),
+        div('tag-wall', pr.models.map(m => mono(m.id + ' (' + m.efforts.join('/') + ')'))),
+        div('tag-wall', pr.credentialIds.map(c => div('inline', mono(c.id), envStateChip(c.state)))),
+      ]))) : empty('未读取到论文翻译配置文件'));
+
+  return stack(voiceSummary, ttsPanels, papersPanel);
+}
+
+function envAndProxyView(data, focus) {
+  const net = data.network;
+  const upperHttp = net.proxies.find(p => p.key === 'HTTP_PROXY')?.displayValue ?? null;
+  const lowerHttp = net.proxies.find(p => p.key === 'http_proxy')?.displayValue ?? null;
+  const proxyMismatch = upperHttp !== lowerHttp;
+
+  const netPanel = panel('网络代理与联网配置', '代理地址已自动剥离认证凭据段；仅展示主机与端口。',
+    stack(
+      proxyMismatch ? banner('大小写代理变量不一致', 'HTTP_PROXY 与 http_proxy 的解析地址不同，建议排查是否遗留旧值。', 'warning') : null,
+      div('summary-grid',
+        ...[
+          ['HTTP_PROXY', mono(upperHttp ?? '未配置')],
+          ['HTTPS_PROXY', mono(net.proxies.find(p => p.key === 'HTTPS_PROXY')?.displayValue ?? '未配置')],
+          ['NO_PROXY', mono(net.proxies.find(p => p.key === 'NO_PROXY')?.displayValue ?? '未配置')],
+          ['Gateway 监听', mono((net.gateway.bind ?? '—') + ':' + (net.gateway.port ?? '—') + ' (' + (net.gateway.authMode ?? '—') + ')')],
+          ['网页搜索 (web_search)', div('tag-wall', toggle(net.webSearch.enabled), mono(net.webSearch.provider ?? '—'),
+            net.webSearch.envKey ? envStateChip(net.webSearch.envState) : null)],
+          ['网页抓取 (web_fetch)', div('tag-wall', toggle(net.webFetch.enabled),
+            chip('代理 ' + (net.webFetch.useTrustedEnvProxy ? '开' : '关'), net.webFetch.useTrustedEnvProxy ? 'green' : 'neutral'))],
+          ['论文 PDF 获取模式', mono(net.papersPublicPdfFetchMode ?? '—')],
+          ['抓取字数上限', mono(net.webFetch.maxChars ? String(net.webFetch.maxChars) : '—')],
+        ].map(([label, val]) => div('', h('small', null, label), val)))));
+
+  const container = div('');
+  const search = h('input', {type: 'search', value: focus ?? '', placeholder: '搜索 Key 名或关联功能（如 记忆整理 / Fallback）…', 'aria-label': '搜索环境变量'});
+  let filter = 'all';
+  const filterOptions = [
+    ['all', '全部 (' + data.env.keys.length + ')'],
+    ['model', '模型与语音'],
+    ['business', '网关与业务'],
+    ['proxy', '网络代理'],
+    ['missing', '缺失 (' + data.summary.envMissingCount + ')'],
+    ['orphan', '未引用 (' + data.summary.envOrphanCount + ')'],
+  ];
+  const bar = div('filter-pills');
+  const show = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = data.env.keys.filter(item => {
+      if (filter === 'missing' && item.state !== 'missing') return false;
+      else if (filter === 'orphan' && !item.orphan) return false;
+      else if (!['all', 'missing', 'orphan'].includes(filter) && item.group !== filter) return false;
+      if (!q) return true;
+      return [item.key, item.groupLabel, item.displayValue, item.valueNote, ...item.usedBy.map(u => u.label)]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    if (!rows.length) {
+      container.replaceChildren(empty('没有匹配的环境变量 Key'));
+      return;
+    }
+    const tbl = table(['环境变量 Key', '分类', '配置状态', '脱敏值 / 说明', '关联功能（反向引用）'], rows.map(item => [
+      div('inline', icon(item.sensitive ? 'key' : 'link'), mono(item.key)),
+      chip(item.groupLabel),
+      div('tag-wall', envStateChip(item.state), item.orphan ? chip('未引用', 'amber') : null),
+      item.sensitive
+        ? muted(item.valueNote ?? '凭据已隐藏')
+        : div('row-title', mono(item.displayValue ?? '—'), item.hasAuth ? h('small', null, '含认证信息已脱敏') : null),
+      item.usedBy.length
+        ? div('tag-wall', item.usedBy.map(u => chip(u.label + (u.enabled === false ? ' · 未启用' : ''), u.enabled === false ? 'neutral' : 'blue')))
+        : muted('无配置引用（可核对是否遗留旧 Key）'),
+    ]));
+    if (focus) {
+      const idx = rows.findIndex(r => r.key === focus);
+      if (idx >= 0) tbl.querySelectorAll('tbody tr')[idx]?.classList.add('is-focused-row');
+    }
+    container.replaceChildren(tbl);
+  };
+  for (const [id, label] of filterOptions) {
+    const btn = button(label, () => {
+      filter = id;
+      for (const node of bar.children) node.classList.toggle('is-active', node.dataset.filter === id);
+      show();
+    }, {kind: 'small-button filter-pill' + (id === filter ? ' is-active' : '')});
+    btn.dataset.filter = id;
+    bar.append(btn);
+  }
+  search.addEventListener('input', show);
+  show();
+
+  const envPanel = panel('runtime-env.json 键值与反向引用矩阵',
+    data.env.available
+      ? '单点按渠道/账号存放密钥；点击筛选或搜索功能名可立即定位受影响的 Key。'
+      : '未能读取运行目录下的 runtime-env.json，仅列出配置引用的 Key 名称。',
+    stack(div('action-line', bar, search), container));
+
+  return stack(
+    banner('凭据脱敏保护', '所有 API Key、网关 Token、邮箱账号与授权码均在服务端屏蔽，浏览器仅接收键名、配置状态与反向引用关系。'),
+    netPanel,
+    envPanel);
+}
+
+export async function models(ctx) {
+  const data = await ctx.api('/models');
+  const current = ['overview', 'providers', 'voice', 'env'].includes(ctx.part) ? ctx.part : 'overview';
+  const focus = ctx.params.get('focus') ?? '';
+  const badges = div('tag-wall',
+    aligned(data.aligned),
+    data.summary.envMissingCount > 0 ? chip('缺失 ' + data.summary.envMissingCount + ' 项 Key', 'red') : chip('引用 Key 均已配置', 'green'),
+    data.summary.envOrphanCount > 0 ? chip(data.summary.envOrphanCount + ' 项未引用 Key', 'amber') : null);
+
+  const driftBanner = data.drift.length
+    ? banner('仓库与运行态存在 ' + data.drift.length + ' 项配置差异（待同步）',
+      data.drift.map(d => `${d.label}：仓库=${d.source ?? '无'} / 运行=${d.runtime ?? '无'}`).join('；'), 'warning')
+    : null;
+
+  const summaryBar = div('metrics',
+    metric('主对话模型链', '1 + ' + data.summary.fallbackCount, data.summary.primaryModel ?? '未配置主力', 'models', 'rose', 'models/overview'),
+    metric('渠道 Provider', data.summary.usedProviderCount + ' / ' + data.summary.providerCount, '已使用 / 总声明渠道', 'layers', 'lavender', 'models/providers'),
+    metric('语音合成默认', data.voice.defaultVoice ? data.voice.defaultVoice.split('/')[0] : '未配置',
+      (data.voice.defaultVoice ?? '未配置') + ' · ' + data.voice.providers.length + ' 个引擎', 'soul', 'ochre', 'models/voice'),
+    metric('运行环境 Key', String(data.summary.envTotal),
+      '缺失 ' + data.summary.envMissingCount + ' · 未引用 ' + data.summary.envOrphanCount, 'key', 'mint', 'models/env'));
+
+  let body;
+  if (current === 'providers') body = providersView(data, focus);
+  else if (current === 'voice') body = voiceAndPapersView(data);
+  else if (current === 'env') body = envAndProxyView(data, focus);
+  else body = stack(
+    panel('主对话模型链（1 主力 + ' + data.summary.fallbackCount + ' Fallback）',
+      '点击任意渠道名或 Key 标签可跳转反查全部受影响模块。', chatChainCards(data)),
+    bindingsPanel(data));
+
+  return stack(
+    heading('运维 / 模型与凭据', '模型与渠道',
+      '总览主力/Fallback 模型链、各业务模块绑定、语音合成引擎、渠道 Provider 与 runtime-env 密钥/代理反查（纯只读）。', badges),
+    driftBanner,
+    summaryBar,
+    tabs([
+      ['overview', '模型链与业务绑定'],
+      ['providers', '渠道反查 (' + data.summary.providerCount + ')'],
+      ['voice', '语音与论文翻译'],
+      ['env', '密钥与代理 (' + data.env.keys.length + ')'],
+    ], current, key => 'models/' + key),
+    body,
+    div('page-note', icon('clock'), '读取时间 ', time(data.generatedAt, true), ' · 终端核对：node scripts/fusion/model-map.mjs'));
 }

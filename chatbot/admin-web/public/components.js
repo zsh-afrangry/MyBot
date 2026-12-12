@@ -29,6 +29,7 @@ const icons = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/>',
   command: '<path d="M4 6h16v12H4zm3 4 2 2-2 2m5 0h4"/>',
   git: '<circle cx="6" cy="5" r="2.3"/><circle cx="6" cy="19" r="2.3"/><circle cx="18" cy="9" r="2.3"/><path d="M6 7.3v9.4M18 11.3c0 3.3-2.6 5.4-6 5.4H8.3"/>',
+  models: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
   dots: '<path d="M5 12h.01m7 0h.01m7 0h.01" stroke-width="3"/>',
 };
 
