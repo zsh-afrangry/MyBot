@@ -34,5 +34,5 @@ ffmpeg -i input.mp4 -i palette.png -lavfi "fps=12,scale=480:-1:flags=lanczos[x];
 
 - 长 PDF 文字阅读与 OCR 用 `kurumi_pdf`；论文翻译、受管 PDF 管理和投递用 `kurumi_document`、`kurumi_translate`、`kurumi_document_send`。
 - 结构化办公文件读取用 `office_read`。文件不可读时先转换为支持的格式。
-- 工作区产出的图片、动图或通用文件用 `kurumi_qq_send` 发回主人 QQ：`auto` 自动选择图片或文件，`image` 仅接受 PNG/JPEG/GIF/WEBP 且每张不超过 8 MiB，`file` 单次发送一个普通文件。
+- 工作区产出的图片、动图或通用文件用 `kurumi_qq_send` 发回主人 QQ（参数：`path` 或 `paths` 二选一传 1–8 个绝对路径，`mode` 为 `auto`/`image`/`file`，可选 `text`，单文件 `file` 模式可选 `fileName`）：`auto` 自动选择图片或文件，`image` 仅接受 PNG/JPEG/GIF/WEBP 且每张不超过 8 MiB，`file` 单次发送一个普通文件。
 - 只能发送本机允许路径内的普通文件；禁止尝试发送红线目录、凭据文件或密钥。
