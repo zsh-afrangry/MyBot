@@ -6,7 +6,9 @@ import path from 'node:path';
 import {setup} from './fixtures.mjs';
 import {E7Error, RESULT_BYTES, GVG_HOMEWORK_PAGE_SIZE, GVG_HOMEWORK_MAX_PAGES} from '../../plugins/kurumi-e7/policy.js';
 import {endpoint} from '../../plugins/kurumi-e7/client.js';
-import {E7Store} from '../../plugins/kurumi-e7/store.js';
+import {E7Store, digest} from '../../plugins/kurumi-e7/store.js';
+import {artifactProjection, dataCount, validateData} from '../../plugins/kurumi-e7/query.js';
+import {contentCursor} from '../../plugins/kurumi-e7/reference.js';
 import {E7Service} from '../../plugins/kurumi-e7/service.js';
 
 test('name normalization, alias ambiguity, typed filtering and cursor binding use the complete local index', async t => {
@@ -15,6 +17,8 @@ test('name normalization, alias ambiguity, typed filtering and cursor binding us
   assert.equal((await search({query: ' 測 試 甲 '})).data.items[0].heroCode, 'test-hero-1');
   assert.equal((await search({query: 'ＴＥＳＴ－ＨＥＲＯ－１'})).data.items[0].name, '测试甲');
   const aliases = await search({query: '公共别名'}); assert.equal(aliases.data.needsSelection, true); assert.equal(aliases.data.total, 2);
+  const artifactAlias = await service.query({action: 'search', kind: 'artifact', query: '测试刀'});
+  assert.equal(artifactAlias.data.items[0].artifactId, '5');
   const first = await search({filters: {attribute: 'fire'}, limit: 5}); assert.equal(first.data.total, 12);
   const second = await search({filters: {attribute: 'fire'}, limit: 3, cursor: first.data.nextCursor}); assert.equal(second.data.items[0].heroCode, 'test-hero-6');
   await assert.rejects(search({query: '测试', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
@@ -38,20 +42,84 @@ test('seven hero views share one detail and preserve numeric basis, skill condit
   assert.equal(calls.filter(c => c.kind === 'hero').length, 1); assert(!JSON.stringify(skills.data).includes('/static/'));
 });
 
-test('artifacts use filled effect text, dictionaries remain separate and codes/news retain source limitations', async t => {
-  const {service} = setup(t);
+test('v2 artifacts, flat item dictionary, wiki updates and game announcements keep projections', async t => {
+  const {service, data} = setup(t);
   const art = await service.query({action: 'artifact', artifactId: '5'});
   assert.equal(art.data.effect, '攻击提升10(20)%。\n第二行'); assert(!JSON.stringify(art).includes('{per('));
   assert.equal(art.data.effectBasis.level, null); assert.equal(art.data.effectBasis.limitBreak, null);
+  assert.deepEqual(artifactProjection({...data.artifacts[0], skillDisplayDesc: '', skill_min_ps_refer: null, skill_max_ps_refer: null}, 'effect').parameterRanges, []);
+  const v2Stats = artifactProjection(data.artifacts[0], 'stats'); assert.deepEqual(v2Stats.baseStats, {atk: 21, hp: 32, def: 7});
+  assert.equal(artifactProjection(data.artifacts[0], 'overview').nameEn, 'Test Artifact');
+  const legacy = {...data.artifacts[0], skillDisplayDesc: undefined, statAtt: undefined, statMaxHp: undefined,
+    statDef: undefined, nameEn: undefined, skill_display_desc: 'legacy effect', stat_att: 1, stat_max_hp: 2, stat_def: 3, name_en: 'Legacy'};
+  assert.deepEqual(artifactProjection(legacy, 'stats').baseStats, {atk: 1, hp: 2, def: 3});
+  assert.equal(artifactProjection(legacy, 'overview').nameEn, 'Legacy'); assert.equal(artifactProjection(legacy, 'effect').effect, 'legacy effect');
   assert.equal((await service.query({action: 'dictionary', kind: 'effect', entryId: '101'})).data.items[0].description, '攻击增加');
   const item = await service.query({action: 'dictionary', kind: 'item', query: '測試金幣'}); assert.equal(item.data.items[0].defaultPrice, '1.0000');
-  const codes = await service.query({action: 'codes', server: '国际服'}); assert.equal(codes.data.timezone, null); assert.equal(codes.data.redemptionVerified, false);
-  assert.equal((await service.query({action: 'codes', server: '国服'})).data.items.length, 0);
   const wiki = await service.query({action: 'news', kind: 'wiki_update'}); assert.match(wiki.data.coverage, /网站更新/);
+  assert.equal(wiki.data.items[0].updatedAt, '2026-10-01 00:00:00');
   const news = await service.query({action: 'news', kind: 'game', limit: 3}); assert.equal(news.data.items[0].bodyExtracted, false);
+  assert.equal(news.data.items[0].updatedAt, '2026-10-28 06:00:00');
   assert.equal(news.data.items[0].url, 'https://assets2.e7.wiki/announcement/event/test-0.pdf');
   const next = await service.query({action: 'news', kind: 'game', limit: 10, cursor: news.data.nextCursor}); assert.equal(next.data.items.length, 7);
   const page2 = await service.query({action: 'news', kind: 'game', cursor: next.data.nextCursor}); assert.equal(page2.data.items.length, 2); assert.equal(page2.data.nextCursor, null);
+});
+
+test('retired codes and guide queries fail after validation without cache or network IO', async t => {
+  const {service, calls, root} = setup(t);
+  await assert.rejects(service.query({action: 'codes', server: '国际服'}), e => e.code === 'upstream_retired');
+  await assert.rejects(service.query({action: 'content', kind: 'guide', mode: 'search', query: '测试'}), e => e.code === 'upstream_retired');
+  assert.equal(calls.length, 0); assert.deepEqual(fs.readdirSync(root), []);
+  await assert.rejects(service.query({action: 'codes', server: 'bad'}), e => e.code === 'invalid_query');
+});
+
+test('flat items and legacy grouped cache snapshots both pass validation and projection', async t => {
+  const {service, root, calls, now} = setup(t);
+  assert.equal(validateData('items', [{id: 1, name: '测试物品'}]).length, 1);
+  const grouped = {currency: [{id: 9, itemKey: 'legacy-token', name: '旧缓存道具', category: 'currency', isActive: 1}]};
+  assert.equal(validateData('items', grouped), grouped); assert.equal(dataCount('items', grouped), 1);
+  const key = JSON.stringify(['items', {}]);
+  new E7Store(root).write(key, {data: grouped, hash: digest(grouped), fetchedAt: now.value, checkedAt: now.value, url: 'legacy-cache'});
+  const result = await service.query({action: 'dictionary', kind: 'item', entryId: '9'});
+  assert.equal(result.data.items[0].entryId, '9'); assert.equal(result.data.items[0].name, '旧缓存道具');
+  assert.equal(calls.length, 0);
+});
+
+test('artifact catalog pages merge sequentially, reject changed totals and duplicates, and keep the last cache', async t => {
+  const {service, data, calls, now} = setup(t, {read: async (kind, params, opts, source) => {
+    if (kind !== 'artifacts') return {status: 200, data: source[kind]};
+    const page = params.page ?? 1, total = source.artifacts.length;
+    let list = source.artifacts.slice((page - 1) * 100, page * 100);
+    if (mode === 'duplicate' && page === 2) list = [{...list[0], id: source.artifacts[99].id}, ...list.slice(1)];
+    const reportedTotal = mode === 'changed-total' && page === 2 ? total - 1 : total;
+    return {status: 200, url: endpoint('artifacts', {page}).url, data: {list, pagination: {page, size: 100, total: reportedTotal}}};
+  }});
+  let mode = 'ok';
+  data.artifacts = Array.from({length: 205}, (_, index) => ({...data.artifacts[0], id: index + 1, artifactId: index + 1, code: `test-artifact-${index + 1}`}));
+  const first = await service.resource('artifacts');
+  assert.equal(first.data.length, 205); assert.deepEqual(calls.map(c => c.params.page), [1, 2, 3]);
+  assert(calls.every(c => !c.opts.validators));
+  const cached = first.hash; now.value += 25 * 3600000; mode = 'changed-total';
+  const changed = await service.resource('artifacts', {}, {force: true});
+  assert.equal(changed.stale, true); assert.equal(changed.warning, 'invalid_response'); assert.equal(changed.hash, cached);
+  mode = 'duplicate';
+  const duplicate = await service.resource('artifacts', {}, {force: true});
+  assert.equal(duplicate.stale, true); assert.equal(duplicate.warning, 'invalid_response'); assert.equal(duplicate.hash, cached);
+  assert.equal(dataCount('artifacts', duplicate.data), 205);
+});
+
+test('stopping during artifact pagination aborts the next page and writes no partial snapshot', async t => {
+  const {service, calls, root} = setup(t, {read: async (kind, params, opts, source) => {
+    if (kind !== 'artifacts') return {status: 200, data: source[kind]};
+    if (params.page === 1) return {status: 200, data: {list: Array.from({length: 100}, (_, index) => ({...source.artifacts[0], id: index + 1})),
+      pagination: {page: 1, size: 100, total: 101}}};
+    return new Promise((resolve, reject) => opts.signal.addEventListener('abort', () => reject(new E7Error('cancelled')), {once: true}));
+  }});
+  const pending = service.resource('artifacts');
+  await new Promise(resolve => setImmediate(resolve));
+  const stopped = service.stop();
+  await assert.rejects(pending, e => e.code === 'cancelled'); await stopped;
+  assert.deepEqual(calls.map(c => c.params.page), [1, 2]); assert.deepEqual(fs.readdirSync(root), []);
 });
 
 test('unsupported actions, mixed parameters and URL/path inputs fail before any cache/network activity', async t => {
@@ -122,7 +190,7 @@ test('equipped builds preserve percentage points, nulls and sources; filters and
   assert.equal(sample.statBasis.equipmentIncluded, true); assert.equal(sample.statBasis.percentUnit, 'percentage_points');
   assert.equal(sample.statBasis.level, null); assert.equal(sample.author, '合成作者'); assert.equal(sample.updatedAt, '2026-10-28 01:00:00');
   assert.equal(first.data.total, 12); assert(first.missingFields.includes('items.stats'));
-  assert(first.sources.some(s => s.url.endsWith('/getSchemeByHeroCode'))); assert(!JSON.stringify(first).includes('artifact_icon'));
+  assert(first.sources.some(s => s.url.endsWith('/hero-schemes/by-hero?heroCode=test-hero-1'))); assert(!JSON.stringify(first).includes('artifact_icon'));
   const next = await query({cursor: first.data.nextCursor, limit: 10}); assert.equal(next.data.items[0].id, '4');
   const matched = await query({filters: {sets: ['開戰', '穿透'], minStats: {spd: 220, chd: 250, eff: 0}}});
   assert.equal(matched.data.total, 6); assert(matched.data.items.every(r => r.stats.spd >= 220));
@@ -138,7 +206,7 @@ test('equipped builds preserve percentage points, nulls and sources; filters and
 test('reviews keep category, attribution and cleaned prose; no reviews is a successful empty result', async t => {
   const {service, data, now, calls} = setup(t);
   const query = extra => service.query({action: 'reviews', heroCode: 'test-hero-1', ...extra});
-  const all = await query({limit: 2}); assert.equal(all.data.total, 4); assert.deepEqual(all.data.availableCategories, ['RTA', 'PVP', 'PVE', '综合']);
+  const all = await query({limit: 2}); assert.equal(all.data.total, 6); assert.deepEqual(all.data.availableCategories, ['RTA', 'PVP', 'PVE', 'GVG', '总评', '综合']);
   assert.equal(all.data.items[0].content, '合成测评正文'); assert.equal(all.data.items[0].author, '合成作者');
   const pve = await query({category: 'PVE'}); assert.equal(pve.data.items[0].category, 'PVE'); assert.equal(pve.data.total, 1);
   await assert.rejects(query({category: 'PVE', cursor: all.data.nextCursor}), e => e.code === 'cursor_expired');
@@ -180,7 +248,7 @@ test('community prose is bounded without damaging pagination and record identity
   data.reviews.forEach(row => {row.content = '合成长文\n'.repeat(10000);});
   const r = await service.query({action: 'reviews', heroCode: 'test-hero-1', limit: 3});
   assert.equal(r.truncated, true); assert(Buffer.byteLength(JSON.stringify(r)) < RESULT_BYTES - 2048);
-  assert(r.data.nextCursor); assert.equal(r.data.items[2].id, '3'); assert.equal(r.data.total, 4);
+  assert(r.data.nextCursor); assert.equal(r.data.items[2].id, '3'); assert.equal(r.data.total, 6);
 });
 
 test('rankings preserve unknown object types and paginate every assignment beyond the result array cap', async t => {
@@ -216,59 +284,58 @@ test('invalid ranking tier references never replace a valid snapshot', async t =
   assert.equal(stale.sources[0].warning, 'invalid_response');
 });
 
-test('articles search before get, clean prose, preserve image gaps and persist kind-specific locators', async t => {
+test('FAQ search before get, clean prose, preserve image gaps and persist locators; guides are retired', async t => {
   const {service, root, calls, now, data} = setup(t);
-  await assert.rejects(service.query({action: 'content', kind: 'guide', mode: 'get', contentId: '1'}), e => e.code === 'content_search_required');
+  await assert.rejects(service.query({action: 'content', kind: 'guide', mode: 'get', contentId: '1'}), e => e.code === 'upstream_retired');
   assert.equal(calls.length, 0);
-  data.guides.list[0].summary = '合成摘要'.repeat(200);
-  const list = await service.query({action: 'content', kind: 'guide'});
+  data.faq.list[0].answer = '合成摘要'.repeat(200);
+  const list = await service.query({action: 'content', kind: 'faq'});
   assert.equal(list.data.total, 12); assert.equal(list.data.items.length, 5);
   assert(!('content' in list.data.items[0])); assert.equal(list.data.items[0].summaryTruncated, true);
-  const guide = await service.query({action: 'content', kind: 'guide', mode: 'get', contentId: '1'});
-  assert.equal(guide.data.content, '第一段 A&B\n第二段。'); assert.equal(guide.data.author, '合成署名');
-  assert.equal(guide.data.updatedAt, '2026-10-28 04:00:00'); assert.equal(guide.data.imageDependency, true);
-  assert.equal(guide.data.detailUrl, null); assert(guide.missingFields.includes('images')); assert(guide.missingFields.includes('detailUrl'));
-  assert.equal(guide.data.sourcePage, 'https://e7.wiki/guides'); assert(!JSON.stringify(guide).includes('HIDDEN-'));
-  await assert.rejects(service.query({action: 'content', kind: 'faq', mode: 'get', contentId: '1'}), e => e.code === 'content_search_required');
-  await service.query({action: 'content', kind: 'faq', query: 'FAQ0'});
   const faq = await service.query({action: 'content', kind: 'faq', mode: 'get', contentId: '1'});
-  assert.equal(faq.data.answer, '合成答案0'); assert.equal(faq.data.kind, 'faq');
+  assert.equal(faq.data.answer, '合成摘要'.repeat(200)); assert.equal(faq.data.kind, 'faq');
+  assert.equal(faq.data.updatedAt, '2026-10-28 05:00:00'); assert.equal(faq.data.imageDependency, false);
+  assert.equal(faq.data.detailUrl, null); assert(faq.missingFields.includes('detailUrl'));
   const restarted = new E7Service({cacheRoot: root, refreshEnabled: false}, {clock: () => now.value,
     client: {read() {throw new Error('fresh public cache should survive restart');}}});
   t.after(() => restarted.stop());
-  assert.equal((await restarted.query({action: 'content', kind: 'guide', mode: 'get', contentId: '1'})).data.content, guide.data.content);
+  assert.equal((await restarted.query({action: 'content', kind: 'faq', mode: 'get', contentId: '1'})).data.answer, faq.data.answer);
 });
 
-test('article cursors traverse within and between real source pages without duplicates and bind kind/query/snapshot', async t => {
+test('FAQ cursors traverse source pages without duplicates and bind kind/query/snapshot', async t => {
   const {service, data, now} = setup(t);
-  const first = await service.query({action: 'content', kind: 'guide', limit: 3});
+  const first = await service.query({action: 'content', kind: 'faq', limit: 3});
   const ids = first.data.items.map(r => r.contentId); let cursor = first.data.nextCursor;
   while (cursor) {
-    const next = await service.query({kind: 'guide', action: 'content', cursor, limit: 3});
+    const next = await service.query({kind: 'faq', action: 'content', cursor, limit: 3});
     ids.push(...next.data.items.map(r => r.contentId)); cursor = next.data.nextCursor;
   }
   assert.deepEqual(ids, Array.from({length: 12}, (_, n) => String(n + 1)));
-  await assert.rejects(service.query({action: 'content', kind: 'faq', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
-  await assert.rejects(service.query({action: 'content', kind: 'guide', query: '合成', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
+  const replay = await service.query({action: 'content', kind: 'faq', cursor: first.data.nextCursor});
+  assert.equal(replay.data.items[0].contentId, '4');
+  assert.throws(() => contentCursor({action: 'content', kind: 'guide', mode: 'search', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
+  await assert.rejects(service.query({action: 'content', kind: 'faq', query: '合成', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
   const bad = JSON.parse(Buffer.from(first.data.nextCursor, 'base64url')); bad.o = 99;
-  await assert.rejects(service.query({action: 'content', kind: 'guide', cursor: Buffer.from(JSON.stringify(bad)).toString('base64url')}), e => e.code === 'invalid_cursor');
-  now.value += 25 * 3600000; data.guides.list[0].title += '改版';
-  await assert.rejects(service.query({action: 'content', kind: 'guide', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
-  const absent = await service.query({action: 'content', kind: 'guide', query: '不存在的测试词'});
+  await assert.rejects(service.query({action: 'content', kind: 'faq', cursor: Buffer.from(JSON.stringify(bad)).toString('base64url')}), e => e.code === 'invalid_cursor');
+  now.value += 25 * 3600000; data.faq.list[0].question += '改版';
+  await assert.rejects(service.query({action: 'content', kind: 'faq', cursor: first.data.nextCursor}), e => e.code === 'cursor_expired');
+  const absent = await service.query({action: 'content', kind: 'faq', query: '不存在的测试词'});
   assert.equal(absent.status, 'ok'); assert.equal(absent.data.total, 0); assert.equal(absent.data.nextCursor, null);
 });
 
-test('moved articles require a new search and malformed pagination cannot overwrite the last valid page', async t => {
+test('malformed FAQ pagination cannot overwrite the last valid page and body reads use current locators', async t => {
   const {service, now, data} = setup(t);
-  const args = {action: 'content', kind: 'guide'};
+  const args = {action: 'content', kind: 'faq'};
   const original = await service.query(args);
-  now.value += 25 * 3600000; data.guides.pagination.size = 11;
+  now.value += 25 * 3600000; data.faq.pagination.size = 11;
   const stale = await service.query(args); assert.equal(stale.stale, true);
   assert.deepEqual(stale.data, original.data); assert.equal(stale.sources[0].warning, 'invalid_response');
-  data.guides.pagination.size = 10; data.guides.list.reverse();
-  await assert.rejects(service.query({action: 'content', kind: 'guide', mode: 'get', contentId: '1'}), e => e.code === 'content_locator_expired');
-  const faq = await service.query({action: 'content', kind: 'faq'}); assert(faq.data.items.length);
-  now.value += 25 * 3600000; data.faq.list[0].answer = null;
+  data.faq.pagination.size = 10; data.faq.list.reverse(); data.faq.list.at(-1).answer = null;
+  await assert.rejects(service.query({action: 'content', kind: 'faq', mode: 'get', contentId: '1'}), e => e.code === 'content_locator_expired');
+  const faq = await service.query({action: 'content', kind: 'faq', limit: 10}); assert(faq.data.nextCursor);
+  const page2 = await service.query({action: 'content', kind: 'faq', limit: 10, cursor: faq.data.nextCursor});
+  assert.deepEqual(page2.data.items.map(row => row.contentId), ['2', '1']);
+  now.value += 25 * 3600000;
   assert((await service.query({action: 'content', kind: 'faq', mode: 'get', contentId: '1'})).missingFields.includes('answer'));
 });
 
@@ -357,7 +424,9 @@ test('GVG overlaps two follow-up pages and keeps page order when the second resp
   assert.deepEqual(requested, [1, 2, 3, 4]);
   assert.deepEqual(returned, [1, 3, 2, 4]);
   assert.equal(result.data.coverage.fetched, total);
-  assert.equal(endpoint('gvgHomework', {page: GVG_HOMEWORK_MAX_PAGES}).body.size, GVG_HOMEWORK_PAGE_SIZE);
+  const lastPage = endpoint('gvgHomework', {page: GVG_HOMEWORK_MAX_PAGES});
+  assert.equal(lastPage.url, `https://admin.e7.wiki/api/v2/public/gvg/homework?page=${GVG_HOMEWORK_MAX_PAGES}&pageSize=${GVG_HOMEWORK_PAGE_SIZE}`);
+  assert.equal(lastPage.method, 'GET'); assert.equal(lastPage.body, undefined);
   assert.throws(() => endpoint('gvgHomework', {page: GVG_HOMEWORK_MAX_PAGES + 1}), e => e.code === 'invalid_query');
   assert.match(result.data.coverage.note, new RegExp(`固定每页${GVG_HOMEWORK_PAGE_SIZE}条、最多${GVG_HOMEWORK_PAGE_SIZE * GVG_HOMEWORK_MAX_PAGES}条`));
   for (let i = 0; i < 10; i++) result = await service.query({action: 'gvg', limit: 10, cursor: result.data.nextCursor});

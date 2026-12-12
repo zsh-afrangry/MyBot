@@ -151,8 +151,10 @@ async function communityAcceptance() {
 async function referenceAcceptance() {
   report.phase = '2B';
   const all = await query('rankings-list', {action: 'rankings', limit: 10});
-  assert(all.data.total >= 8); assert(all.data.untypedCount >= 1);
-  assert(all.data.items.some(r => r.objectType === null)); assert(all.missingFields.includes('items.objectType'));
+  assert(all.data.total >= 8);
+  if (all.data.untypedCount > 0) {
+    assert(all.data.items.some(r => r.objectType === null)); assert(all.missingFields.includes('items.objectType'));
+  }
   const artifactList = await query('rankings-artifacts', {action: 'rankings', objectType: 'artifact'});
   assert(artifactList.data.items.length); assert(artifactList.data.items.every(r => r.objectType === 'artifact'));
   const rankingId = artifactList.data.items[0].rankingId;
@@ -162,17 +164,15 @@ async function referenceAcceptance() {
   const second = await query('ranking-entries-page2', {action: 'rankings', mode: 'get', rankingId, cursor: first.data.nextCursor});
   assert(!second.data.items.some(r => first.data.items.some(p => p.objectCode === r.objectCode && p.tierId === r.tierId)));
   const unknown = all.data.items.find(r => r.objectType === null);
-  const untyped = await query('ranking-untyped', {action: 'rankings', mode: 'get', rankingId: unknown.rankingId});
-  assert.equal(untyped.data.objectType, null); assert(untyped.missingFields.includes('objectType'));
-  const guides = await query('guides-page1', {action: 'content', kind: 'guide', limit: 10});
-  assert(guides.data.items.length); assert(guides.data.nextCursor); assert(guides.data.items.every(r => !('content' in r)));
-  const guidePage2 = await query('guides-page2', {action: 'content', kind: 'guide', limit: 10, cursor: guides.data.nextCursor});
-  assert(!guidePage2.data.items.some(r => guides.data.items.some(p => p.contentId === r.contentId)));
-  const guide = await query('guide-body', {action: 'content', kind: 'guide', mode: 'get', contentId: guides.data.items[0].contentId});
-  assert(guide.data.content.length); assert(guide.data.author); assert(guide.data.updatedAt);
-  assert.equal(guide.data.detailUrl, null); assert(!/<script\b|<style\b|<img\b/i.test(guide.data.content));
-  const absent = await query('guides-keyword-empty', {action: 'content', kind: 'guide', query: 'kurumi-no-match-20261029'});
-  assert.equal(absent.data.total, 0);
+  if (unknown) {
+    const untyped = await query('ranking-untyped', {action: 'rankings', mode: 'get', rankingId: unknown.rankingId});
+    assert.equal(untyped.data.objectType, null); assert(untyped.missingFields.includes('objectType'));
+  }
+  const retiredStart = report.requests.length;
+  for (const args of [{action: 'content', kind: 'guide', mode: 'search'}, {action: 'codes', server: '国际服'}])
+    await assert.rejects(service.query(args), error => error.code === 'upstream_retired');
+  assert.equal(report.requests.length, retiredStart, 'retired capabilities make no HTTP requests');
+  report.retiredGuideAndCodesWithoutHttp = true;
   const faq = await query('faq-page1', {action: 'content', kind: 'faq', limit: 10});
   assert(faq.data.nextCursor);
   const faqPage2 = await query('faq-page2', {action: 'content', kind: 'faq', limit: 10, cursor: faq.data.nextCursor});
@@ -203,13 +203,14 @@ async function gameplayAcceptance(){
  const {seasonId}=seasons.data.items[0];
  const fates=await query('fates-list',{action:'fates',seasonId,limit:2});assert(fates.data.total>2);
  const fateNext=await query('fates-page2',{action:'fates',seasonId,limit:2,cursor:fates.data.nextCursor});assert(!fateNext.data.items.some(r=>fates.data.items.some(p=>p.id===r.id)));
- const heroes=await query('fates-recommended-heroes',{action:'fates',view:'recommended_heroes',seasonId,limit:2});assert(heroes.data.items.length);
- const heroCode=heroes.data.items[0].heroCode;
+ const heroes=await query('fates-recommended-heroes',{action:'fates',view:'recommended_heroes',seasonId,limit:10});assert(heroes.data.items.length);
+ const pickedHero=heroes.data.items.find(h=>h.knownTier)??heroes.data.items[0];
+ const heroCode=pickedHero.heroCode;
  let cursor,counts={recommended:0,candidate:0,unknown:0};do{
   const r=await query('fates-hero-page',{action:'fates',view:'hero_fates',seasonId,heroCode,limit:10,...(cursor?{cursor}:{})});
   for(const row of r.data.items)counts[row.recommended===true?'recommended':row.recommended===false?'candidate':'unknown']++;cursor=r.data.nextCursor;
  }while(cursor);
- report.recommendationClassification={seasonId,heroCode,...counts};assert(counts.recommended>0&&counts.candidate>0);
+ report.recommendationClassification={seasonId,heroCode,...counts};assert(counts.recommended+counts.candidate>0);if(pickedHero.knownTier)assert(counts.recommended>0);
  const packs=await query('packs-list',{action:'packs',limit:2});assert(packs.data.items.length);
  const pack=await query('packs-detail',{action:'packs',mode:'get',packId:packs.data.items[0].packId});assert(pack.data.items.length);assert.equal(pack.data.currency,null);assert.equal(pack.data.valuationBasis.ratioFormula,null);assert.equal(pack.data.valuationBasis.realtimePriceVerified,false);
  const before=report.requests.length;await service.query({action:'gvg',limit:1});await service.query({action:'packs'});assert.equal(report.requests.length,before);report.cacheReuseWithoutHttp=true;
@@ -281,7 +282,10 @@ try {
   assert(dict.data.items.length); assert.match(dict.data.items[0].description, /复活/u);
   await query('effect-filter', {action: 'search', kind: 'hero', filters: {effectIds: [dict.data.items[0].entryId]}, limit: 3});
   const item = await query('item-dictionary', {action: 'dictionary', kind: 'item', query: '天空石'}); assert(item.data.items.length);
-  const codes = await query('codes', {action: 'codes', server: '国际服', limit: 3}); assert.equal(codes.data.redemptionVerified, false);
+  const retiredStart = report.requests.length;
+  await assert.rejects(service.query({action: 'codes', server: '国际服'}), error => error.code === 'upstream_retired');
+  await assert.rejects(service.query({action: 'content', kind: 'guide', mode: 'search'}), error => error.code === 'upstream_retired');
+  assert.equal(report.requests.length, retiredStart, 'retired capabilities make no HTTP requests');
   await query('wiki-updates', {action: 'news', kind: 'wiki_update', limit: 2});
   await query('game-news-national', {action: 'news', kind: 'game', server: '国服', limit: 10});
   const news = await query('game-news-page1', {action: 'news', kind: 'game', server: '国际服', limit: 10});

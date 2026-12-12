@@ -9,7 +9,7 @@ export {text} from './text.js';
 
 export const ATTRIBUTES = ['fire', 'ice', 'wind', 'light', 'dark'];
 export const ROLES = ['warrior', 'knight', 'assassin', 'ranger', 'mage', 'manauser'];
-export const REVIEW_CATEGORIES = ['RTA', 'PVP', 'PVE', '综合'];
+export const REVIEW_CATEGORIES = ['RTA', 'PVP', 'PVE', 'GVG', '总评', '综合'];
 export const BUILD_STATS = Object.freeze({hp: 'health', atk: 'att', def: 'def', spd: 'speed', chc: 'cri', chd: 'cri_dmg', eff: 'acc', efr: 'res'});
 export const BUILD_FILTER_FIELDS = {
   sets: {type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: {type: 'string', minLength: 1, maxLength: 20}, description: '站点套装名，同时包含'},
@@ -89,7 +89,7 @@ export function validateQuery(raw) {
   return a;
 }
 
-const listOf = (value, kind) => kind === 'items' ? Object.values(value).flat() : ['gameNews', 'guides', 'faq'].includes(kind) ? value.list : value;
+const listOf = (value, kind) => kind === 'items' ? (Array.isArray(value) ? value : Object.values(value).flat()) : ['gameNews', 'guides', 'faq'].includes(kind) ? value.list : value;
 export function validateData(kind, data, params = {}) {
   const invalid = () => fail('invalid_response');
   if (kind === 'announcementPdf') return validateAnnouncementText(data);
@@ -102,7 +102,7 @@ export function validateData(kind, data, params = {}) {
     if (['hp', 'atk', 'def', 'spd'].some(k => !Number.isFinite(data.stats[k]))) invalid();
     return data;
   }
-  if (kind === 'items' && (!object(data) || !Object.values(data).every(Array.isArray))) invalid();
+  if (kind === 'items' && !Array.isArray(data) && (!object(data) || !Object.values(data).every(Array.isArray))) invalid();
   if (kind === 'gameNews' && (!object(data) || !Array.isArray(data.list) || !object(data.pagination)
       || !Number.isInteger(data.pagination.total) || data.pagination.total < data.list.length || data.pagination.page !== (params.page ?? 1)
       || data.pagination.size !== 10 || data.list.length > 10)) invalid();
@@ -128,7 +128,18 @@ export function validateData(kind, data, params = {}) {
 export const dataCount = (kind, data) => kind === 'hero' ? 1 : (GAMEPLAY_KINDS.includes(kind)?gameplayRows(kind,data):listOf(data, kind)).length;
 
 const pick = (v, names) => Object.fromEntries(names.map(k => [k, v?.[k] ?? null]));
-const names = row => [row.name, row.name_en, row.nameEn, row.name_zht, row.code, ...(String(row.nicknames ?? '').split(/[,，;；]/))].filter(Boolean);
+export function parseNicknames(value) {
+  if (Array.isArray(value)) return value.filter(item => typeof item === 'string');
+  if (typeof value !== 'string') return [];
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    try {const parsed = JSON.parse(trimmed); if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) return parsed;}
+    catch {}
+  }
+  return trimmed.split(/[,，;；]/).map(item => item.trim()).filter(Boolean);
+}
+const names = row => [row.name, row.name_en, row.nameEn, row.name_zht, row.nameZht, row.name_zhs, row.nameZhs, row.code, ...parseNicknames(row.nicknames)].filter(Boolean);
 export function matchRows(rows, query, filters = {}) {
   let found = rows.filter(r => ['attribute', 'role', 'rarity'].every(k => filters[k] === undefined || r[k] === filters[k]));
   if (!query) return {rows: found, match: 'filtered'};
@@ -180,12 +191,12 @@ export function heroProjection(hero, args) {
 }
 
 export function artifactProjection(row, view) {
-  const baseStats = {atk: row.stat_att ?? null, hp: row.stat_max_hp ?? null, def: row.stat_def ?? null};
+  const baseStats = {atk: row.statAtt ?? row.stat_att ?? null, hp: row.statMaxHp ?? row.stat_max_hp ?? null, def: row.statDef ?? row.stat_def ?? null};
   const ranges = [1, 2, 3].map(n => ({parameter: 'ps_refer' + (n === 1 ? '' : n), min: row['skill_min_ps_refer' + (n === 1 ? '' : n)] ?? null,
     max: row['skill_max_ps_refer' + (n === 1 ? '' : n)] ?? null})).filter(r => r.min !== null || r.max !== null);
   return {...artifactIdentity(row), view, ...(view === 'stats' ? {baseStats, statBasis: '站点stat_*原始属性，未给等级口径，不推算满级属性'} : view === 'overview'
-    ? {nameEn: row.name_en ?? null, limited: row.limited ?? null, description: text(row.description)}
-    : {effect: text(row.skill_display_desc), parameterRanges: ranges,
+    ? {nameEn: row.nameEn ?? row.name_en ?? null, limited: row.limited ?? null, description: text(row.description)}
+    : {effect: text(row.skillDisplayDesc ?? row.skill_display_desc), parameterRanges: ranges,
       effectBasis: {level: null, limitBreak: null, description: '上游只给效果原文与参数上下限，未注明各端点对应的等级/突破；按区间原值表述'}})};
 }
 export const dictionaryProjection = (row, kind) => kind === 'effect' ? {...effect(row), entryId: String(row.id)}
@@ -202,12 +213,12 @@ export function buildProjection(row) {
     statBasis: {equipmentIncluded: true, percentUnit: 'percentage_points', level: null, awakening: null,
       description: '社区配装样本面板；百分比字段按百分数点，未推算等级/觉醒或重复加算被动、印记'},
     artifact: row.artifact_code ? {code: row.artifact_code, name: text(row.artifact_name) || null} : null,
-    author: text(row.author) || null, remark: text(row.remark), updatedAt: row.updateTime ?? null,
+    author: text(row.author) || null, remark: text(row.remark), updatedAt: row.updatedAt ?? row.updateTime ?? null,
     recommendationBasis: '来源列示的社区样本，不保证最优或适合当前环境'};
 }
 export const reviewProjection = row => ({id: String(row.id), heroCode: row.hero_code, category: text(row.category),
   title: text(row.title), tier: text(row.tier) || null, content: text(row.content), remark: text(row.remark),
-  author: text(row.author) || null, updatedAt: row.updateTime ?? null});
+  author: text(row.author) || null, updatedAt: row.updatedAt ?? row.updateTime ?? null});
 export function matchBuilds(rows, filters = {}) {
   return rows.filter(row => (!filters.sets || filters.sets.every(s => row.sets.some(v => normalize(v) === normalize(s))))
     && Object.entries(filters.minStats ?? {}).every(([k, min]) => row.stats[k] !== null && row.stats[k] >= min));

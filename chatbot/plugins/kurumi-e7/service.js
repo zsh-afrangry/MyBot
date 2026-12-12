@@ -1,7 +1,7 @@
 // Cache/read/query orchestration, shared in-flight reads and an explicitly stopped daily refresher.
 import {E7Client, endpoint, announcementAssetUrl} from './client.js';
 import {E7Store, digest} from './store.js';
-import {E7Error, fail, settings, ttlFor, CATALOGS, normalize, nextRefresh, object} from './policy.js';
+import {E7Error, fail, settings, ttlFor, CATALOGS, ARTIFACT_PAGE_SIZE, ARTIFACT_MAX_PAGES, normalize, nextRefresh, object} from './policy.js';
 import {validateQuery, validateData, dataCount, text, matchRows, cardProjection, artifactIdentity, heroProjection, artifactProjection, dictionaryProjection, pageRows, boundResult} from './query.js';
 import {buildProjection, reviewProjection, matchBuilds} from './query.js';
 import {rankingIdentity, rankingTiers, rankingEntries, contentProjection, contentCursor, contentPage, faqFallbackQueries} from './reference.js';
@@ -17,7 +17,7 @@ const SOURCE = 'E7·WIKI';
 
 const announcement = row => ({
   id: String(row.id), title: text(row.title), server: row.server === 1 ? '国服' : row.server === 2 ? '国际服' : '来源未注明',
-  updatedAt: row.updateTime ?? null, url: announcementAssetUrl(row.url), bodyExtracted: false,
+  updatedAt: row.updatedAt ?? row.updateTime ?? null, url: announcementAssetUrl(row.url), bodyExtracted: false,
 });
 
 function citationFor(sources, stale) {
@@ -94,18 +94,24 @@ export class E7Service {
     const result = (record, stale = false, warning) => ({...record, stale, ...(warning ? {warning} : {})});
     if (old && !force && this.clock() - old.checkedAt < ttlFor(kind, this.config)) return {...result(old),cacheMode:'fresh_cache'};
     try {
-      const response = await this.client.read(kind, params, {signal: this.controller.signal, validators: old ?? {},trace});
+      let response, body;
+      if (kind === 'artifacts') {
+        const fetched = await this.loadArtifactCatalog(trace);
+        response = fetched.response; body = fetched.data;
+      } else {
+        response = await this.client.read(kind, params, {signal: this.controller.signal, validators: old ?? {},trace});
+      }
       let record;
       if (response.status === 304) {
         if (!old) fail('unexpected_not_modified');
         record = {...old, checkedAt: this.clock()};
       } else {
-        const body = kind === 'announcementPdf' ? await this.extractPdf(response.data, {signal: this.controller.signal}) : response.data;
+        if (kind !== 'artifacts') body = kind === 'announcementPdf' ? await this.extractPdf(response.data, {signal: this.controller.signal}) : response.data;
         const data = validateData(kind, body, params);
         const count = CATALOGS.includes(kind) ? dataCount(kind, data) : null;
         if (old && CATALOGS.includes(kind) && count < dataCount(kind, old.data) * 0.9) fail('catalog_shrank');
         const hash = digest(data);
-        record = {data, hash, fetchedAt: old?.hash === hash ? old.fetchedAt : this.clock(), checkedAt: this.clock(), url: endpoint(kind, params).url,
+        record = {data, hash, fetchedAt: old?.hash === hash ? old.fetchedAt : this.clock(), checkedAt: this.clock(), url: endpoint(kind, kind === 'artifacts' ? {page: 1} : params).url,
           etag: response.etag, lastModified: response.lastModified};
       }
       this.controller.signal.throwIfAborted(); this.store.write(key, record); return {...result(record),cacheMode:response.status===304?'revalidated':'fetched',httpStatus:response.status};
@@ -114,6 +120,36 @@ export class E7Service {
       if (old) return {...result(old, true, error instanceof E7Error ? error.code : 'upstream_failed'),cacheMode:'stale_fallback'};
       throw error instanceof E7Error ? error : new E7Error('upstream_failed');
     }
+  }
+  async loadArtifactCatalog(trace) {
+    const rows = [], ids = new Set();
+    let total, response;
+    const pages = async page => {
+      const result = await this.client.read('artifacts', {page}, {signal: this.controller.signal, trace});
+      const value = result.data, pagination = value?.pagination;
+      if (!object(value) || !Array.isArray(value.list) || !object(pagination)
+        || pagination.page !== page || pagination.size !== ARTIFACT_PAGE_SIZE
+        || !Number.isInteger(pagination.total) || pagination.total <= 0
+        || pagination.total > ARTIFACT_PAGE_SIZE * ARTIFACT_MAX_PAGES) fail('invalid_response');
+      if (total === undefined) total = pagination.total;
+      if (pagination.total !== total) fail('invalid_response');
+      const expected = Math.min(ARTIFACT_PAGE_SIZE, total - (page - 1) * ARTIFACT_PAGE_SIZE);
+      if (expected < 0 || value.list.length !== expected) fail('invalid_response');
+      for (const row of value.list) {
+        if (!object(row)) fail('invalid_response');
+        const id = String(row.id ?? '');
+        if (!id || ids.has(id)) fail('invalid_response');
+        ids.add(id); rows.push(row);
+      }
+      return result;
+    };
+    response = await pages(1);
+    const pageCount = Math.ceil(total / ARTIFACT_PAGE_SIZE);
+    for (let page = 2; page <= pageCount; page++) {
+      this.controller.signal.throwIfAborted();
+      await pages(page);
+    }
+    return {data: rows, response};
   }
   async image(raw, {signal, trace} = {}) {
     const args = validateImageQuery(raw);
@@ -180,6 +216,7 @@ export class E7Service {
   }
   async query(raw, {signal,trace} = {}) {
     const args = validateQuery(raw), resources = [];
+    if (args.action === 'codes' || (args.action === 'content' && args.kind === 'guide')) fail('upstream_retired');
     const get = async (kind, params = {}) => {
       const r = await this.resource(kind, params, {signal,trace}); resources.push(r); return r;
     };
@@ -217,7 +254,7 @@ export class E7Service {
     if (args.action === 'artifact') {
       const all = await get('artifacts'), row = all.data.find(a => String(a.id) === args.artifactId);
       data = row ? artifactProjection(row, args.view) : null;
-      if (!row) status = 'not_found'; else if (args.view === 'effect' && !row.skill_display_desc) missingFields.push('effect');
+      if (!row) status = 'not_found'; else if (args.view === 'effect' && !(row.skillDisplayDesc ?? row.skill_display_desc)) missingFields.push('effect');
     }
     if (['builds', 'reviews'].includes(args.action)) {
       const cards = await get('cards'), hero = cards.data.find(r => r.code === args.heroCode);
@@ -295,7 +332,7 @@ export class E7Service {
     }
     if (args.action === 'dictionary') {
       const all = await get(args.kind === 'effect' ? 'effects' : 'items');
-      let rows = args.kind === 'effect' ? all.data : Object.values(all.data).flat();
+      let rows = args.kind === 'effect' ? all.data : (Array.isArray(all.data) ? all.data : Object.values(all.data).flat());
       if (args.entryId) rows = rows.filter(r => String(r.id) === args.entryId);
       if (args.query) rows = rows.filter(r => [r.name, r.itemKey].filter(Boolean).some(s => normalize(s).includes(normalize(args.query))));
       data = pageRows(rows.map(r => dictionaryProjection(r, args.kind)), args, all.hash);
@@ -304,13 +341,13 @@ export class E7Service {
       const all = await get('codes');
       const rows = all.data.filter(r => !args.server || normalize(r.server) === normalize(args.server));
       data = {items: rows.slice(0, args.limit ?? 5).map(r => ({code: text(r.code), server: text(r.server), effectiveDate: r.effectiveDate ?? null,
-        expiryDate: r.expiryDate ?? null, remark: text(r.remark), updatedAt: r.updateTime ?? null})),
+        expiryDate: r.expiryDate ?? null, remark: text(r.remark), updatedAt: r.updatedAt ?? r.updateTime ?? null})),
         coverage: '仅上游最新50条中的匹配项', timezone: null, redemptionVerified: false, validity: '上游时间未带时区，保留原值；未验证账号可兑换'};
     }
     if (args.action === 'news') {
       if (args.kind === 'wiki_update') {
         const all = await get('wikiUpdates');
-        data = {...pageRows(all.data.map(r => ({id: String(r.id), title: text(r.title), date: r.date ?? null, content: text(r.content), updatedAt: r.updateTime ?? null})), args, all.hash),
+        data = {...pageRows(all.data.map(r => ({id: String(r.id), title: text(r.title), date: r.date ?? null, content: text(r.content), updatedAt: r.updatedAt ?? r.updateTime ?? null})), args, all.hash),
           coverage: 'wiki最新50条版本日志，属于网站更新'};
       } else if (args.mode === 'get') {
         const params = this.store.read(announcementKey(args.announcementId))?.data;

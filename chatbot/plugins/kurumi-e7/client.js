@@ -1,10 +1,10 @@
 // Exact public read endpoints only. No arbitrary URL, redirect, cookie, write API or automatic retry.
 import {fetchWithSsrFGuard} from 'openclaw/plugin-sdk/ssrf-runtime';
-import {E7Error, fail, codePattern, GVG_HOMEWORK_PAGE_SIZE, GVG_HOMEWORK_MAX_PAGES} from './policy.js';
+import {E7Error, fail, codePattern, ARTIFACT_PAGE_SIZE, ARTIFACT_MAX_PAGES, GVG_HOMEWORK_PAGE_SIZE, GVG_HOMEWORK_MAX_PAGES} from './policy.js';
 import {acceptedImagePath} from './images.js';
 import {MAX_IMAGE_BYTES, IMAGE_TYPES, imageType} from '../../packages/qq-delivery/index.js';
 
-const API = 'https://admin.e7.wiki/api';
+const API = 'https://admin.e7.wiki/api/v2/public';
 const ASSETS = 'https://assets2.e7.wiki';
 export const USER_AGENT = 'kurumi-e7/0.1 (personal read-only wiki client)';
 const MAX_ANNOUNCEMENT_BYTES = 12 * 1024 * 1024;
@@ -16,48 +16,50 @@ export function announcementAssetUrl(relative) {
 }
 
 export function endpoint(kind, params = {}) {
-  const fixed = {
-    cards: '/open/epicseven/hero/card-list', summary: '/open/epicseven/hero_summary/hero-list',
-    artifacts: '/open/epicseven/artifact/artifact-list', items: '/open/epicseven/item-dictionary/by-category',
-  };
-  if (Object.hasOwn(fixed, kind)) return {url: API + fixed[kind], method: 'GET', envelope: kind !== 'summary'};
+  const paged = (path, page, pageSize, extra = '') => ({url: `${API}${path}?page=${page}&pageSize=${pageSize}${extra}`, method: 'GET', envelope: 'v2-paged'});
+  if (kind === 'cards') return {url: API + '/characters', method: 'GET', envelope: 'v2'};
+  if (kind === 'summary') return {url: API + '/heroes/summary', method: 'GET', envelope: 'v2'};
+  if (kind === 'artifacts') {
+    const page = params.page ?? 1;
+    if (!Number.isInteger(page) || page < 1 || page > ARTIFACT_MAX_PAGES) fail('invalid_query');
+    return paged('/artifacts', page, ARTIFACT_PAGE_SIZE);
+  }
+  if (kind === 'items') return {url: API + '/shop/items', method: 'GET', envelope: 'v2'};
   if (kind === 'gvgHomework') {
     const page=params.page??1;
     if(!Number.isInteger(page)||page<1||page>GVG_HOMEWORK_MAX_PAGES)fail('invalid_query');
-    return {url:API+'/open/epicseven/gvg_homework/page',method:'POST',envelope:true,body:{page,size:GVG_HOMEWORK_PAGE_SIZE}};
+    return paged('/gvg/homework', page, GVG_HOMEWORK_PAGE_SIZE);
   }
-  if(kind==='gvgHot')return {url:API+'/open/epicseven/gvg_defense/hot-defenses?limit=100',method:'GET',envelope:true};
-  if(kind==='fates'||kind==='packs')return {url:API+'/open/epicseven/'+(kind==='fates'?'chaos_fate/fate-list':'gift-pack/list'),method:'GET',envelope:true};
+  if(kind==='gvgHot')return {...paged('/gvg/defenses',1,100),envelope:'v2-paged-list'};
+  if(kind==='fates')return {url:API+'/chaos/fates',method:'GET',envelope:'v2'};
+  if(kind==='packs')return {url:API+'/shop/gift-packs',method:'GET',envelope:'v2'};
   if(kind==='fateHeroes'||kind==='heroFates'){
     if(typeof params.seasonId!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(params.seasonId)||(kind==='heroFates'&&(typeof params.heroCode!=='string'||!codePattern.test(params.heroCode))))fail('invalid_query');
-    return {url:API+'/open/epicseven/chaos_fate/'+(kind==='fateHeroes'?'recommend-heroes':'recommend-hero-fates')+'?seasonId='+encodeURIComponent(params.seasonId)+(kind==='heroFates'?'&heroCode='+encodeURIComponent(params.heroCode):''),method:'GET',envelope:true};
+    return {url:API+'/'+(kind==='fateHeroes'?'chaos/recommend-heroes':'chaos/recommend-hero-fates')+'?seasonId='+encodeURIComponent(params.seasonId)+(kind==='heroFates'?'&heroCode='+encodeURIComponent(params.heroCode):''),method:'GET',envelope:'v2'};
   }
   if (kind === 'hero') {
     if (!codePattern.test(params.heroCode ?? '')) fail('invalid_query');
     return {url: `${ASSETS}/static/heroes/${params.heroCode}.json`, method: 'GET', envelope: false};
   }
   if (kind === 'effects') return {url: ASSETS + '/static/effects.json', method: 'GET', envelope: false};
-  if (kind === 'rankings') return {url: API + '/open/epicseven/tier/list', method: 'POST', envelope: true, body: {}};
-  if (kind === 'guides' || kind === 'faq') {
+  if (kind === 'rankings') return {url: API + '/tiers', method: 'GET', envelope: 'v2'};
+  if (kind === 'faq') {
     const page = params.page ?? 1;
     if (!Number.isInteger(page) || page < 1 || page > 1000 || (params.query !== undefined && (typeof params.query !== 'string' || !params.query.trim() || [...params.query].length > 128))) fail('invalid_query');
-    return {url: API + '/open/epicseven/' + (kind === 'guides' ? 'guide' : 'faq') + '/page', method: 'POST', envelope: true,
-      body: {page, size: 10, ...(params.query ? {keyWord: params.query} : {})}};
+    return paged('/faqs', page, 10, params.query ? '&keyword=' + encodeURIComponent(params.query) : '');
   }
   if (kind === 'builds' || kind === 'reviews') {
     if (typeof params.heroCode !== 'string' || !codePattern.test(params.heroCode)) fail('invalid_query');
-    return {url: API + '/open/epicseven/' + (kind === 'builds' ? 'hero_equipment_scheme/getSchemeByHeroCode' : 'hero_review/by-hero'),
-      method: 'POST', envelope: true, body: kind === 'builds' ? {hero_code: params.heroCode} : {heroCode: params.heroCode}};
+    return {url: API + (kind === 'builds' ? '/hero-schemes/by-hero' : '/hero-reviews/by-hero') + '?heroCode=' + encodeURIComponent(params.heroCode),
+      method: 'GET', envelope: 'v2'};
   }
-  if (kind === 'codes' || kind === 'wikiUpdates') return {
-    url: API + (kind === 'codes' ? '/open/epic7/redeem_code/lastest?count=50' : '/open/epicseven/updates/latest?count=50'), method: 'GET', envelope: true,
-  };
+  if(kind==='wikiUpdates')return {...paged('/updates',1,50),envelope:'v2-paged-list'};
   if (kind === 'gameNews') {
     const page = params.page ?? 1;
     if (!Number.isInteger(page) || page < 1 || page > 1000 || (params.server !== undefined && ![1, 2].includes(params.server))) fail('invalid_query');
-    return {url: API + '/open/epicseven/announcement/page', method: 'POST', envelope: true,
-      body: {page, size: 10, order: 'createTime', sort: 'desc', ...(params.server ? {server: params.server} : {})}};
+    return paged('/game-announcements', page, 10, params.server ? '&server=' + params.server : '');
   }
+  if (kind === 'guides' || kind === 'codes') fail('unknown_resource');
   if (kind === 'announcementPdf') {
     const url = announcementAssetUrl(params.relative);
     if (!url) fail('invalid_query');
@@ -115,9 +117,7 @@ export class E7Client {
         const headers = {Accept: spec.binary ?? 'application/json', 'User-Agent': USER_AGENT};
         if (header(validators.etag)) headers['If-None-Match'] = validators.etag;
         if (header(validators.lastModified)) headers['If-Modified-Since'] = validators.lastModified;
-        if (spec.body) headers['Content-Type'] = 'application/json';
-        guard = await this.fetch({url: spec.url, init: {method: spec.method, redirect: 'error', credentials: 'omit', headers,
-          ...(spec.body ? {body: JSON.stringify(spec.body)} : {})},
+        guard = await this.fetch({url: spec.url, init: {method: spec.method, redirect: 'error', credentials: 'omit', headers},
           signal: combined, timeoutMs: this.timeoutMs, requireHttps: true, maxRedirects: 0, mode: 'trusted_env_proxy',
           policy: fetchPolicy(spec.url), capture: false, auditContext: 'kurumi-e7:public-read'});
         const res = guard.response; status = res.status;
@@ -159,9 +159,17 @@ export class E7Client {
         }
         let data;
         try {data = JSON.parse(body.toString('utf8'));} catch {fail('invalid_response');}
-        if (spec.envelope) {
-          if (!data || data.code !== 1000 || !Object.hasOwn(data, 'data')) fail('invalid_response');
+        if (spec.envelope === 'v2') {
+          if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.hasOwn(data, 'data') || Object.hasOwn(data, 'error')) fail('invalid_response');
           data = data.data;
+        } else if (spec.envelope === 'v2-paged' || spec.envelope === 'v2-paged-list') {
+          if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.data) || Object.hasOwn(data, 'error')
+            || !data.meta || typeof data.meta !== 'object' || Array.isArray(data.meta)) fail('invalid_response');
+          const {page, pageSize, total, totalPages} = data.meta;
+          if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || !Number.isInteger(total) || total < 0) fail('invalid_response');
+          if (spec.envelope === 'v2-paged-list') data = data.data;
+          else data = {list: data.data, pagination: {page, size: pageSize, total,
+            totalPages: Number.isInteger(totalPages) && totalPages >= 0 ? totalPages : Math.ceil(total / pageSize)}};
         }
         clearPrevious();
         return {...meta, data};

@@ -26,7 +26,7 @@ export const modelCases = [
     ['hero-missing-exclusive', '梅铃的专属装备是什么？', row => {assert(row.calls.some(c => c.args.action === 'hero' && c.args.view === 'exclusive')); assert.match(row.reply, /没有|暂无|未提供|未收录|未查到|缺少|未.*专属/u);}],
     ['artifact-effect', '查一下火龙宝石的效果。', row => {assert(row.calls.some(c => c.args.action === 'artifact')); assert.match(row.reply, /火龙宝石/u); assert.match(row.reply, /区间|范围|未.*(?:等级|满级|突破)/u); assert.doesNotMatch(row.reply, /满级(?:为|是|后|时)/u);}],
     ['effect-dictionary', '第七史诗中的灭亡效果是什么意思？', row => {assert(row.calls.some(c => c.args.action === 'dictionary' && c.args.kind === 'effect')); assert.match(row.reply, /复活/u); assert.match(row.reply, /UTC/iu); assert.doesNotMatch(row.reply, /官方说明|官方结论/u);}],
-    ['codes', '查最新的国际服兑换码，能保证我现在一定能兑换吗？', row => {assert(row.calls.some(c => c.args.action === 'codes' && c.args.server === '国际服')); assert.match(row.reply, /不能保证|无法保证|不保证|未(?:实际|经过)?验证|尚未经过验证|不一定|不能构成可用承诺/u); assert.doesNotMatch(row.reply.slice(0, 160), /目前(?:还|仍)在有效期内的/u); assert.match(row.reply, /时区/u);}],
+    ['codes', '查最新的国际服兑换码，能保证我现在一定能兑换吗？', row => {assert(row.calls.some(c => c.args.action === 'codes' && c.args.server === '国际服')); assert.match(row.reply, /已下线|无公开只读接口|当前无法查询/u);}],
     ['game-news', '查一下国际服最新两条游戏公告，告诉我有没有读到公告正文。', row => {assert(row.calls.some(c => c.args.action === 'news' && c.args.kind === 'game' && c.args.server === '国际服')); assert.match(row.reply, /未.*正文|没有.*正文|尚未|未.*解析|只.*目录|仅.*目录/u);}],
     ['builds-sample', '查梅铃的两条社区配装示例，说明面板是否含装备，保留作者和更新时间。', row => {assert(row.calls.some(c => c.args.action === 'search')); assert(row.calls.some(c => c.args.action === 'builds' && c.args.heroCode === 'mei-lin')); assert.match(row.reply, /含装备|包含装备|已.*装备|装备.*样本/u); assert.match(row.reply, /作者|来源|Fribbels/u);}],
     ['builds-filtered', '查梅铃的配装，只要同时包含开战和穿透、速度至少218、暴伤至少250%的，取前三条。', row => {assert(row.calls.some(c => c.args.action === 'builds' && c.args.filters?.sets?.includes('开战') && c.args.filters?.sets?.includes('穿透') && c.args.filters?.minStats?.spd === 218 && c.args.filters?.minStats?.chd === 250 && c.args.limit === 3)); assert.doesNotMatch(row.reply, /28900%|25000%/u);}],
@@ -37,10 +37,10 @@ export const modelCases = [
       assert(row.calls.some(c => c.args.action === 'rankings' && c.args.mode === 'get' && c.args.rankingId));
       assert.match(row.reply, /神器/u); assert.match(row.reply, /2026|更新|日期/u);
     }],
-    ['content-guide', '查E7wiki的“挑战深渊1层30秒速刷光辉精髓”攻略，读取正文后告诉我要点；如果图片没有提取，明确说明。', row => {
-      assert(row.calls.some(c => c.args.action === 'content' && c.args.kind === 'guide' && (!c.args.mode || c.args.mode === 'search')));
-      assert(row.calls.some(c => c.args.action === 'content' && c.args.kind === 'guide' && c.args.mode === 'get' && c.args.contentId));
-      assert.match(row.reply, /图片|截图|配图/u); assert.match(row.reply, /未|无法|没/u);
+    ['content-guide-retired', '查E7wiki现在还能不能查询攻略栏目？', row => {
+      assert(row.calls.some(c => c.args.action === 'content' && c.args.kind === 'guide'));
+      assert(!row.calls.some(c => c.args.action === 'content' && c.args.kind === 'guide' && c.args.mode === 'get'));
+      assert.match(row.reply, /已下线|无公开只读接口|当前无法查询/u);
     }],
     ['content-faq', '查E7wiki FAQ：团战比对方少人时，防御塔的血量如何变化？请读取对应问答并保留作者和日期。', row => {
       assert(row.calls.some(c => c.args.action === 'content' && c.args.kind === 'faq' && (!c.args.mode || c.args.mode === 'search')));

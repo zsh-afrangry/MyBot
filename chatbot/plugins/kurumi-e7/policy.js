@@ -6,6 +6,8 @@ export const ACTIONS = Object.freeze(['search', 'hero', 'artifact', 'dictionary'
 export const HERO_VIEWS = Object.freeze(['skills', 'stats', 'multipliers', 'devotion', 'exclusive', 'profile', 'overview']);
 export const CATALOGS = Object.freeze(['cards', 'summary', 'artifacts', 'effects', 'items']);
 export const RESULT_BYTES = 16 * 1024;
+export const ARTIFACT_PAGE_SIZE = 100;
+export const ARTIFACT_MAX_PAGES = 20;
 export const GVG_HOMEWORK_PAGE_SIZE = 100;
 export const GVG_HOMEWORK_MAX_PAGES = 30;
 export class E7Error extends Error {

@@ -63,7 +63,7 @@ function labels(value) {
 }
 export const rankingIdentity = row => ({rankingId: String(row.id), title: text(row.title), description: text(row.description),
   objectType: ['hero', 'artifact'].includes(row.type) ? row.type : null, sourceObjectType: text(row.type) || null,
-  tags: labels(row.tags), author: text(row.author) || null, updatedAt: text(row.updateTime) || null,
+  tags: labels(row.tags), author: text(row.author) || null, updatedAt: text(row.updatedAt ?? row.updateTime) || null,
   tierCount: row.tiers.length, entryCount: row.heroAssignments.length});
 export const rankingTiers = row => row.tiers.map(t => ({tierId: t.id, name: text(t.name), description: text(t.description), order: t.order ?? null}));
 export const rankingEntries = row => row.heroAssignments.map(e => ({tierId: e.tierId, objectCode: e.heroCode, note: text(e.note)}));
@@ -73,7 +73,7 @@ export function contentProjection(row, kind, full = false) {
   const summary = text(kind === 'guide' ? row.summary : row.answer);
   const result = {contentId: String(row.id), kind, title: text(kind === 'guide' ? row.title : row.question),
     summary: [...summary].slice(0, 360).join(''), summaryTruncated: [...summary].length > 360, tags: labels(row.tags),
-    author: text(row.author) || null, updatedAt: text(row.updateTime) || null,
+    author: text(row.author) || null, updatedAt: text(row.updatedAt ?? row.updateTime) || null,
     sourcePage: 'https://e7.wiki/' + (kind === 'guide' ? 'guides' : 'faq'), detailUrl: null,
     imageDependency: images, imagesExtracted: false};
   if (kind === 'guide') result.categories = labels(row.category);

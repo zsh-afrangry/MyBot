@@ -13,21 +13,46 @@ function setup(respond, options = {}) {
 }
 const rejects = (promise, code) => assert.rejects(promise, e => e.code === code);
 
-test('only fixed read endpoints, conditional headers and an exact trusted-proxy host are used', async () => {
-  const {client, calls, releases} = setup(() => json({code: 1000, data: []}));
+test('v2 public endpoints use exact GET routes, encoded query names and no request bodies', async () => {
+  const {client, calls, releases} = setup(() => json({data: [], meta: {page: 1, pageSize: 10, total: 0}}));
   await client.read('cards', {}, {validators: {etag: '"old"', lastModified: 'Wed, 01 Oct 2026 00:00:00 GMT'}});
   await client.read('gameNews', {page: 2, server: 2});
-  assert.equal(calls[0].url, 'https://admin.e7.wiki/api/open/epicseven/hero/card-list');
+  assert.equal(calls[0].url, 'https://admin.e7.wiki/api/v2/public/characters');
   assert.equal(calls[0].init.headers['If-None-Match'], '"old"');
   assert.equal(calls[0].init.headers['User-Agent'], USER_AGENT);
   assert.equal(calls[0].mode, 'trusted_env_proxy'); assert.equal(calls[0].init.redirect, 'error'); assert.equal(calls[0].maxRedirects, 0);
   assert.deepEqual(calls[0].policy.hostnameAllowlist, ['admin.e7.wiki']);
-  assert.deepEqual(JSON.parse(calls[1].init.body), {page: 2, size: 10, order: 'createTime', sort: 'desc', server: 2});
+  assert.equal(calls[0].init.method, 'GET'); assert.equal(calls[0].init.credentials, 'omit'); assert.equal(calls[0].init.body, undefined);
+  assert.equal(calls[1].url, 'https://admin.e7.wiki/api/v2/public/game-announcements?page=2&pageSize=10&server=2');
+  assert.equal(calls[1].init.method, 'GET'); assert.equal(calls[1].init.body, undefined);
   assert.equal(releases(), 2);
   for (const kind of ['https://evil.invalid/', 'image', 'toString', '__proto__']) await rejects(client.read(kind), 'unknown_resource');
+  for (const kind of ['guides', 'codes']) await rejects(client.read(kind), 'unknown_resource');
   for (const heroCode of ['../tokens', 'x/../evil', '%2e%2e', 'x?y', 'https://evil.invalid']) assert.throws(() => endpoint('hero', {heroCode}));
   assert.throws(() => fetchPolicy('https://evil.invalid/a'));
   assert.equal(calls.length, 2);
+});
+
+test('all active public reads have fixed v2 paths and query parameter contracts', async () => {
+  const {client, calls} = setup(() => json({data: [], meta: {page: 1, pageSize: 10, total: 0, totalPages: 0}}));
+  const reads = [
+    ['cards', {}, '/characters'], ['summary', {}, '/heroes/summary'], ['artifacts', {page: 2}, '/artifacts?page=2&pageSize=100'],
+    ['items', {}, '/shop/items'], ['rankings', {}, '/tiers'], ['builds', {heroCode: 'test-hero-1'}, '/hero-schemes/by-hero?heroCode=test-hero-1'],
+    ['reviews', {heroCode: 'test-hero-1'}, '/hero-reviews/by-hero?heroCode=test-hero-1'],
+    ['faq', {page: 3, query: '火 龙'}, '/faqs?page=3&pageSize=10&keyword=%E7%81%AB%20%E9%BE%99'],
+    ['gameNews', {page: 2, server: 1}, '/game-announcements?page=2&pageSize=10&server=1'],
+    ['wikiUpdates', {}, '/updates?page=1&pageSize=50'], ['gvgHomework', {page: 2}, '/gvg/homework?page=2&pageSize=100'],
+    ['gvgHot', {}, '/gvg/defenses?page=1&pageSize=100'], ['fates', {}, '/chaos/fates'],
+    ['fateHeroes', {seasonId: 'season-1'}, '/chaos/recommend-heroes?seasonId=season-1'],
+    ['heroFates', {seasonId: 'season-1', heroCode: 'test-hero-1'}, '/chaos/recommend-hero-fates?seasonId=season-1&heroCode=test-hero-1'],
+    ['packs', {}, '/shop/gift-packs'],
+  ];
+  for (const [kind, params] of reads) await client.read(kind, params);
+  assert.deepEqual(calls.map(({url}) => new URL(url).pathname + new URL(url).search), reads.map(([, , path]) => '/api/v2/public' + path));
+  assert(calls.every(call => call.init.method === 'GET' && call.init.credentials === 'omit' && call.init.redirect === 'error'
+    && call.maxRedirects === 0 && call.init.body === undefined));
+  assert.equal(endpoint('artifacts', {page: 20}).url, 'https://admin.e7.wiki/api/v2/public/artifacts?page=20&pageSize=100');
+  for (const page of [0, 21, '1', Infinity]) assert.throws(() => endpoint('artifacts', {page}), e => e.code === 'invalid_query');
 });
 
 test('304 releases the body without trying to parse JSON', async () => {
@@ -53,36 +78,39 @@ test('announcement PDFs require a listed relative path, PDF content type and sig
   await rejects(large.client.read('announcementPdf', {relative: '/test.pdf'}), 'response_too_large');
 });
 
-test('community endpoints build different fixed read-only POST bodies and refuse path input before IO', async () => {
+test('community endpoints use fixed encoded GET queries and refuse path input before IO', async () => {
   const f = setup(() => json({code: 1000, data: []}));
   await f.client.read('builds', {heroCode: 'test-hero-1'});
   await f.client.read('reviews', {heroCode: 'test-hero-1'});
-  assert.equal(f.calls[0].url, 'https://admin.e7.wiki/api/open/epicseven/hero_equipment_scheme/getSchemeByHeroCode');
-  assert.equal(f.calls[1].url, 'https://admin.e7.wiki/api/open/epicseven/hero_review/by-hero');
-  assert.deepEqual(f.calls.map(c => JSON.parse(c.init.body)), [{hero_code: 'test-hero-1'}, {heroCode: 'test-hero-1'}]);
-  assert(f.calls.every(c => c.init.method === 'POST' && c.init.credentials === 'omit' && c.maxRedirects === 0));
+  assert.equal(f.calls[0].url, 'https://admin.e7.wiki/api/v2/public/hero-schemes/by-hero?heroCode=test-hero-1');
+  assert.equal(f.calls[1].url, 'https://admin.e7.wiki/api/v2/public/hero-reviews/by-hero?heroCode=test-hero-1');
+  assert(f.calls.every(c => c.init.method === 'GET' && c.init.credentials === 'omit' && c.init.body === undefined && c.maxRedirects === 0));
   for (const heroCode of [undefined, '../secret', 'abc?url=evil', 'https://evil.invalid'])
     for (const kind of ['builds', 'reviews']) await rejects(f.client.read(kind, {heroCode}), 'invalid_query');
   assert.equal(f.calls.length, 2); assert.equal(f.releases(), 2);
 });
 
-test('rankings and content use only verified list/page reads with exact keyword casing and bounded pages', async () => {
-  const f = setup(() => json({code: 1000, data: []}));
-  await f.client.read('rankings'); await f.client.read('guides', {page: 2, query: '测试'}); await f.client.read('faq', {page: 1});
-  assert.deepEqual(f.calls.map(c => [new URL(c.url).pathname, JSON.parse(c.init.body)]), [
-    ['/api/open/epicseven/tier/list', {}], ['/api/open/epicseven/guide/page', {page: 2, size: 10, keyWord: '测试'}],
-    ['/api/open/epicseven/faq/page', {page: 1, size: 10}],
+test('faq uses lowercase keyword and bounded pages; retired routes are not routable', async () => {
+  const f = setup(() => json({data: [], meta: {page: 1, pageSize: 10, total: 0}}));
+  await f.client.read('rankings'); await f.client.read('faq', {page: 2, query: '测试'}); await f.client.read('faq', {page: 1});
+  assert.deepEqual(f.calls.map(c => new URL(c.url).pathname + new URL(c.url).search), [
+    '/api/v2/public/tiers', '/api/v2/public/faqs?page=2&pageSize=10&keyword=%E6%B5%8B%E8%AF%95', '/api/v2/public/faqs?page=1&pageSize=10',
   ]);
   for (const params of [{page: 0}, {page: 1001}, {page: '1'}, {query: ''}, {query: 'x'.repeat(129)}, {query: {url: 'evil'}}])
-    await rejects(f.client.read('guides', params), 'invalid_query');
-  for (const kind of ['guideDetail', 'increment-read', 'like']) await rejects(f.client.read(kind), 'unknown_resource');
+    await rejects(f.client.read('faq', params), 'invalid_query');
+  for (const kind of ['guideDetail', 'increment-read', 'like', 'guides', 'codes']) await rejects(f.client.read(kind), 'unknown_resource');
   assert.equal(f.calls.length, 3);
 });
 
-test('malformed envelopes, HTML and streamed decoded oversize are rejected without exposing a body', async () => {
-  for (const response of [json({code: 1, message: 'PRIVATE-UPSTREAM-ERROR'}), json({not: 'envelope'}), new Response('HTML', {headers: {'content-type': 'text/html'}}), new Response('{', {headers: {'content-type': 'application/json'}})]) {
+test('v2 envelopes, page metadata, HTML, JSON and streamed decoded oversize fail closed', async () => {
+  for (const response of [json({error: {code: 'NOT_FOUND'}}), json({not: 'envelope'}), new Response('HTML', {headers: {'content-type': 'text/html'}}), new Response('{', {headers: {'content-type': 'application/json'}})]) {
     const f = setup(() => response); await rejects(f.client.read('cards'), 'invalid_response'); assert.equal(f.releases(), 1);
   }
+  for (const raw of [{data: []}, {data: [], meta: null}, {data: [], meta: {page: 1, pageSize: 10, total: 0}, error: {code: 'bad'}}]) {
+    const f = setup(() => json(raw)); await rejects(f.client.read('faq'), 'invalid_response');
+  }
+  const pagedList = setup(() => json({data: [{id: 1}], meta: {page: 1, pageSize: 50, total: 1}}));
+  assert.deepEqual((await pagedList.client.read('wikiUpdates')).data, [{id: 1}]);
   let cancelled = false;
   const stream = new ReadableStream({pull(c) {c.enqueue(new Uint8Array(1024));}, cancel() {cancelled = true;}});
   const huge = setup(() => new Response(stream, {headers: {'content-type': 'application/json'}}), {maxResponseBytes: 1500});
@@ -103,7 +131,7 @@ test('403/429/5xx stop subsequent requests to that host, redirects and unrelated
 
 test('requests and queued callers are cancellable and concurrency never exceeds two', async () => {
   let active = 0, peak = 0;
-  const f = setup(async () => {active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 10)); active--; return json([]);});
+  const f = setup(async () => {active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 10)); active--; return json({data: []});});
   await Promise.all(Array.from({length: 8}, () => f.client.read('summary'))); assert.equal(peak, 2);
   const controller = new AbortController(); controller.abort();
   await assert.rejects(f.client.read('cards', {}, {signal: controller.signal})); assert.equal(f.calls.length, 8);
@@ -117,8 +145,8 @@ test('an in-flight success or a shorter failure cannot clear a concurrent 403 co
   let now = 0;
   const first = Promise.withResolvers();
   const f = setup(request => {
-    if (request.url.includes('card-list')) return first.promise;
-    if (request.url.includes('artifact')) return json(null, 403);
+    if (new URL(request.url).pathname.endsWith('/characters')) return first.promise;
+    if (new URL(request.url).pathname.endsWith('/artifacts')) return json(null, 403);
     throw Error('unexpected request');
   }, {clock: () => now});
   const pending = f.client.read('cards');
@@ -130,7 +158,7 @@ test('an in-flight success or a shorter failure cannot clear a concurrent 403 co
   assert.equal(f.calls.length, 2);
 
   const lateFailure = Promise.withResolvers();
-  const g = setup(request => request.url.includes('card-list') ? lateFailure.promise : json(null, 403), {clock: () => now});
+  const g = setup(request => new URL(request.url).pathname.endsWith('/characters') ? lateFailure.promise : json(null, 403), {clock: () => now});
   const rateLimited = rejects(g.client.read('cards'), 'rate_limited');
   await rejects(g.client.read('artifacts'), 'upstream_forbidden');
   lateFailure.resolve(json(null, 429, {'retry-after': '30'}));
@@ -140,18 +168,18 @@ test('an in-flight success or a shorter failure cannot clear a concurrent 403 co
   assert.equal(g.calls.length, 2);
 });
 
-test('actual local HTTP streaming exercises POST, parsing and body limits through an injected test transport', async t => {
+test('actual local HTTP streaming exercises GET, parsing and body limits through an injected test transport', async t => {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = ''; req.on('data', b => body += b); req.on('end', () => {
       requests.push({method: req.method, body}); res.writeHead(200, {'content-type': 'application/json'});
-      res.end(JSON.stringify({code: 1000, data: {list: [], pagination: {page: 1, size: 10, total: 0}}}));
+      res.end(JSON.stringify({data: [], meta: {page: 1, pageSize: 10, total: 0}}));
     });
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close());
   const client = new E7Client({guardedFetch: async p => ({response: await fetch('http://127.0.0.1:' + server.address().port, {...p.init, signal: p.signal}), finalUrl: p.url, release: async () => {}})});
   const result = await client.read('gameNews'); assert.equal(result.data.pagination.total, 0);
-  assert.equal(requests[0].method, 'POST'); assert.equal(JSON.parse(requests[0].body).size, 10);
+  assert.equal(requests[0].method, 'GET'); assert.equal(requests[0].body, '');
 });
 
 
@@ -163,11 +191,11 @@ test('HTTP telemetry includes the supplied host correlation and measured time fo
 
 
 test('2C uses only fixed bounded gameplay reads and validated season/hero query values',async()=>{
- const f=setup(()=>json({code:1000,data:[]}));
+ const f=setup(()=>json({data:[],meta:{page:2,pageSize:100,total:0}}));
  for(const [kind,params] of [['gvgHomework',{page:2}],['gvgHot',{}],['fates',{}],['fateHeroes',{seasonId:'season-1'}],['heroFates',{seasonId:'season-1',heroCode:'test-hero-1'}],['packs',{}]])await f.client.read(kind,params);
- assert.deepEqual(JSON.parse(f.calls[0].init.body),{page:2,size:100});assert(f.calls[1].url.endsWith('/hot-defenses?limit=100'));
- assert(f.calls[3].url.endsWith('/recommend-heroes?seasonId=season-1'));assert(f.calls[4].url.endsWith('/recommend-hero-fates?seasonId=season-1&heroCode=test-hero-1'));
- assert(f.calls.slice(1).every(c=>c.init.method==='GET'&&!c.init.body));
+ assert.equal(f.calls[0].url,'https://admin.e7.wiki/api/v2/public/gvg/homework?page=2&pageSize=100');assert(f.calls[1].url.endsWith('/gvg/defenses?page=1&pageSize=100'));
+ assert(f.calls[3].url.endsWith('/chaos/recommend-heroes?seasonId=season-1'));assert(f.calls[4].url.endsWith('/chaos/recommend-hero-fates?seasonId=season-1&heroCode=test-hero-1'));
+ assert(f.calls.every(c=>c.init.method==='GET'&&!c.init.body));
  for(const page of [0,31,'1',Infinity])await rejects(f.client.read('gvgHomework',{page}),'invalid_query');
  for(const seasonId of [undefined,'../secret','x&heroCode=other','https://evil.invalid'])await rejects(f.client.read('fateHeroes',{seasonId}),'invalid_query');
  await rejects(f.client.read('heroFates',{seasonId:'season-1',heroCode:'../x'}),'invalid_query');assert.equal(f.calls.length,6);
