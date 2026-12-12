@@ -204,8 +204,10 @@ function compareSection(drift, area, label, sourceVal, runtimeVal) {
 
 export async function modelsOverview({sourceRoot, runtimeRoot}) {
   const source = readSafeJson(sourceRoot, 'config/runtime.config.json', 4 * 1024 * 1024);
+  const routing = readSafeJson(sourceRoot, 'config/model-routing.json', 512 * 1024);
   const runtime = readSafeJson(runtimeRoot, 'openclaw.json', 4 * 1024 * 1024);
   const envObj = readSafeJson(runtimeRoot, 'runtime-env.json', 512 * 1024);
+  const credentialsEnvExists = fs.existsSync(path.join(runtimeRoot, 'credentials.env'));
   const config = source ?? runtime;
 
   const sourceChain = source ? getMainModelBlock(source) : null;
@@ -560,21 +562,42 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
     addEnvUse('KURUMI_MAIL_AUTH_CODE', {id: 'mail-auth', label: 'QQ 邮箱 SMTP/IMAP 授权码（kurumi-mail）', enabled: true});
   }
 
-  // 6. Build providers list (including providers declared but unused in chat chain)
+  // 6. Build providers list (active providers + reserved/disabled channels from model-routing.json)
   const sourceProviders = source?.models?.providers ?? {};
   const runtimeProviders = runtime?.models?.providers ?? {};
-  const providerIds = [...new Set([...Object.keys(sourceProviders), ...Object.keys(runtimeProviders)])].sort();
+  const routingChannels = isRecord(routing?.channels) ? routing.channels : {};
+  const providerIds = [...new Set([
+    ...Object.keys(sourceProviders),
+    ...Object.keys(runtimeProviders),
+    ...Object.keys(routingChannels),
+  ])].sort();
   const chatProviderSet = new Set(chatChain.map(item => item.providerId).filter(Boolean));
   const providers = providerIds.map(id => {
-    const p = sourceProviders[id] ?? runtimeProviders[id];
-    const envKey = envRefFrom(p?.apiKey);
-    const resolvedUrl = resolveProviderBaseUrl(p?.baseUrl, envObj);
+    const rc = isRecord(routingChannels[id]) ? routingChannels[id] : null;
+    const isDisabledChannel = rc?.enabled === false && !Object.hasOwn(sourceProviders, id) && !Object.hasOwn(runtimeProviders, id);
+    const p = sourceProviders[id] ?? runtimeProviders[id] ?? rc;
+    const envKey = isDisabledChannel ? (safeString(rc.apiKeyEnv, 120) ?? null) : envRefFrom(p?.apiKey);
+    const rawBaseUrl = isDisabledChannel ? (rc.baseUrlEnv ? `\${${rc.baseUrlEnv}}` : rc.baseUrl) : p?.baseUrl;
+    const resolvedUrl = resolveProviderBaseUrl(rawBaseUrl, envObj);
+    const extraEnvKeys = isDisabledChannel && Array.isArray(rc.extraEnvKeys)
+      ? rc.extraEnvKeys.filter(k => typeof k === 'string' && ENV_KEY_NAME.test(k))
+      : [];
     const uses = providerUses.get(id) ?? [];
-    if (envKey && !uses.length) {
-      addEnvUse(envKey, {id: `provider-${id}`, label: `已声明渠道 ${id}（未入主对话链）`, enabled: false});
-    }
-    if (resolvedUrl.baseUrlEnv) {
-      addEnvUse(resolvedUrl.baseUrlEnv, {id: `provider-url-${id}`, label: `渠道 ${id} 接口地址`, enabled: uses.length > 0});
+    if (isDisabledChannel) {
+      if (envKey) addEnvUse(envKey, {id: `reserved-${id}-key`, label: `暂存渠道 ${id}（未启用）`, enabled: false});
+      for (const ek of extraEnvKeys) {
+        addEnvUse(ek, {id: `reserved-${id}-${ek}`, label: `暂存渠道 ${id}（未启用 · 备用接口）`, enabled: false});
+      }
+      if (resolvedUrl.baseUrlEnv) {
+        addEnvUse(resolvedUrl.baseUrlEnv, {id: `reserved-${id}-url`, label: `暂存渠道 ${id} 接口地址（未启用）`, enabled: false});
+      }
+    } else {
+      if (envKey && !uses.length) {
+        addEnvUse(envKey, {id: `provider-${id}`, label: `已声明渠道 ${id}（未入主对话链）`, enabled: false});
+      }
+      if (resolvedUrl.baseUrlEnv) {
+        addEnvUse(resolvedUrl.baseUrlEnv, {id: `provider-url-${id}`, label: `渠道 ${id} 接口地址`, enabled: uses.length > 0});
+      }
     }
     const models = Array.isArray(p?.models) ? p.models.map(m => {
       const obj = isRecord(m) ? m : {id: String(m)};
@@ -596,10 +619,13 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
     }) : [];
     return {
       id,
+      enabled: !isDisabledChannel,
+      comment: safeString(rc?.comment, 200),
       baseUrl: resolvedUrl.display,
       baseUrlEnv: resolvedUrl.baseUrlEnv,
       api: safeString(p?.api, 60),
       envKey,
+      extraEnvKeys,
       envState: envKeyState(envObj, envKey),
       inChatChain: chatProviderSet.has(id),
       models,
@@ -609,10 +635,23 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
     };
   });
 
+  // Register paper credentialMap references from model-routing.json so shared keys show paper usage
+  const paperCredMap = isRecord(routing?.slots?.papers?.credentialMap) ? routing.slots.papers.credentialMap : {};
+  for (const [targetId, srcKey] of Object.entries(paperCredMap)) {
+    if (ENV_KEY_NAME.test(targetId) && typeof srcKey === 'string' && ENV_KEY_NAME.test(srcKey)) {
+      addEnvUse(srcKey, {
+        id: `paper-map-${targetId}`,
+        label: `论文 PDF 翻译（窄注入 → ${targetId}）`,
+        enabled: paperPluginCfg?.liveTranslationEnabled === true,
+      });
+    }
+  }
+
   // 7. Build runtime-env.json key matrix (union of present keys and referenced keys)
   const providerUrlEnvSet = new Set(providers.map(p => p.baseUrlEnv).filter(Boolean));
   const modelEnvKeySet = new Set([
     ...providers.map(p => p.envKey).filter(Boolean),
+    ...providers.flatMap(p => p.extraEnvKeys ?? []),
     ...providerUrlEnvSet,
     ...voiceProviders.map(v => v.envKey).filter(Boolean),
   ]);
@@ -717,15 +756,18 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
   return {
     generatedAt: new Date().toISOString(),
     sourceAvailable: source !== null,
+    routingAvailable: routing !== null,
     runtimeAvailable: runtime !== null,
     envAvailable: envObj !== null,
+    credentialsEnvExists,
     aligned: source && runtime ? drift.length === 0 : null,
     drift,
     summary: {
       primaryModel: activeChain.primary,
       fallbackCount: activeChain.fallbacks.length,
-      providerCount: providers.length,
-      usedProviderCount: providers.filter(p => p.usedBy.length > 0).length,
+      providerCount: providers.filter(p => p.enabled).length,
+      reservedProviderCount: providers.filter(p => !p.enabled).length,
+      usedProviderCount: providers.filter(p => p.enabled && p.usedBy.length > 0).length,
       envTotal: envKeys.filter(k => k.state !== 'missing').length,
       envMissingCount: envKeys.filter(k => k.state === 'missing').length,
       envOrphanCount: envKeys.filter(k => k.orphan).length,

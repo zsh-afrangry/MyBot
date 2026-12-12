@@ -59,7 +59,8 @@ for (const b of data.bindings) {
 }
 
 console.log(`\n[3] 语音合成 (TTS)`);
-console.log(`  默认音色: ${data.voice.defaultVoice ?? '未配置'} | 日限 ${data.voice.dailyLimit ?? '—'} 条 | 单条 ≤ ${data.voice.maxTextChars ?? '—'} 字 | 自动回退: 无`);
+const voiceFb = data.voice.fallbacks?.length ? data.voice.fallbacks.join(' → ') : '无';
+console.log(`  默认音色: ${data.voice.defaultVoice ?? '未配置'} | 回退: ${voiceFb} | 日限 ${data.voice.dailyLimit ?? '—'} 条 | 单条 ≤ ${data.voice.maxTextChars ?? '—'} 字`);
 for (const vp of data.voice.providers) {
   const keyInfo = vp.envKey ? `${vp.envKey} (${stateLabel[vp.envState] ?? vp.envState})` : '无需密钥';
   console.log(`  - ${vp.name} (${vp.id}, .${vp.format}, ${vp.supportsRate ? '支持语速' : '不支持语速'}, ${keyInfo})`);

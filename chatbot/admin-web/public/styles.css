@@ -259,10 +259,21 @@ details[open] .detail-arrow { transform: rotate(180deg); }
 .chain-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
 .chain-card { padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .chain-card.is-primary { border-color: #e2b8c7; background: linear-gradient(180deg, #fff8fa 0%, #fff 45%); }
+.chain-card.is-empty { border-style: dashed; background: #fbf9f8; justify-content: center; }
 .chain-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .chain-ref { margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; }
-.chain-meta { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); gap: 5px 9px; }
-.key-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); background: #f8f4f5; color: #4f3947; font-size: 11px; max-width: 100%; }
+.chain-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.chain-url { overflow-wrap: anywhere; }
+.status-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 12px 15px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.status-strip > div { min-width: 0; }
+.status-strip small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+.channel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.channel-card { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: grid; gap: 9px; align-content: start; min-width: 0; }
+.channel-card.is-reserved { border-style: dashed; background: #faf8f7; }
+.channel-card.is-focused { border-color: var(--rose); background: #fff6f8; }
+.channel-meta { padding-top: 8px; border-top: 1px solid var(--line); }
+.tts-block { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: grid; gap: 8px; }
+.key-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); background: #f8f4f5; color: #4f3947; font-size: 11px; max-width: 100%; width: fit-content; }
 .key-pill .icon { width: 12px; height: 12px; }
 .key-pill.green { background: #edf5ee; border-color: #cde3d0; color: #2f5e45; }
 .key-pill.red { background: #fbecef; border-color: #ecc3cc; color: #962f46; }
@@ -271,9 +282,6 @@ details[open] .detail-arrow { transform: rotate(180deg); }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .filter-pill.is-active { background: var(--rose); border-color: var(--rose); color: #fff; }
 .filter-pill.is-active:hover { background: var(--rose-dark); border-color: var(--rose-dark); }
-.provider-detail { padding: 6px 0 12px; gap: 13px; }
-.provider-meta-grid > div { background: #f8f3f4; }
-.agent-list > details.is-focused { background: #fff6f8; border-radius: 8px; padding: 0 10px; border: 1px solid #e6bccb; }
 tbody tr.is-focused-row { background: #fbeaf0 !important; }
 .voice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 dialog { width: min(650px, calc(100% - 24px)); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid #e9dadd; border-radius: 14px; box-shadow: 0 26px 80px #20132255; background: var(--paper); color: var(--ink); }
@@ -325,8 +333,8 @@ dialog::backdrop { background: #291c2b73; }
   .endpoint-grid, .chain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  .dashboard-grid, .detail-grid, .voice-grid { grid-template-columns: minmax(0, 1fr); }
-  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-grid, .detail-grid, .voice-grid, .channel-grid { grid-template-columns: minmax(0, 1fr); }
+  .summary-grid, .status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero { min-height: 237px; }
   .hero-copy { padding-left: 24px; max-width: 80%; }
   .hero-graphics { right: -10%; width: 62%; opacity: .75; }
