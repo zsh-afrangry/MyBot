@@ -1,6 +1,6 @@
 // Authorized private PDF ingress/egress and owner workspace file staging. Contracts: docs/22, docs/32, docs/38.
 import {createHash} from 'node:crypto';
-import {chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync, writeSync, unlinkSync} from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Documents, documentRoot, MAX_PDF_BYTES, inspectPdf} from '../documents/index.js';
@@ -16,8 +16,9 @@ import https from 'node:https';
 import {Readable} from 'node:stream';
 import {activeSubject, targetSubject} from '../access-control/index.js';
 
+// Deprecated compatibility export; workspace staging is authorized independently of filename extension.
 export const OWNER_WORKSPACE_FILE_TYPES = Object.freeze(['xlsx', 'csv', 'tsv', 'docx', 'txt', 'md', 'json']);
-export const MAX_WORKSPACE_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_WORKSPACE_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_PRIVATE_FILE_BYTES = 50 * 1024 * 1024;
 export const PRIVATE_FILE_KINDS = Object.freeze({
   audio: Object.freeze({
@@ -67,8 +68,8 @@ function sanitizeWorkspaceFilename(rawName, fileType) {
     .normalize('NFC')
     .replace(/[\p{Cc}\p{Cf}]/gu, '_')
     .trim();
-  const suffix = '.' + fileType;
-  const rawStem = base.toLowerCase().endsWith(suffix) ? base.slice(0, -suffix.length) : base;
+  const suffix = fileType && fileType !== 'unknown' ? '.' + fileType : '';
+  const rawStem = suffix && base.toLowerCase().endsWith(suffix) ? base.slice(0, -suffix.length) : base;
   let stem = rawStem.replace(/^\.+/u, '_').replaceAll('/', '_').trim();
   if (!stem) stem = 'file';
   stem = Array.from(stem).slice(0, 120).join('');
@@ -146,6 +147,68 @@ async function downloadPrivateQqFile(a, segment, {
   return {filename, fileId, bytes: Buffer.concat(chunks)};
 }
 
+async function workspaceDownloadUrl(a, segment, {subjectId, signal, apiCall, video}) {
+  const data = segment.data ?? segment;
+  const explicitId = String(data.file_id ?? data.id ?? '');
+  if (video && !explicitId && data.url) {
+    try { return qqFileUrl(data.url); }
+    catch { throw receiveError('file_download_failed', 'QQ video URL is not an approved QQ CDN URL'); }
+  }
+  const id = explicitId || String(data.file ?? '');
+  if (id) {
+    try {
+      const r = await apiCall(a, 'get_private_file_url', {user_id: Number(subjectId), file_id: id, file_hash: String(data.file_hash ?? '')}, signal);
+      return qqFileUrl(r?.url);
+    } catch {
+      signal?.throwIfAborted();
+      if (data.url) {
+        try { return qqFileUrl(data.url); }
+        catch { throw receiveError('file_download_failed', 'QQ file URL is not an approved QQ CDN URL'); }
+      }
+      throw receiveError('file_download_failed', 'QQ file download failed');
+    }
+  }
+  if (video && data.url) {
+    try { return qqFileUrl(data.url); }
+    catch { throw receiveError('file_download_failed', 'QQ video URL is not an approved QQ CDN URL'); }
+  }
+  throw receiveError('missing_qq_file_id', 'Missing QQ file ID');
+}
+
+async function streamWorkspaceFile({a, segment, subjectId, signal, apiCall, fetcher, directory, safeName, maxBytes, sizeErrorCode, downloadErrorCode, video}) {
+  const data = segment.data ?? segment;
+  const url = await workspaceDownloadUrl(a, segment, {subjectId, signal, apiCall, video});
+  const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000);
+  let fd, tempPath, completed = false, size = 0;
+  const hash = createHash('sha256');
+  try {
+    const response = await fetcher(url, {redirect: 'manual', signal: stop});
+    if (response.status !== 200 || !response.body) throw receiveError(downloadErrorCode, 'QQ file download failed');
+    if (Number(response.headers.get('content-length')) > maxBytes) throw receiveError(sizeErrorCode, 'File exceeds size limit');
+    tempPath = path.join(directory, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    fd = openSync(tempPath, 'wx', 0o600);
+    for await (const part of response.body) {
+      signal?.throwIfAborted();
+      const chunk = Buffer.from(part);
+      size += chunk.length;
+      if (size > maxBytes) throw receiveError(sizeErrorCode, 'File exceeds size limit');
+      hash.update(chunk);
+      let offset = 0;
+      while (offset < chunk.length) offset += writeSync(fd, chunk, offset, chunk.length - offset);
+    }
+    closeSync(fd); fd = undefined;
+    completed = true;
+    return {tempPath, sizeBytes: size, sha256: hash.digest('hex'), fileId: String(data.file_id ?? data.id ?? '')};
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error?.code === sizeErrorCode) throw error;
+    throw receiveError(downloadErrorCode, 'QQ file download failed');
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch {}
+    if (!completed && tempPath && existsSync(tempPath)) try { unlinkSync(tempPath); } catch {}
+  }
+}
+
 export async function stagePdf(segment, cfg, {subjectId, signal, apiCall = onebot, fetcher = fetchQqFile, inspect} = {}) {
   const a = account(cfg), data = segment.data ?? segment;
   subjectId ??= a.ownerId;
@@ -188,14 +251,13 @@ export async function stageAttachment(segment, cfg, {
 } = {}) {
   const a = account(cfg), data = segment.data ?? segment;
   subjectId ??= a.ownerId;
-  const rawName = String(data.name ?? data.file_name ?? data.file ?? '');
+  const video = segment.type === 'video';
+  let rawName = String(data.name ?? data.file_name ?? data.file ?? '');
+  if (video && (!rawName || !/\.[a-z0-9]{1,16}$/iu.test(path.basename(rawName.replaceAll('\\', '/'))))) rawName = 'video.mp4';
   const fileType = /\.([a-z0-9]{1,16})$/i.exec(rawName)?.[1].toLowerCase() ?? 'unknown';
   if (fileType === 'pdf') {
     const doc = await stagePdf(segment, cfg, {subjectId, signal, apiCall, fetcher, inspect});
     return {...doc, kind: 'pdf'};
-  }
-  if (!OWNER_WORKSPACE_FILE_TYPES.includes(fileType)) {
-    throw receiveError('unsupported_file_type', 'Unsupported QQ attachment type');
   }
   const subject = activeSubject(cfg, subjectId);
   if (subject.role !== 'owner' || subject.permissions['documents.read'] !== true) {
@@ -205,38 +267,29 @@ export async function stageAttachment(segment, cfg, {
   if (!hostControlEntry || hostControlEntry.enabled !== true || !hostControlEntry.config?.hostPaths?.defaultWorkspace) {
     throw receiveError('unsupported_file_type', 'Workspace file staging is not enabled');
   }
-  const {filename, bytes} = await downloadPrivateQqFile(a, segment, {
-    subjectId,
-    signal,
-    apiCall,
-    fetcher,
-    maxBytes: MAX_WORKSPACE_FILE_BYTES,
-    sizeErrorCode: 'file_size_limit_exceeded',
-    downloadErrorCode: 'file_download_failed',
-  });
-  activeSubject(cfg, subjectId, 'documents.read');
+  const base = path.basename(rawName.replaceAll('\\', '/')).normalize('NFC');
+  const normalEnvExtension = base.toLowerCase() === '.env.csv';
+  if (isRedlineFilename(base) && !normalEnvExtension) throw receiveError('unsupported_file_type', 'Redline filename is not allowed');
+  if (Number(data.size ?? data.file_size) > MAX_WORKSPACE_FILE_BYTES) throw receiveError('file_size_limit_exceeded', 'File exceeds size limit');
 
   const dayDir = shanghaiDayString(now());
   const {cfg: filesCfg, redlineList, directory} = ensureWorkspaceSubdir(hostControlEntry.config.hostPaths, ['qq-inbox', dayDir]);
-  const fileHash = bufferSha256(bytes);
-  const safeName = sanitizeWorkspaceFilename(filename, fileType);
-  const targetPath = path.join(directory, `${fileHash.slice(0, 12)}_${safeName}`);
-  const safeTarget = resolveSafeUserPath(targetPath, filesCfg, redlineList, {forWrite: true, allowRootItself: false});
-
-  if (safeTarget.exists) {
-    const existing = readFileSync(safeTarget.canonicalPath);
-    if (bufferSha256(existing) !== fileHash) {
-      const tmp = path.join(directory, `.tmp-${process.pid}-${Date.now()}-${safeName}`);
-      writeFileSync(tmp, bytes, {mode: 0o600});
-      renameSync(tmp, safeTarget.canonicalPath);
-      chmodSync(safeTarget.canonicalPath, 0o600);
-    }
-  } else {
-    const tmp = path.join(directory, `.tmp-${process.pid}-${Date.now()}-${safeName}`);
-    writeFileSync(tmp, bytes, {mode: 0o600});
-    renameSync(tmp, safeTarget.canonicalPath);
-    chmodSync(safeTarget.canonicalPath, 0o600);
-  }
+  const safeName = sanitizeWorkspaceFilename(rawName, fileType);
+  const streamed = await streamWorkspaceFile({a, segment, subjectId, signal, apiCall, fetcher, directory, safeName,
+    maxBytes: MAX_WORKSPACE_FILE_BYTES, sizeErrorCode: 'file_size_limit_exceeded', downloadErrorCode: 'file_download_failed', video});
+  const {tempPath, sizeBytes, sha256: fileHash} = streamed;
+  let canonicalTarget;
+  try {
+    activeSubject(cfg, subjectId, 'documents.read');
+    const targetPath = path.join(directory, `${fileHash.slice(0, 12)}_${safeName}`);
+    const safeTarget = resolveSafeUserPath(targetPath, filesCfg, redlineList, {forWrite: true, allowRootItself: false});
+    canonicalTarget = safeTarget.canonicalPath;
+    if (safeTarget.exists) {
+      const existing = fileSha256(safeTarget.canonicalPath);
+      if (existing === fileHash) unlinkSync(tempPath);
+      else { renameSync(tempPath, safeTarget.canonicalPath); chmodSync(safeTarget.canonicalPath, 0o600); }
+    } else { renameSync(tempPath, safeTarget.canonicalPath); chmodSync(safeTarget.canonicalPath, 0o600); }
+  } catch (error) { try { unlinkSync(tempPath); } catch {} throw error; }
 
   traceWorkspaceFile(a, {
     kind: 'qq.workspace_file_receive',
@@ -246,7 +299,7 @@ export async function stageAttachment(segment, cfg, {
     },
     data: {
       fileType,
-      sizeBytes: bytes.length,
+      sizeBytes,
       sha256: fileHash,
       status: 'staged_to_workspace',
     },
@@ -254,9 +307,9 @@ export async function stageAttachment(segment, cfg, {
 
   return {
     kind: 'workspace_file',
-    path: safeTarget.canonicalPath,
+    path: canonicalTarget,
     sha256: fileHash,
-    sizeBytes: bytes.length,
+    sizeBytes,
   };
 }
 stageAttachment.supportsWorkspaceFiles = true;
@@ -467,6 +520,14 @@ function sanitizeUploadFileName(fileName, allowedExts) {
   return `${safeStem}${ext}`;
 }
 
+function sanitizeWorkspaceUploadName(fileName) {
+  if (typeof fileName !== 'string' || !fileName.trim() || fileName.length > 160
+    || /[\x00-\x1f\x7f-\x9f/\\]/u.test(fileName)) throw Object.assign(Error('Invalid QQ upload file name'), {code: 'invalid_file_name'});
+  const safe = fileName.normalize('NFC').trim();
+  if (!safe || isRedlineFilename(safe)) throw Object.assign(Error('Redline filename is not allowed'), {code: 'files_redline_denied'});
+  return safe;
+}
+
 export async function sendFile({
   cfg,
   to,
@@ -480,24 +541,35 @@ export async function sendFile({
   dailyLimit = 20,
   assertDirectAdapterHandoff,
   allowedRoots,
+  redlineChecker,
   apiCall = onebot,
 }) {
   signal?.throwIfAborted();
   if (typeof key !== 'string' || !key || key.length > 512) {
     throw Object.assign(Error('Stable file delivery key required'), {code: 'invalid_delivery_key'});
   }
+  const workspace = kind === 'workspace';
   const spec = Object.hasOwn(PRIVATE_FILE_KINDS, kind) ? PRIVATE_FILE_KINDS[kind] : null;
-  if (!spec) {
+  if (!spec && !workspace) {
     throw Object.assign(Error(`Unsupported QQ file kind: ${String(kind)}`), {code: 'unsupported_file_kind'});
   }
-  if (typeof contentType !== 'string' || !spec.mimes.includes(contentType)) {
+  if (!workspace && (typeof contentType !== 'string' || !spec.mimes.includes(contentType))) {
     throw Object.assign(Error(`Unsupported contentType for ${kind}: ${String(contentType)}`), {code: 'unsupported_content_type'});
   }
   if (typeof text !== 'string' || text.length > 500) {
     throw Object.assign(Error('Invalid QQ file caption'), {code: 'invalid_file_caption'});
   }
-  const safeName = sanitizeUploadFileName(fileName, spec.exts);
+  const safeName = workspace ? sanitizeWorkspaceUploadName(fileName) : sanitizeUploadFileName(fileName, spec.exts);
   const {canonicalPath, sizeBytes, sha256} = resolveControlledFile(filePath, allowedRoots, MAX_PRIVATE_FILE_BYTES);
+  if (workspace) {
+    const realRoots = allowedRoots.filter(root => existsSync(root)).map(root => realpathSync(root)).filter(root => canonicalPath.startsWith(root + path.sep));
+    if (!realRoots.length || canonicalPath.slice(realRoots.sort((a,b) => b.length-a.length)[0].length + 1).split(path.sep).some(isRedlineFilename)) {
+      throw Object.assign(Error('Redline path is not allowed'), {code: 'files_redline_denied'});
+    }
+    redlineChecker?.(canonicalPath);
+    contentType ??= 'application/octet-stream';
+    if (typeof contentType !== 'string' || !contentType || /[\x00-\x1f]/u.test(contentType)) throw Object.assign(Error('Invalid contentType'), {code: 'unsupported_content_type'});
+  }
   const a = account(cfg);
   const target = targetSubject(to, cfg, 'qq.file.reply').qq;
   const subjectPrefix = subjectDeliveryPrefix(target, a.ownerId);

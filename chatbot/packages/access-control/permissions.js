@@ -5,7 +5,7 @@ export const SHARED_PERMISSIONS = Object.freeze([
   'papers.import', 'papers.read', 'papers.translate', 'papers.cancel',
 ]);
 export const OWNER_PERMISSIONS = Object.freeze([
-  'papers.rename', 'documents.read',
+  'papers.rename', 'documents.read', 'qq.workspace.send',
   'commands.admin', 'access.manage', 'stickers.use', 'voice.speak', 'mail.status', 'mail.draft', 'mail.send', 'mail.history',
   'mail.inbox.read', 'mail.inbox.attachment', 'mail.inbox.manage',
   'weather.read', 'profile.read', 'profile.manage', 'planning.read', 'planning.manage',
@@ -38,6 +38,7 @@ const DIRECT = {
   knowledge_bills_get: 'bills.read', knowledge_bill_add: 'bills.manage', knowledge_bill_manage: 'bills.manage',
   sessions_list: 'sessions.read', sessions_history: 'sessions.read',
   kurumi_document_send: 'qq.file.reply',
+  kurumi_qq_send: 'qq.workspace.send',
 };
 const CONFIRMATION = {
   flights: ['flights.track', 'flights.track'],

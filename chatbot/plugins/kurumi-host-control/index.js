@@ -6,10 +6,12 @@ import {createRuntimeTraceSink} from '../../packages/observability/index.js';
 import {isWakeSession} from '../../packages/proactive-core/policy.js';
 import {createProactiveComponent} from './proactive/index.js';
 import {registerOfficeRead} from './office-read.js';
+import {registerQqSend} from './qq-send.js';
 
 export default {id: 'kurumi-host-control', name: 'Kurumi host controls', register(api) {
   const proactive = createProactiveComponent().register(api);
   registerOfficeRead(api);
+  registerQqSend(api);
   if (api.registrationMode !== undefined && api.registrationMode !== 'full') return;
 
   const cfg = api.config;

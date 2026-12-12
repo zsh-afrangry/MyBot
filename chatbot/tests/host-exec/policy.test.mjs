@@ -233,13 +233,16 @@ test('canonical config unlocks main only and keeps researcher and members explic
   const source = JSON.parse(fs.readFileSync(path.join(repo, 'config/runtime.config.json')));
   const access = JSON.parse(fs.readFileSync(path.join(repo, 'config/access-control.json')));
   const cfg = compileAccessConfig(source, access), main = cfg.agents.entries.main;
-  assert.equal(access.revision, 28); assert.equal(main.tools.profile, 'full');
+  assert.equal(access.revision, 32); assert.equal(main.tools.profile, 'full');
+  assert(main.tools.alsoAllow.includes('kurumi_qq_send'));
   assert.deepEqual(main.tools.deny, ['message', 'gateway']); assert.deepEqual(cfg.tools.deny, ['message', 'gateway']);
   assert.equal(cfg.tools.fs.workspaceOnly, false); assert.equal(main.tools.exec.timeoutSeconds, 120);
   assert.equal(cfg.agents.defaults.subagents.model, 'cortex/gpt-6.1-sol');
   assert.equal(main.subagents.thinking, 'max'); assert.deepEqual(main.subagents.allowAgents, ['main']);
   assert.equal(cfg.browser.headless, true); assert(cfg.plugins.allow.includes('browser'));
   assert.deepEqual(cfg.agents.entries.researcher, source.agents.entries.researcher);
+  assert(!Object.values(cfg.agents.entries).filter(entry => entry !== main && entry !== source.agents.entries.researcher)
+    .some(entry => entry.tools?.alsoAllow?.includes('kurumi_qq_send')));
   assert.equal(toolPermission('process'), 'host.exec');
   assert.equal(toolPermission('agents_wait'), 'host.subagent'); assert.equal(toolPermission('agents_list'), 'host.subagent');
   assert.equal(toolPermission('skills_read'), 'host.fs'); assert.equal(toolPermission('skills_search'), 'host.fs');

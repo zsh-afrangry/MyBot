@@ -118,6 +118,7 @@
             "kurumi_pdf",
             "kurumi_translate",
             "kurumi_document_send",
+            "kurumi_qq_send",
             "knowledge_bills_get",
             "knowledge_bill_add",
             "knowledge_bill_manage",

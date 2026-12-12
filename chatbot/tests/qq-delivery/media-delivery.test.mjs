@@ -106,8 +106,8 @@ async function createFixture() {
   };
 }
 
-test('MAX_WORKSPACE_FILE_BYTES is aligned to 20 MiB and MAX_PRIVATE_FILE_BYTES is 50 MiB', () => {
-  assert.equal(MAX_WORKSPACE_FILE_BYTES, 20 * 1024 * 1024);
+test('MAX_WORKSPACE_FILE_BYTES and MAX_PRIVATE_FILE_BYTES are both 50 MiB', () => {
+  assert.equal(MAX_WORKSPACE_FILE_BYTES, 50 * 1024 * 1024);
   assert.equal(MAX_PRIVATE_FILE_BYTES, 50 * 1024 * 1024);
 });
 
@@ -400,6 +400,73 @@ test('sendVoice sends standalone record segment with file:// URI, replay, quota,
       }),
       err => err.code === 'file_size_limit_exceeded',
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('sendFile kind=workspace uploads arbitrary non-redline files and blocks redline names/paths', async () => {
+  const f = await createFixture();
+  try {
+    const zipPath = path.join(f.allowedRoot, 'bundle.zip');
+    fs.writeFileSync(zipPath, Buffer.from('PK\x03\x04stub'));
+    const uploaded = await sendFile({
+      cfg: f.cfg,
+      to: OWNER,
+      filePath: zipPath,
+      fileName: 'bundle.zip',
+      kind: 'workspace',
+      key: 'ws-zip-1',
+      allowedRoots: [f.allowedRoot],
+    });
+    assert.equal(uploaded.channel, 'kurumi-qq');
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].action, 'upload_private_file');
+    assert.equal(f.calls[0].args.name, 'bundle.zip');
+
+    // Extensionless file works in workspace mode
+    const plainPath = path.join(f.allowedRoot, 'README');
+    fs.writeFileSync(plainPath, Buffer.from('hello'));
+    const plain = await sendFile({
+      cfg: f.cfg,
+      to: OWNER,
+      filePath: plainPath,
+      fileName: 'README',
+      kind: 'workspace',
+      key: 'ws-readme-1',
+      allowedRoots: [f.allowedRoot],
+    });
+    assert.equal(plain.channel, 'kurumi-qq');
+    assert.equal(f.calls.length, 2);
+
+    // Redline filename and redline path segment are rejected before upload
+    const envPath = path.join(f.allowedRoot, '.env');
+    fs.writeFileSync(envPath, Buffer.from('SECRET=1'));
+    await assert.rejects(
+      () => sendFile({
+        cfg: f.cfg,
+        to: OWNER,
+        filePath: envPath,
+        fileName: 'safe.txt',
+        kind: 'workspace',
+        key: 'ws-redline-1',
+        allowedRoots: [f.allowedRoot],
+      }),
+      err => err.code === 'files_redline_denied',
+    );
+    await assert.rejects(
+      () => sendFile({
+        cfg: f.cfg,
+        to: OWNER,
+        filePath: zipPath,
+        fileName: 'id_rsa',
+        kind: 'workspace',
+        key: 'ws-redline-2',
+        allowedRoots: [f.allowedRoot],
+      }),
+      err => err.code === 'files_redline_denied',
+    );
+    assert.equal(f.calls.length, 2);
   } finally {
     await f.close();
   }

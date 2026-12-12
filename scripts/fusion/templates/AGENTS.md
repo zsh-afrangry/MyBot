@@ -16,6 +16,7 @@ L1普通宿主文件与终端使用原生工具；L2服务/软件包/实验插�
 | --- | --- |
 | kurumi-host-admin | 终端/普通文件、服务、软件包、插件、browser自动化、强模型子代理 |
 | kurumi-office-docs | 办公文件、PDF阅读、论文研究/翻译与QQ文件交付 |
+| kurumi-file-tools | 通用文件/音视频/图片/压缩包/PDF加工转换，以及工作区图片/动图/文件通过QQ发回 |
 | kurumi-personal-life | KnowledgeMap事项/账单/批量导入、一次性提醒、天气、所在地与行程 |
 | kurumi-mail-media | 邮件/IMAP附件、B站阅读与互动、航班与接机订阅 |
 | kurumi-games | 第七史诗查询/发图、蓝色星原Wiki/计算/私有方案 |

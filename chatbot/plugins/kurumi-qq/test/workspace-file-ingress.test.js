@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {handleInbound} from '../src/inbound.js';
+import {handleInbound, parseInbound} from '../src/inbound.js';
 import {stageAttachment} from '../../../packages/qq-delivery/index.js';
 import {collectEvents, filterEvents} from '../../../packages/log-query/index.js';
 import {withAccess, memberRow, MEMBER, OWNER} from '../../../tests/access-control/fixtures.mjs';
@@ -118,12 +118,9 @@ test('Member QQ upload of .xlsx is strictly rejected before any download', async
 
 test('Redline-named owner upload like .env.xlsx is neutralized before saving, and .env is rejected', async t => {
   const {cfg} = setupFixture(t, OWNER);
-  await assert.rejects(
-    stageAttachment(
-      {type: 'file', data: {name: '.env', file_id: 'f-env-1'}},
-      cfg,
-      {subjectId: OWNER, apiCall: async () => { throw Error('must not download'); }},
-    ),
+  for (const name of ['.env', 'id_rsa', 'private.pem', '.env.local']) await assert.rejects(
+    stageAttachment({type: 'file', data: {name, file_id: 'f-redline'}}, cfg,
+      {subjectId: OWNER, apiCall: async () => { throw Error('must not download'); }}),
     {code: 'unsupported_file_type'},
   );
 
@@ -139,6 +136,54 @@ test('Redline-named owner upload like .env.xlsx is neutralized before saving, an
   );
   assert(!path.basename(staged.path).endsWith('_.env.csv'));
   assert(path.basename(staged.path).includes('_env.csv'));
+});
+
+test('Owner stages arbitrary extensions and extensionless files with streamed bytes', async t => {
+  const {cfg, kurumiSpace} = setupFixture(t, OWNER);
+  for (const [name, id] of [['clip.mp4', 'v1'], ['archive.zip', 'z1'], ['README', 'r1']]) {
+    const bytes = Buffer.from(`payload:${name}`);
+    const staged = await stageAttachment({type: 'file', data: {name, file_id: id, size: bytes.length}}, cfg, {
+      subjectId: OWNER, apiCall: async () => ({url: 'https://multimedia.nt.qq.com/download?file=' + id}),
+      fetcher: async () => new Response(new ReadableStream({start(controller) { controller.enqueue(bytes.subarray(0, 3)); controller.enqueue(bytes.subarray(3)); controller.close(); }}), {status: 200}),
+    });
+    assert.equal(fs.readFileSync(staged.path).toString(), bytes.toString());
+    assert(!path.basename(staged.path).endsWith('.unknown'));
+    assert.equal(fs.statSync(staged.path).mode & 0o777, 0o600);
+  }
+  assert.equal(fs.readdirSync(path.join(kurumiSpace, 'qq-inbox')).length, 1);
+});
+
+test('Owner video segments support file ID and approved CDN URL; video-only messages are admitted', async t => {
+  const {cfg} = setupFixture(t, OWNER);
+  const videoOnly = parseInbound({post_type: 'message', message_type: 'private', self_id: Number(BOT), user_id: Number(OWNER), message_id: 950,
+    message: [{type: 'video', data: {url: 'https://multimedia.nt.qq.com/video'}}]}, cfg, BOT);
+  assert.equal(videoOnly.videos.length, 1);
+  let apiCalls = 0;
+  const fromId = await stageAttachment({type: 'video', data: {file_id: 'video-id', url: 'https://multimedia.nt.qq.com/fallback'}}, cfg, {
+    subjectId: OWNER, apiCall: async () => { apiCalls++; return {url: 'https://multimedia.nt.qq.com/primary'}; },
+    fetcher: async url => { assert.match(url, /primary/u); return new Response(Buffer.from('video-id-bytes'), {status: 200}); },
+  });
+  assert.equal(apiCalls, 1); assert.match(fromId.path, /video\.mp4$/u);
+  const fromUrl = await stageAttachment({type: 'video', data: {name: 'clip.mov', url: 'http://multimedia.nt.qq.com/video'}}, cfg, {
+    subjectId: OWNER, apiCall: async () => { throw Error('no id expected'); },
+    fetcher: async url => { assert.match(url, /^https:/u); return new Response(Buffer.from('video-url-bytes'), {status: 200}); },
+  });
+  assert.match(fromUrl.path, /clip\.mov$/u);
+  let called = false;
+  await assert.rejects(stageAttachment({type: 'video', data: {url: 'http://127.0.0.1/private'}}, cfg, {subjectId: OWNER,
+    apiCall: async () => { called = true; }, fetcher: async () => { called = true; }}), {code: 'file_download_failed'});
+  assert.equal(called, false);
+});
+
+test('Oversized streamed workspace file is rejected and its temporary file is removed', async t => {
+  const {cfg, kurumiSpace} = setupFixture(t, OWNER);
+  const oversized = Buffer.alloc(50 * 1024 * 1024 + 1, 1);
+  await assert.rejects(stageAttachment({type: 'file', data: {name: 'large.mp4', file_id: 'large'}}, cfg, {
+    subjectId: OWNER, apiCall: async () => ({url: 'https://multimedia.nt.qq.com/large'}),
+    fetcher: async () => new Response(new ReadableStream({start(controller) { controller.enqueue(oversized); controller.close(); }}), {status: 200}),
+  }), {code: 'file_size_limit_exceeded'});
+  const day = path.join(kurumiSpace, 'qq-inbox', new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai'}).format(new Date()));
+  assert.deepEqual(fs.readdirSync(day), []);
 });
 
 test('handleInbound routes staged_to_workspace attachment directly to model with real path in qq_attachment_results', async t => {

@@ -12,7 +12,7 @@ import {syntheticPersona} from '../acceptance/configured-dialogue.mjs';
 import {ownerPolicy, memberRow, OWNER, MEMBER, OTHER} from '../access-control/fixtures.mjs';
 
 const source = fileURLToPath(new URL('../../../', import.meta.url));
-const skillNames = ['kurumi-diagnostics', 'kurumi-games', 'kurumi-host-admin', 'kurumi-mail-media',
+const skillNames = ['kurumi-diagnostics', 'kurumi-file-tools', 'kurumi-games', 'kurumi-host-admin', 'kurumi-mail-media',
   'kurumi-office-docs', 'kurumi-personal-life'];
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kurumi-persona-test-'));
@@ -36,7 +36,7 @@ test('Shared identity is identical; owner relationship and private facts never e
   const f = fixture(t);
   f.persona.userFile += '\nOWNER_PRIVATE_FACT_SENTINEL\n'; f.save();
   const projected = personaFiles(f.repo, f.state).files;
-  assert.equal(projected.size, 18);
+  assert.equal(projected.size, 19);
   const owner = path.join(f.state, 'workspace');
   assert.match(projected.get(path.join(owner, 'USER.md')), /persona-relationship-owner-v1/u);
   assert.match(projected.get(path.join(owner, 'SOUL.md')), /你已经有恋人/u);
@@ -75,7 +75,7 @@ test('Only enabled chat identities receive persona files', t => {
   const f = fixture(t); f.policy.subjects.find(row => row.qq === OTHER).enabled = false;
   fs.writeFileSync(path.join(f.repo, 'config/access-control.json'), JSON.stringify(f.policy));
   const projected = personaFiles(f.repo, f.state).files;
-  assert.equal(projected.size, 14);
+  assert.equal(projected.size, 15);
   assert([...projected.keys()].every(file => !file.includes(`/users/${OTHER}/`)));
 });
 
@@ -198,9 +198,9 @@ test('Projection destination symlinks cannot redirect persona writes', t => {
   assert(!fs.existsSync(path.join(outside, 'SOUL.md')));
 });
 
-test('All six validated skills project verbatim to owner only, including isolated model personas', t => {
+test('All seven validated skills project verbatim to owner only, including isolated model personas', t => {
   const f = fixture(t), projected = personaFiles(f.repo, f.state);
-  assert.equal(projected.ownerSkillCount, 6);
+  assert.equal(projected.ownerSkillCount, 7);
   assert.deepEqual([...ownerWorkspaceSkills(f.repo).keys()], skillNames);
   const config = JSON.parse(fs.readFileSync(path.join(f.repo, 'config/runtime.config.json'), 'utf8'));
   const isolated = path.join(f.root, 'isolated-model');
@@ -235,7 +235,7 @@ test('Diff is read-only; apply atomically updates and prunes managed skills, pre
   fs.symlinkSync(path.dirname(custom), path.join(skills, 'custom-link'));
   const log = line => lines.push(line);
   const preview = syncPersona(f.repo, f.state, {diff: true, log});
-  assert.equal(preview.changes.length, 18);
+  assert.equal(preview.changes.length, 19);
   assert.deepEqual(preview.stale, [obsolete, sibling]);
   assert(lines.includes('STALE workspace/skills/kurumi-obsolete/SKILL.md'));
   assert(!fs.existsSync(path.join(f.state, 'workspace/AGENTS.md')));
