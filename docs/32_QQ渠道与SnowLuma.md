@@ -93,3 +93,7 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 ```
 
 离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 175/175 含 `workspace-image-ingress` 与 `progress-transitions`）、`kurumi-sim` 真实模型入站图片脚本处理、隔离 Gateway 闭环，以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放，以及语音条 `record` 发送与客户端试听均已验收通过。
+
+## 进行中：通用文件处理与 QQ 文件收发
+
+- 主人 QQ 附件入站去后缀白名单与流式落盘、`video` 段兼容及通用出站文件支持见[文档41](41_通用文件处理与QQ文件收发.md#进行中通用文件处理与-qq-文件收发)。
