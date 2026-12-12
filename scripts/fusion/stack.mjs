@@ -413,7 +413,8 @@ function printUrls() {
   if (state?.access_key && state?.tailnet_authority) {
     console.log(`  KnowledgeMap Tailscale 入口：https://${state.tailnet_authority}/_km/login#key=${state.access_key}`);
   }
-  if (state?.access_key) console.log(`  KnowledgeMap 本机入口：http://127.0.0.1:8020/_km/login#key=${state.access_key}`);
+  const kmPort = state?.port ?? km?.ports?.[0] ?? 3081;
+  if (state?.access_key) console.log(`  KnowledgeMap 本机入口：http://127.0.0.1:${kmPort}/_km/login#key=${state.access_key}`);
   console.log('  SnowLuma WebUI：http://127.0.0.1:3082/');
   console.log('  Fusion 管理台：http://127.0.0.1:3085/（登录口令：cat ~/.local/state/kurumi-admin-web/access-key）');
 }
@@ -758,10 +759,10 @@ function cmdLogs(argv) {
 
 // ---------------------------------------------------------------- doctor
 
-export function tailscaleProxyIssues(tailscale) {
+export function tailscaleProxyIssues(tailscale, port = 3081) {
   const handlers = Object.entries(tailscale.Web ?? {});
   const target = handlers.find(([authority]) => authority.endsWith(':8443'))?.[1]?.Handlers?.['/']?.Proxy;
-  return target === 'http://127.0.0.1:8020' ? [] : [`8443 → ${target ?? '未配置'}（应为 8020）`];
+  return target === `http://127.0.0.1:${port}` ? [] : [`8443 → ${target ?? '未配置'}（应为 ${port}）`];
 }
 
 function shortTail(text, lines = 3) {
@@ -897,18 +898,24 @@ async function cmdDoctor(argv) {
   const legacyProblems = legacy.filter(item => item.active === 'active');
   add(legacyProblems.length ? 'fail' : 'ok', '旧消费者已停用', legacyProblems.map(item => item.unit).join('、'), 'systemctl --user stop 旧单元');
 
-  let tailscale = null;
-  try {
-    const result = run('tailscale', ['serve', 'status', '--json'], {timeout: 10000});
-    tailscale = JSON.parse(result.stdout || '{}');
-  } catch {
-    tailscale = null;
-  }
-  if (!tailscale) {
-    add('warn', 'Tailscale Serve 转发', '无法读取 tailscale serve 状态', '检查 tailscale 登录状态');
+  const tailscaleActive = run('systemctl', ['is-active', '--quiet', 'tailscaled.service']).status === 0;
+  if (!tailscaleActive) {
+    add('ok', 'Tailscale Serve 转发', 'tailscaled 已停用，跳过 8443 检查', '');
   } else {
-    const problems = tailscaleProxyIssues(tailscale);
-    add(problems.length ? 'fail' : 'ok', 'Tailscale Serve 转发', problems.join('；'), 'tailscale serve --bg --https=8443 http://127.0.0.1:8020');
+    let tailscale = null;
+    try {
+      const result = run('tailscale', ['serve', 'status', '--json'], {timeout: 10000});
+      tailscale = JSON.parse(result.stdout || '{}');
+    } catch {
+      tailscale = null;
+    }
+    const kmPort = km?.ports?.[0] ?? 3081;
+    if (!tailscale) {
+      add('warn', 'Tailscale Serve 转发', '无法读取 tailscale serve 状态', '检查 tailscale 登录状态');
+    } else {
+      const problems = tailscaleProxyIssues(tailscale, kmPort);
+      add(problems.length ? 'fail' : 'ok', 'Tailscale Serve 转发', problems.join('；'), `tailscale serve --bg --https=8443 http://127.0.0.1:${kmPort}`);
+    }
   }
 
   const portConflicts = [];

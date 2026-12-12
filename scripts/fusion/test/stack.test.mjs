@@ -147,15 +147,15 @@ test('安装预览只包含用户级入口与自启，兼容 --no-sudo', () => {
 });
 
 test('Tailscale 只核对 KnowledgeMap 8443，443 可缺省或供其他服务使用', () => {
-  const km = {Handlers: {'/': {Proxy: 'http://127.0.0.1:8020'}}};
+  const km = {Handlers: {'/': {Proxy: 'http://127.0.0.1:3081'}}};
   for (const other of [null, 'http://127.0.0.1:3080', 'http://127.0.0.1:9000']) {
     const Web = {'fixture.ts.net:8443': km};
     if (other) Web['fixture.ts.net:443'] = {Handlers: {'/': {Proxy: other}}};
     assert.deepEqual(tailscaleProxyIssues({Web}), []);
   }
-  assert.deepEqual(tailscaleProxyIssues({}), ['8443 → 未配置（应为 8020）']);
+  assert.deepEqual(tailscaleProxyIssues({}), ['8443 → 未配置（应为 3081）']);
   assert.deepEqual(tailscaleProxyIssues({Web: {'fixture.ts.net:8443': {Handlers: {'/': {Proxy: 'http://127.0.0.1:9000'}}}}}),
-    ['8443 → http://127.0.0.1:9000（应为 8020）']);
+    ['8443 → http://127.0.0.1:9000（应为 3081）']);
 });
 
 test('旧 DSH 入口仅调用自身服务并保留退出码，拒绝透传整套参数', t => {
