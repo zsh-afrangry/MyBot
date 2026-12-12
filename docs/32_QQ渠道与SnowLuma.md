@@ -16,7 +16,7 @@
 
 当 `kurumi-host-control` 启用并配置 `hostPaths.defaultWorkspace`，且主人具备 `documents.read` 时，主人 QQ 私聊发送的任意非 PDF 普通文件（含 `video` 消息段，单文件 ≤ 50 MiB）由 `qq-delivery.stageAttachment` 流式落盘至默认工作区 `qq-inbox/<YYYY-MM-DD>/`；红线文件名在下载前拒绝，普通文件名清洗后通过 `staged_to_workspace` 路径交由本机工具处理。PDF 按下节[私聊文件入站与分流](#私聊文件入站与分流)进入受管文档库；成员入口严格维持仅限 PDF。
 
-主人 QQ 私聊入站图片（含表情图，每轮最多 3 张）在保持宿主看图 `media` 的同时，向当前回合注入经转义的 `<qq_inbound_images>` 双路径上下文：`mediaRef` 为 `media://inbound/<文件名>`（供浏览器直接上传），并在启用默认工作区时由 `stageWorkspaceImage` 校验普通文件、8 MiB 上限、图像魔数与符号链接祖先，原子抄送（`0600`）至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`（不自动清理），提供 `workspacePath` 供本地脚本处理；抄送失败仅告警不阻断看图。成员不执行抄送且不接收双路引用，`.openclaw-fusion` 的 L3 宿主红线保持不变（见[文档37](37_编码委托扩展与受控电脑管理.md)）。
+主人 QQ 私聊入站图片（含表情图，每轮最多 3 张）在保持宿主看图 `media` 的同时，向当前回合注入经转义的 `<qq_inbound_images>` 双路径上下文：`mediaRef` 为 `media://inbound/<文件名>`（供浏览器直接上传），并在启用默认工作区时由 `stageWorkspaceImage` 校验普通文件、8 MiB 上限、图像魔数与符号链接祖先，原子抄送（`0600`）至 `kurumi-space/qq-inbox/<YYYY-MM-DD>/`（不自动清理），提供 `workspacePath` 供本地脚本处理；抄送失败仅告警不阻断看图。成员不执行抄送且不接收双路引用，`.openclaw-fusion` 的 L3 宿主红线保持不变（见[文档37](37_受控电脑管理.md)）。
 
 ### 私聊文件入站与分流
 

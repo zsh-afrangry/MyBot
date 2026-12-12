@@ -6,24 +6,24 @@
 
 ## 功能
 
-- **TTS 合成**：共享包 `chatbot/packages/voice-tts/` 提供可插拔 `VoiceProvider` 注册表（`providerId/voiceId` 限定音色）、串行队列（最多排队 3 条，超时丢弃）、`.part` 原子磁盘缓存与自动淘汰；内置 **DeepSeek 官方 TTS**（`deepseek/stella` 海星女声·默认、`deepseek/tide` 暗潮男声，复用 `DEEPSEEK_API_KEY`，输出 `.wav`）与 **Edge TTS**（`edge/zh-CN-XiaoyiNeural` 晓伊等 4 个中文音色，输出 `.mp3`）。
+- **TTS 合成**：共享包 `chatbot/packages/voice-tts/` 提供可插拔 `VoiceProvider` 注册表（`providerId/voiceId` 限定音色）、串行队列（最多排队 3 条，超时丢弃）、`.part` 原子磁盘缓存、自动淘汰与默认音色失败自动回退；内置 **Edge TTS**（`edge/zh-CN-XiaoxiaoNeural` 晓晓·默认等 4 个中文音色，免密钥输出 `.mp3`）、**火山方舟豆包 TTS**（`volc-ark/gentle` 温柔女声·默认回退、`volc-ark/lively`、`volc-ark/calm`，调用 `POST {BASEURL1}/contents/generations` 模型 `doubao-seed-audio-1-5-261128`，复用 `BASEURL1_APIKEY1`，输出 `.wav` 并记录 `usage.duration_ms`）与可选的 **DeepSeek TTS** 适配器（生产未配置密钥）。
 - **`kurumi_voice` 工具**：`chatbot/plugins/kurumi-qq/src/voice.js` 注册 owner-only 工具 `kurumi_voice`（`list` / `speak`），主人要求发语音时调用，闲聊/问候等短句场景可自然轻量使用；严肃任务、长回复或含代码/链接/数据表时只发文字；已发成功的语音不重复文字复述。成员、`researcher` 及原生 `tts` 保持禁用。
 
 ## 接口
 
 - **工具与权限**：
-  - 工具 `kurumi_voice`：参数 `action`（`list` | `speak`）、`text`（≤ 300 字）、可选 `voice`（默认 `deepseek/stella`）、可选 `rate`（`+0%` / `-10%` 等）。
+  - 工具 `kurumi_voice`：参数 `action`（`list` | `speak`）、`text`（≤ 300 字）、可选 `voice`（默认 `edge/zh-CN-XiaoxiaoNeural`）、可选 `rate`（`+0%` / `-10%` 等）。合成成功时返回 `voice`、`cached`，火山方舟另返回 `durationMs`（毫秒）；触发回退时返回 `fallbackFrom`。
   - 权限：`voice.speak`（owner-only，登记于 `chatbot/packages/access-control/permissions.js` 与 `config/access-control.json`，[文档 24](24_统一身份与权限管理.md)）。
-- **配置键（`config/runtime.config.json` -> `channels.kurumi-qq.voice`）**：
-  - `defaultVoice`（仓库值 `"deepseek/stella"`）、`dailyLimit`（`20`）、`maxTextChars`（`300`）。
+- **配置键（`config/model-routing.json` -> `slots.voice`，编译至 `channels.kurumi-qq.voice`）**：
+  - `defaultVoice`（仓库值 `"edge/zh-CN-XiaoxiaoNeural"`）、`fallbacks`（仓库值 `["volc-ark/gentle"]`）、`dailyLimit`（`20`）、`maxTextChars`（`300`）。
 
 ## 原理
 
-- **TTS 合成与安全隔离**：`chatbot/packages/voice-tts/` 不反向依赖任何插件，遵循[文档 21](21_后端职责分层与可插拔实现.md)；合成结果原子落盘至 `<stateDir>/voice-cache/`（权限 `0700`/`0600`），日志仅记录字数、音色与耗时，不记录正文原文或密钥；Edge TTS 依赖通过动态 `import` 按需加载，避免可选依赖故障影响宿主启动。
+- **TTS 合成与安全隔离**：`chatbot/packages/voice-tts/` 不反向依赖任何插件，遵循[文档 21](21_后端职责分层与可插拔实现.md)；合成结果原子落盘至 `<stateDir>/voice-cache/`（权限 `0700`/`0600`），日志仅记录字数、音色、耗时与 `durationMs`，不记录正文原文或密钥；火山方舟下载音频前校验 `https:` 且拒绝回环/内网地址；Edge TTS 依赖通过动态 `import` 按需加载，避免可选依赖故障影响宿主启动。
 
 ## 限制与已知问题
 
-- DeepSeek 官方 TTS 接口不支持 `rate` 语速参数（仅 Edge TTS 生效）；单条合成文本上限 300 字，每日受 `dailyLimit` 配额保护。
+- 仅 Edge TTS 与火山方舟豆包支持 `rate` 语速参数（DeepSeek TTS 适配器不支持）；单条合成文本上限 300 字，每日受 `dailyLimit` 配额保护；显式指定 `voice` 时只调用所选音色，不触发默认回退链。
 
 ## 如何验证
 
@@ -33,7 +33,7 @@ npm --prefix chatbot/plugins/kurumi-qq test
 node chatbot/scripts/access-control.mjs --check
 ```
 
-离线单测（`voice-tts` 5/5、`qq-delivery` 6/6、`access-control` 全量、`kurumi-sim` 13/13、`kurumi-qq` 82/82）、`kurumi-sim` 三轮真实模型验证（DeepSeek 海星、Edge 晓伊、成员隔离，0 错误/0 越权）、四项收尾自检以及本人 QQ 客户端双音色对比与生产实聊发语音均已验收通过。
+离线单测（含 Edge / 火山方舟豆包 provider、自动回退、SSRF 拦截、`qq-delivery`、`access-control`、`kurumi-sim`、`kurumi-qq`）与 2026-12-13 真实探针（`edge/zh-CN-XiaoxiaoNeural` 合成 `.mp3`、`volc-ark/gentle` 调用 `doubao-seed-audio-1-5-261128` 合成 `.wav` 并记录 `usage.duration_ms`）及真人 QQ 语音条试听均已验收通过。
 
 ## 进行中：voice-tts 补声明 package.json exports
 

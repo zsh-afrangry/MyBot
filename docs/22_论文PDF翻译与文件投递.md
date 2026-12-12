@@ -24,16 +24,17 @@
 
 用 `kurumi_translate(action=status, jobId)` 查看每份译稿的登记结果和该任务的自动投递。用 `kurumi_document(action=get, documentId)` 回查单个产物的投递和草稿记录。两处均返回 `feedback`。QQ 上传历史和邮件草稿各最多返回最近 10 条匹配记录，更多记录以 `truncated` 标示。
 
-服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生主机工具的受管文件边界见[文档37](37_编码委托扩展与受控电脑管理.md#可信宿主与路径红线)。
+服务端参数取自受管配置，模型不能传端点、密钥、命令、并发、预算或超时；原生主机工具的受管文件边界见[文档37](37_受控电脑管理.md#可信宿主与路径红线)。
 
 ### 默认与登记组合
 
-每次可选厂商、渠道、准确模型、强度、源/目标语言、页码与产物类型，只固定本次任务。默认 DeepSeek 官方 / `deepseek-flash` / `high`，使用 `DEEPSEEK_API_KEY`；登记表 `chatbot/plugins/kurumi-papers/python/profiles.json` 由 Node 和 Python 共用。 014/030/040 只是 GPT 凭据代号；MAX 即 `effort=max`，只在明确指定时使用。
+每次可选厂商、渠道、准确模型、强度、源/目标语言、页码与产物类型，只固定本次任务。默认火山方舟 `volc-ark` / `deepseek-v4-1-flash-economy-261017` / `high`，使用经 `sync-credentials.mjs` 从 `credentials.env` 窄注入至 `paper-credentials.json` 的 `VOLC_ARK_API_KEY`；登记表 `chatbot/plugins/kurumi-papers/python/profiles.json` 由 Node 和 Python 共用，不做跨厂商自动回退。
 
 | 厂商 / 渠道 | 模型 | 强度 | 说明 |
 | --- | --- | --- | --- |
-| DeepSeek / official | `deepseek-flash`、`deepseek-v4-pro` | none、low、high、max | 请求传 `max_output_tokens=393216`（含推理 token），批次用 `text.format=json_schema` |
-| OpenAI / naiccc | `gpt-6.1-sol` | low、medium、high、xhigh、max | 凭据按 014→030→040 选择；未登记可靠输出上限，不传该参数 |
+| Volcengine Ark / volc-ark（默认） | `deepseek-v4-1-flash-economy-261017` | low、medium、high | 原生 `/responses`，`max_output_tokens=32768`，批次用 `text.format=json_schema` |
+| DeepSeek / official | `deepseek-flash`、`deepseek-v4-pro` | none、low、high、max | 可选登记；请求传 `max_output_tokens=393216`，批次用 `text.format=json_schema` |
+| OpenAI / naiccc | `gpt-6.1-sol` | low、medium、high、xhigh、max | 可选登记；凭据按 014→030→040 选择；未登记可靠输出上限，不传该参数 |
 
 只接 GPT 与 DeepSeek，不接 Grok。冲突组合和未登记模型直接拒绝，不静默替换，不切 Chat。指定厂商、模型或唯一渠道时推导其默认强度，不继承另一厂商的字段。`none` 的样式保留不稳定，仍可按明确指定执行。
 
