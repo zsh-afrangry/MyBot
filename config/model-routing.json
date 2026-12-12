@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "channels": {
+    "deepseek": {
+      "comment": "DeepSeek 官方渠道（当前未入主对话链，仅保留给 TTS deepseek/stella；后续可直接替换为新渠道）",
+      "baseUrl": "https://api.deepseek.com",
+      "api": "openai-completions",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "models": [
+        {
+          "id": "deepseek-flash",
+          "name": "DeepSeek Flash",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 32768
+        }
+      ]
+    },
+    "volc-ark": {
+      "comment": "火山方舟（当前承担 Fallback 1、主动唤醒 Fallback、记忆整理器、媒体巡航视觉）",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "api": "openai-completions",
+      "apiKeyEnv": "VOLC_ARK_API_KEY",
+      "models": [
+        {
+          "id": "deepseek-v4-1-flash-economy-261017",
+          "name": "DeepSeek V4.1 Flash Economy (Volcengine Ark)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 32768
+        }
+      ]
+    },
+    "cortex-high": {
+      "comment": "当前主对话主力渠道（支持后续改用 baseUrlEnv 引用 credentials.env 中的 BASEURL1）",
+      "baseUrl": "https://cortexlane.net/v1",
+      "apiKeyFirst": true,
+      "api": "openai-responses",
+      "apiKeyEnv": "CORTEX_API_KEY_2",
+      "models": [
+        {
+          "id": "gpt-6.1-sol",
+          "name": "GPT 6.1 Sol High (Cortex)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 272000,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "supportedReasoningEfforts": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        }
+      ]
+    },
+    "cortex": {
+      "comment": "当前 Fallback 2 / Subagents / 主动唤醒主模型渠道",
+      "baseUrl": "https://cortexlane.net/v1",
+      "apiKeyFirst": true,
+      "api": "openai-responses",
+      "apiKeyEnv": "CORTEX_API_KEY",
+      "models": [
+        {
+          "id": "gpt-6.1-sol",
+          "name": "GPT 6.1 Sol MAX (Cortex)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 272000,
+          "maxTokens": 32000,
+          "compat": {
+            "supportsReasoningEffort": true,
+            "supportedReasoningEfforts": [
+              "max"
+            ]
+          }
+        }
+      ]
+    },
+    "cortex-gemini": {
+      "comment": "当前 Fallback 3 渠道",
+      "baseUrl": "https://cortexlane.net/v1",
+      "apiKeyFirst": true,
+      "api": "openai-completions",
+      "apiKeyEnv": "CORTEX_GEMINI_API_KEY",
+      "models": [
+        {
+          "id": "gemini-4-neon",
+          "name": "Gemini 4 Neon (Cortex)",
+          "reasoning": false,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1000000,
+          "maxTokens": 32768
+        }
+      ]
+    }
+  },
+  "slots": {
+    "chat": {
+      "primary": "cortex-high/gpt-6.1-sol",
+      "fallbacks": [
+        "volc-ark/deepseek-v4-1-flash-economy-261017",
+        "cortex/gpt-6.1-sol",
+        "cortex-gemini/gemini-4-neon"
+      ],
+      "modelParams": {
+        "cortex-high/gpt-6.1-sol": {
+          "thinking": "high"
+        },
+        "volc-ark/deepseek-v4-1-flash-economy-261017": {},
+        "cortex/gpt-6.1-sol": {
+          "thinking": "max"
+        },
+        "cortex-gemini/gemini-4-neon": {}
+      }
+    },
+    "subagents": {
+      "model": "cortex/gpt-6.1-sol",
+      "thinking": "max"
+    },
+    "proactive": {
+      "model": "cortex/gpt-6.1-sol",
+      "fallbacks": [
+        "volc-ark/deepseek-v4-1-flash-economy-261017"
+      ]
+    },
+    "memory": {
+      "organizerModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
+    },
+    "media": {
+      "visionModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
+    },
+    "voice": {
+      "defaultVoice": "deepseek/stella",
+      "dailyLimit": 20,
+      "maxTextChars": 300
+    },
+    "papers": {
+      "comment": "论文翻译 Python 进程保持 Bubblewrap 窄注入隔离；sync-credentials.mjs 按此映射从总表 credentials.env 抽取所需键写入 paper-credentials.json",
+      "credentialMap": {
+        "DEEPSEEK_API_KEY": "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY1_014": "OPENAI_API_KEY1_014",
+        "OPENAI_API_KEY2_030": "OPENAI_API_KEY2_030",
+        "OPENAI_API_KEY3_040": "OPENAI_API_KEY3_040"
+      }
+    }
+  }
+}

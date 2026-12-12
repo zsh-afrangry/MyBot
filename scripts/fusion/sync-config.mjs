@@ -27,6 +27,7 @@ import { STATE_DIR, REPO_ROOT } from './lib/runtime-paths.mjs';
 import {loadExperimentalPlugins, mergeExperimentalPlugins} from './lib/experimental-plugins.mjs';
 import {compileAccessConfig} from '../../chatbot/packages/access-control/config.js';
 import {mergeRuntimeIntent} from '../../chatbot/packages/host-control/runtime-intent.js';
+import {diffRoutingAgainstRuntime} from './lib/model-routing.mjs';
 export {mergeRuntimeIntent};
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -193,7 +194,19 @@ export function syncConfig({repoRoot, stateRoot, rollbackRoot, args = [], log = 
   if (!fs.existsSync(CANONICAL)) throw new Error(`Missing canonical config: ${CANONICAL}`);
   if (!fs.existsSync(LIVE)) throw new Error(`Missing runtime config: ${LIVE} (is the fusion runtime initialised?)`);
 
-  const compiled = compileAccessConfig(JSON.parse(fs.readFileSync(CANONICAL, 'utf8')),
+  const rawIntent = JSON.parse(fs.readFileSync(CANONICAL, 'utf8'));
+  const routingFile = path.join(repoRoot, 'config/model-routing.json');
+  if (fs.existsSync(routingFile)) {
+    const routing = JSON.parse(fs.readFileSync(routingFile, 'utf8'));
+    const check = diffRoutingAgainstRuntime(rawIntent, routing);
+    if (!check.aligned) {
+      log.error(`config/model-routing.json differs from config/runtime.config.json (${check.diffs.length} section(s)): ${check.diffs.map(d => d.path).join(', ')}`);
+      log.error('Run `node scripts/fusion/sync-routing.mjs --diff` then `--apply` first.');
+      return 1;
+    }
+  }
+
+  const compiled = compileAccessConfig(rawIntent,
     JSON.parse(fs.readFileSync(path.join(repoRoot, 'config/access-control.json'), 'utf8')));
   const hostPaths = compiled.plugins?.entries?.['kurumi-host-control']?.config?.hostPaths;
   const experimental = loadExperimentalPlugins(stateRoot, hostPaths);

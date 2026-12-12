@@ -307,3 +307,33 @@ test('install-admin-web.mjs and stack.mjs keep identical release file lists incl
   assert.deepEqual(a, b);
   assert.ok(a.includes('chatbot/admin-web/models.mjs'));
 });
+
+test('GET /api/models resolves ${BASEURL1} env-referenced baseUrl with auth redaction and no orphan flag', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  populateSyntheticConfig(f, {drift: false});
+  const cfgPath = path.join(f.source, 'config/runtime.config.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  cfg.models.providers.alpha.baseUrl = '${BASEURL1}';
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(path.join(f.runtime, 'openclaw.json'), JSON.stringify(cfg, null, 2));
+  const envPath = path.join(f.runtime, 'runtime-env.json');
+  const env = JSON.parse(fs.readFileSync(envPath, 'utf8'));
+  env.BASEURL1 = 'https://relayuser:relaypass@relay1.example.test/v1';
+  fs.writeFileSync(envPath, JSON.stringify(env, null, 2), {mode: 0o600});
+
+  const api = await f.session();
+  const res = await api('/models');
+  assert.equal(res.status, 200);
+  const raw = JSON.stringify(res.body);
+  assert.equal(raw.includes('relayuser'), false);
+  assert.equal(raw.includes('relaypass'), false);
+  const alpha = res.body.providers.find(p => p.id === 'alpha');
+  assert.equal(alpha.baseUrlEnv, 'BASEURL1');
+  assert.equal(alpha.baseUrl, 'https://***@relay1.example.test/v1 (${BASEURL1})');
+  const urlRow = res.body.env.keys.find(k => k.key === 'BASEURL1');
+  assert.equal(urlRow.group, 'model');
+  assert.equal(urlRow.orphan, false);
+  assert.equal(urlRow.sensitive, false);
+  assert.equal(urlRow.displayValue, 'https://***@relay1.example.test/v1');
+});

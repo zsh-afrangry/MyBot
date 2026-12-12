@@ -102,7 +102,17 @@ function getMainModelBlock(config) {
   return {primary, fallbacks};
 }
 
-function findModelMeta(config, modelRef) {
+function resolveProviderBaseUrl(rawBaseUrl, envObj) {
+  const envKey = envRefFrom(rawBaseUrl);
+  if (envKey) {
+    const raw = envObj && Object.hasOwn(envObj, envKey) ? envObj[envKey] : null;
+    const sanitized = raw ? sanitizeUrl(raw).display : null;
+    return {baseUrlEnv: envKey, display: sanitized ? `${sanitized} (\${${envKey}})` : `\${${envKey}}`};
+  }
+  return {baseUrlEnv: null, display: sanitizeUrl(rawBaseUrl).display};
+}
+
+function findModelMeta(config, modelRef, envObj) {
   const {providerId, modelId} = splitModelRef(modelRef);
   const provider = providerId ? config?.models?.providers?.[providerId] : null;
   const modelEntry = Array.isArray(provider?.models)
@@ -111,12 +121,14 @@ function findModelMeta(config, modelRef) {
   const modelObj = isRecord(modelEntry) ? modelEntry : null;
   const defaultParams = config?.agents?.defaults?.models?.[modelRef]?.params;
   const envKey = envRefFrom(provider?.apiKey);
+  const resolvedUrl = resolveProviderBaseUrl(provider?.baseUrl, envObj);
   return {
     providerId,
     modelId,
     providerFound: Boolean(provider),
     providerName: safeString(modelObj?.name, 140),
-    baseUrl: sanitizeUrl(provider?.baseUrl).display,
+    baseUrl: resolvedUrl.display,
+    baseUrlEnv: resolvedUrl.baseUrlEnv,
     api: safeString(provider?.api, 60),
     thinking: safeString(defaultParams?.thinking, 30),
     reasoning: typeof modelObj?.reasoning === 'boolean' ? modelObj.reasoning : null,
@@ -260,7 +272,7 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
     ...activeChain.fallbacks.map((ref, idx) => ({slot: 'fallback', rank: idx + 1, label: `Fallback ${idx + 1}`, ref})),
   ];
   for (const entry of chainEntries) {
-    const meta = findModelMeta(config, entry.ref);
+    const meta = findModelMeta(config, entry.ref, envObj);
     const runtimeRef = entry.slot === 'primary'
       ? (runtimeChain?.primary ?? null)
       : (runtimeChain?.fallbacks?.[entry.rank - 1] ?? null);
@@ -295,7 +307,7 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
   // 2. Build business module bindings
   const bindings = [];
   const pushModelBinding = ({id, category, label, enabled, enabledNote, modelRef, runtimeRef, detail, configPath}) => {
-    const meta = modelRef ? findModelMeta(config, modelRef) : null;
+    const meta = modelRef ? findModelMeta(config, modelRef, envObj) : null;
     const envKeys = meta?.envKey ? [meta.envKey] : [];
     const aligned = source && runtime ? (runtimeRef ?? null) === (modelRef ?? null) : null;
     if (meta?.providerId) addProviderUse(meta.providerId, {id, label, role: category, enabled});
@@ -540,9 +552,13 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
   const providers = providerIds.map(id => {
     const p = sourceProviders[id] ?? runtimeProviders[id];
     const envKey = envRefFrom(p?.apiKey);
+    const resolvedUrl = resolveProviderBaseUrl(p?.baseUrl, envObj);
     const uses = providerUses.get(id) ?? [];
     if (envKey && !uses.length) {
       addEnvUse(envKey, {id: `provider-${id}`, label: `已声明渠道 ${id}（未入主对话链）`, enabled: false});
+    }
+    if (resolvedUrl.baseUrlEnv) {
+      addEnvUse(resolvedUrl.baseUrlEnv, {id: `provider-url-${id}`, label: `渠道 ${id} 接口地址`, enabled: uses.length > 0});
     }
     const models = Array.isArray(p?.models) ? p.models.map(m => {
       const obj = isRecord(m) ? m : {id: String(m)};
@@ -564,7 +580,8 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
     }) : [];
     return {
       id,
-      baseUrl: sanitizeUrl(p?.baseUrl).display,
+      baseUrl: resolvedUrl.display,
+      baseUrlEnv: resolvedUrl.baseUrlEnv,
       api: safeString(p?.api, 60),
       envKey,
       envState: envKeyState(envObj, envKey),
@@ -577,8 +594,10 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
   });
 
   // 7. Build runtime-env.json key matrix (union of present keys and referenced keys)
+  const providerUrlEnvSet = new Set(providers.map(p => p.baseUrlEnv).filter(Boolean));
   const modelEnvKeySet = new Set([
     ...providers.map(p => p.envKey).filter(Boolean),
+    ...providerUrlEnvSet,
     ...voiceProviders.map(v => v.envKey).filter(Boolean),
   ]);
   const allEnvKeys = [...new Set([
@@ -630,6 +649,16 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
       sensitive = false;
       displayValue = state === 'set' ? sanitizeHost(rawVal) : null;
       valueNote = state === 'set' ? '接口域名（非密钥）' : '未配置';
+    } else if (providerUrlEnvSet.has(key)) {
+      sensitive = false;
+      if (state === 'set') {
+        const sanitized = sanitizeUrl(rawVal);
+        displayValue = sanitized.display;
+        hasAuth = sanitized.hasAuth;
+        valueNote = hasAuth ? '渠道接口地址（含认证已脱敏）' : '渠道接口地址';
+      } else {
+        valueNote = state === 'empty' ? '空值' : '未配置';
+      }
     }
 
     const uses = isProxy

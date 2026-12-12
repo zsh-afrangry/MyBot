@@ -302,7 +302,7 @@ try {
 } catch (e) {
   check('assemble: runtime config loads', false, e.message);
 }
-for (const f of ['runtime-env.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key']) {
+for (const f of ['credentials.env', 'runtime-env.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key']) {
   const src = path.join(backup, 'config', f);
   if (fs.existsSync(src)) {
     fs.copyFileSync(src, path.join(runtime, f));
@@ -404,9 +404,10 @@ if(cfg&&restoredRepo){
  cfg.channels['kurumi-qq'].httpUrl='http://127.0.0.1:9';cfg.channels['kurumi-qq'].wsUrl='ws://127.0.0.1:9';
  cfg.gateway.port=18891;
  cfg.gateway.auth={mode:'token',token:'recovery-verification-only'};
- const inertEnv=Object.fromEntries(Object.keys(JSON.parse(fs.readFileSync(runtime+'/runtime-env.json'))).filter(k=>!k.toLowerCase().includes('proxy')).map(k=>[k,'recovery-disabled']));
+ const inertEnv=Object.fromEntries(Object.keys(JSON.parse(fs.readFileSync(runtime+'/runtime-env.json'))).filter(k=>!k.toLowerCase().includes('proxy')).map(k=>[k,/^(?:BASE_?URL\d*|[A-Z0-9_]+_BASE_?URL\d*)$/u.test(k)?'https://example.invalid/v1':'recovery-disabled']));
  inertEnv.OPENCLAW_GATEWAY_TOKEN='recovery-verification-only';inertEnv.QWEATHER_API_HOST='example.invalid';
  fs.writeFileSync(runtime+'/runtime-env.json',JSON.stringify(inertEnv),{mode:0o600});
+ if(fs.existsSync(runtime+'/credentials.env'))fs.writeFileSync(runtime+'/credentials.env','# scrubbed for recovery verification\n',{mode:0o600});
  for(const f of ['http-token','ws-token'])fs.writeFileSync(runtime+'/'+f,'recovery-disabled',{mode:0o600});
  fs.writeFileSync(runtime+'/openclaw.json',JSON.stringify(cfg,null,2),{mode:0o600});
  check('all active configuration roots remapped; delivery disabled',true);

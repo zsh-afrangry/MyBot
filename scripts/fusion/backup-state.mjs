@@ -113,13 +113,16 @@ const externalBusiness=sharedBusiness?.dataSource==='knowledgemap'?{
 }:null;
 const copies = [
   [`${STATE_DIR}/openclaw.json`, 'openclaw.json'],
+  [`${STATE_DIR}/credentials.env`, 'credentials.env'],
   [`${STATE_DIR}/runtime-env.json`, 'runtime-env.json'],
+  [`${STATE_DIR}/paper-credentials.json`, 'paper-credentials.json'],
   [`${STATE_DIR}/http-token`, 'http-token'],
   [`${STATE_DIR}/ws-token`, 'ws-token'],
   [`${STATE_DIR}/config-journal-fingerprint.key`, 'config-journal-fingerprint.key'],
   [`${STATE_DIR}/plugins/package.json`, 'plugins.package.json'],
   [`${STATE_DIR}/plugins/package-lock.json`, 'plugins.package-lock.json'],
   [`${REPO_ROOT}/config/runtime.config.json`, 'repo-runtime.config.json'],
+  [`${REPO_ROOT}/config/model-routing.json`, 'repo-model-routing.json'],
   [`${REPO_ROOT}/config/access-control.json`, 'repo-access-control.json'],
   ...(externalBusiness?[[sharedBusiness.bridgeTokenFile,'knowledgemap-assistant-token']]:[])
 ];
@@ -180,7 +183,7 @@ const copied = [];
 for (const e of fs.readdirSync(STATE_DIR, { withFileTypes: true })) {
   if (skippedRuntime(e.name)) continue;
   // Host-specific credential material lives under config/ instead.
-  if (['openclaw.json', 'runtime-env.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key'].includes(e.name)) continue;
+  if (['openclaw.json', 'credentials.env', 'runtime-env.json', 'paper-credentials.json', 'http-token', 'ws-token', 'config-journal-fingerprint.key'].includes(e.name)) continue;
   await new Promise(setImmediate);
   const src = path.join(STATE_DIR, e.name);
   const rel = e.name;

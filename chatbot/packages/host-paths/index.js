@@ -33,7 +33,7 @@ export const HOME_REDLINE_ENTRIES = Object.freeze([
 ]);
 
 const SECRET_NAMES = new Set([
-  'runtime-env.json', 'paper-credentials.json', 'assistant-token', 'http-token', 'ws-token',
+  'credentials.env', 'runtime-env.json', 'paper-credentials.json', 'assistant-token', 'http-token', 'ws-token',
   '.netrc', '.npmrc', '.pypirc', '.bash_history', '.mysql_history', '.xauthority',
 ]);
 export function isRedlineFilename(filePath) {

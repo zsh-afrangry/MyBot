@@ -175,7 +175,7 @@ export function buildSimEnv({prodRoot = DEFAULT_PROD_ROOT, mockModel, liveExtern
   for (const [key, value] of Object.entries({...env, ...saved})) {
     if (typeof value !== 'string') continue;
     // Do not inherit state roots, credential stores, NODE_OPTIONS or shell startup hooks.
-    if (/^(?:[A-Z0-9_]+_API_KEY(?:_[A-Z0-9]+)?|QWEATHER_API_HOST|KURUMI_(?:MAIL|IMAP)_[A-Z_]+|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/u.test(key)
+    if (/^(?:[A-Z0-9_]+_API_?KEY(?:_[A-Z0-9]+|[0-9]+)?|(?:[A-Z0-9_]+_)?BASE_?URL[0-9]*|QWEATHER_API_HOST|KURUMI_(?:MAIL|IMAP)_[A-Z_]+|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/u.test(key)
       && (!mockModel || /PROXY$/u.test(key))) result[key] = value;
   }
   if (!liveExternal || mockModel) {
