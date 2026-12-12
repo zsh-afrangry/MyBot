@@ -399,21 +399,34 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
   const runtimeDefaultVoice = safeRef(voiceRtCfg?.defaultVoice);
   const voiceAligned = source && runtime ? defaultVoice === runtimeDefaultVoice : null;
   const voiceCatalog = await readVoiceCatalog(sourceRoot);
+  const voiceFallbacks = Array.isArray(voiceCfg?.fallbacks) ? voiceCfg.fallbacks.map(safeRef).filter(Boolean) : [];
+  const activeVoiceList = [defaultVoice, ...voiceFallbacks].filter(Boolean);
   const voiceProviders = voiceCatalog.providers.map(vp => {
     const isDeepseek = vp.id === 'deepseek';
     const isEdge = vp.id === 'edge';
-    const envKey = isDeepseek ? 'DEEPSEEK_API_KEY' : null;
-    if (envKey) {
-      addEnvUse(envKey, {id: 'voice-tts-deepseek', label: 'DeepSeek 官方 TTS (kurumi_voice)', enabled: true});
+    const isVolcArk = vp.id === 'volc-ark';
+    const envKey = isDeepseek ? 'DEEPSEEK_API_KEY' : isVolcArk ? 'BASEURL1_APIKEY1' : null;
+    const isUsedInVoice = activeVoiceList.some(v => v.startsWith(`${vp.id}/`));
+    if (envKey && isUsedInVoice) {
+      addEnvUse(envKey, {
+        id: `voice-tts-${vp.id}`,
+        label: isVolcArk ? '火山方舟豆包 TTS (doubao-seed-audio-1-5-261128)' : 'DeepSeek 官方 TTS (kurumi_voice)',
+        enabled: true,
+      });
     }
+    const endpoint = isDeepseek
+      ? (voiceCatalog.deepseekEndpoint ?? 'https://api.deepseek.com/v1/tools/tts')
+      : isVolcArk
+        ? '火山方舟 /contents/generations (doubao-seed-audio-1-5-261128)'
+        : '微软 Edge TTS 服务 (@andresaya/edge-tts)';
     return {
       id: safeString(vp.id, 40) ?? 'unknown',
       name: safeString(vp.name, 60) ?? vp.id,
       format: safeString(vp.format, 16) ?? 'mp3',
-      supportsRate: isEdge,
+      supportsRate: isEdge || isVolcArk,
       envKey,
       envState: envKey ? envKeyState(envObj, envKey) : 'none',
-      endpoint: isDeepseek ? (voiceCatalog.deepseekEndpoint ?? 'https://api.deepseek.com/v1/tools/tts') : '微软 Edge TTS 服务 (@andresaya/edge-tts)',
+      endpoint,
       voices: Array.isArray(vp.voices) ? vp.voices.map(v => ({
         id: safeRef(v.id) ?? v.id,
         name: safeString(v.name, 40) ?? v.id,
@@ -425,19 +438,22 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
 
   if (defaultVoice) {
     const defaultVoiceProvider = splitModelRef(defaultVoice).providerId;
-    const voiceEnvKeys = defaultVoiceProvider === 'deepseek' ? ['DEEPSEEK_API_KEY'] : [];
+    const voiceEnvKeys = defaultVoiceProvider === 'deepseek' ? ['DEEPSEEK_API_KEY']
+      : defaultVoiceProvider === 'volc-ark' ? ['BASEURL1_APIKEY1'] : [];
     const voiceDetails = [];
     if (Number.isFinite(voiceCfg?.dailyLimit)) voiceDetails.push(`每日上限 ${voiceCfg.dailyLimit} 条`);
     if (Number.isFinite(voiceCfg?.maxTextChars)) voiceDetails.push(`单条 ≤ ${voiceCfg.maxTextChars} 字`);
-    voiceDetails.push('无自动回退');
+    voiceDetails.push(voiceFallbacks.length ? `Fallback: ${voiceFallbacks.join(' → ')}` : '无自动回退');
     bindings.push({
       id: 'voice-default', category: 'voice', label: 'QQ 语音合成（默认音色）',
       enabled: config?.channels?.['kurumi-qq']?.enabled === true,
       enabledNote: 'owner-only (kurumi_voice)',
       modelRef: defaultVoice,
       providerId: defaultVoiceProvider,
-      baseUrl: defaultVoiceProvider === 'deepseek' ? (voiceCatalog.deepseekEndpoint ?? 'https://api.deepseek.com/v1/tools/tts') : '微软 Edge TTS',
-      api: defaultVoiceProvider === 'deepseek' ? 'tts-http-wav' : 'edge-tts-mp3',
+      baseUrl: defaultVoiceProvider === 'deepseek'
+        ? (voiceCatalog.deepseekEndpoint ?? 'https://api.deepseek.com/v1/tools/tts')
+        : defaultVoiceProvider === 'volc-ark' ? '火山方舟 /contents/generations' : '微软 Edge TTS',
+      api: defaultVoiceProvider === 'deepseek' ? 'tts-http-wav' : defaultVoiceProvider === 'volc-ark' ? 'ark-contents-wav' : 'edge-tts-mp3',
       detail: voiceDetails.join(' · '),
       envKeys: voiceEnvKeys,
       envState: voiceEnvKeys.length ? aggregateEnvState(envObj, voiceEnvKeys) : 'none',
@@ -724,7 +740,8 @@ export async function modelsOverview({sourceRoot, runtimeRoot}) {
       aligned: voiceAligned,
       dailyLimit: Number.isFinite(voiceCfg?.dailyLimit) ? voiceCfg.dailyLimit : null,
       maxTextChars: Number.isFinite(voiceCfg?.maxTextChars) ? voiceCfg.maxTextChars : null,
-      autoFallback: false,
+      fallbacks: voiceFallbacks,
+      autoFallback: voiceFallbacks.length > 0,
       asrModelPath,
       disabledSkills,
       providers: voiceProviders,

@@ -258,7 +258,7 @@ test('GET /api/models requires auth, maps 1+3 chain, reverse lookups, proxy reda
   // Voice & papers
   assert.equal(body.voice.defaultVoice, 'deepseek/stella');
   assert.equal(body.voice.autoFallback, false);
-  assert.deepEqual(body.voice.providers.map(v => v.id), ['deepseek', 'edge']);
+  assert.deepEqual(body.voice.providers.map(v => v.id), ['deepseek', 'edge', 'volc-ark']);
   assert.equal(body.papers.available, true);
   assert.equal(body.papers.providers[0].credentialIds[0].state, 'set');
 });

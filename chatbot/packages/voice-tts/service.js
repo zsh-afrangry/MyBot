@@ -49,6 +49,7 @@ export function createVoiceService({
   cacheRoot,
   registry,
   defaultVoice = DEFAULT_VOICE_ID,
+  fallbackVoices = [],
   maxTextChars = MAX_TEXT_CHARS,
   maxQueue = MAX_QUEUE,
   staleWaitMs = STALE_WAIT_MS,
@@ -58,6 +59,10 @@ export function createVoiceService({
 }) {
   if (typeof cacheRoot !== 'string' || !cacheRoot.trim()) throw Error('Voice service requires cacheRoot');
   if (!registry) throw Error('Voice service requires registry');
+
+  const normalizedFallbacks = Array.isArray(fallbackVoices)
+    ? fallbackVoices.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim())
+    : [];
 
   let queueUsed = 0;
   let chain = Promise.resolve();
@@ -69,9 +74,89 @@ export function createVoiceService({
     return run.finally(() => { queueUsed -= 1; });
   }
 
+  async function synthesizeSingle({text, limitedId, parsedRate, signal}) {
+    const resolved = registry.resolve(limitedId);
+    if (!resolved) {
+      return {ok: false, code: 'voice_not_found', message: `未找到音色：${limitedId}`};
+    }
+    const format = resolved.provider.format ?? 'mp3';
+    const key = cacheKey(limitedId, parsedRate.value, text);
+    const target = cachePath(cacheRoot, key, format);
+    const contentType = FORMAT_INFO[format].mime;
+
+    const cached = await findCached(target);
+    if (cached) {
+      log?.info?.(`voice-tts cache=hit chars=${Array.from(text).length} voice=${limitedId}`);
+      return {ok: true, file: cached, contentType, voice: limitedId, cached: true};
+    }
+
+    if (queueUsed >= maxQueue) {
+      log?.warn?.(`voice-tts queue=full max=${maxQueue} chars=${Array.from(text).length} voice=${limitedId}`);
+      return {ok: false, code: 'voice_busy', message: '语音合成队列已满，请稍后再试'};
+    }
+
+    const queuedMs = Date.now();
+    let dropped = false;
+    let usage = null;
+    try {
+      await enqueue(async () => {
+        signal?.throwIfAborted();
+        if (Date.now() - queuedMs > staleWaitMs) {
+          dropped = true;
+          return;
+        }
+        // Recheck cache in case an earlier queued request synthesized the same text
+        if (await findCached(target)) return;
+        await ensureCacheDir(cacheRoot);
+        const timeoutMs = resolved.provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+        const rawResult = await withTimeout(
+          resolved.provider.synthesize({
+            text,
+            voice: resolved.voice.id,
+            rate: parsedRate.value,
+            signal: combinedSignal,
+          }),
+          timeoutMs,
+        );
+        const bytes = rawResult instanceof Uint8Array || Buffer.isBuffer(rawResult) ? rawResult : rawResult?.bytes;
+        if (rawResult && !(rawResult instanceof Uint8Array) && !Buffer.isBuffer(rawResult) && rawResult.usage) {
+          usage = rawResult.usage;
+        }
+        if (!bytes || bytes.length === 0) {
+          throw Object.assign(Error('Voice provider returned empty audio'), {code: 'tts_empty_audio'});
+        }
+        await writeAtomically(target, bytes);
+        await pruneCache(cacheRoot, {maxFiles: maxCacheFiles, maxBytes: maxCacheBytes});
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      log?.warn?.(`voice-tts failed chars=${Array.from(text).length} voice=${limitedId} ms=${Date.now() - queuedMs} code=${error?.code ?? 'generate_error'}`);
+      return {ok: false, code: error?.code ?? 'generate_error', message: '语音合成失败'};
+    }
+
+    if (dropped) {
+      log?.warn?.(`voice-tts dropped chars=${Array.from(text).length} voice=${limitedId} queuedMs=${Date.now() - queuedMs}`);
+      return {ok: false, code: 'voice_busy', message: '语音合成排队超时，已取消'};
+    }
+
+    const durationPart = Number.isFinite(usage?.durationMs) ? ` durationMs=${usage.durationMs}` : '';
+    log?.info?.(`voice-tts cache=miss chars=${Array.from(text).length} voice=${limitedId} ms=${Date.now() - queuedMs}${durationPart}`);
+    return {
+      ok: true,
+      file: target,
+      contentType,
+      voice: limitedId,
+      cached: false,
+      ...(Number.isFinite(usage?.durationMs) ? {durationMs: usage.durationMs} : {}),
+      ...(usage ? {usage} : {}),
+    };
+  }
+
   return {
     list() {
-      return {defaultVoice, ...registry.list()};
+      return {defaultVoice, fallbackVoices: [...normalizedFallbacks], ...registry.list()};
     },
     async synthesize({text: rawText, voice: rawVoice, rate: rawRate, signal} = {}) {
       signal?.throwIfAborted();
@@ -85,70 +170,25 @@ export function createVoiceService({
       if (rawVoice !== undefined && typeof rawVoice !== 'string') {
         return {ok: false, code: 'bad_request', message: 'voice 须为字符串'};
       }
-      const limitedId = (rawVoice && rawVoice.trim()) || defaultVoice;
-      const resolved = registry.resolve(limitedId);
-      if (!resolved) {
-        return {ok: false, code: 'voice_not_found', message: `未找到音色：${limitedId}`};
+      const explicit = rawVoice && rawVoice.trim();
+      const candidates = explicit
+        ? [explicit]
+        : [...new Set([defaultVoice, ...normalizedFallbacks])];
+      let lastResult = null;
+      for (let i = 0; i < candidates.length; i++) {
+        const result = await synthesizeSingle({text, limitedId: candidates[i], parsedRate, signal});
+        if (result.ok) {
+          return i > 0 ? {...result, fallbackFrom: candidates[0]} : result;
+        }
+        lastResult = result;
+        if (result.code === 'voice_busy' || result.code === 'bad_request' || result.code === 'text_too_long') {
+          break;
+        }
+        if (i + 1 < candidates.length) {
+          log?.warn?.(`voice-tts fallback from=${candidates[i]} to=${candidates[i + 1]} code=${result.code}`);
+        }
       }
-      const format = resolved.provider.format ?? 'mp3';
-      const key = cacheKey(limitedId, parsedRate.value, text);
-      const target = cachePath(cacheRoot, key, format);
-      const contentType = FORMAT_INFO[format].mime;
-
-      const cached = await findCached(target);
-      if (cached) {
-        log?.info?.(`voice-tts cache=hit chars=${Array.from(text).length} voice=${limitedId}`);
-        return {ok: true, file: cached, contentType, voice: limitedId, cached: true};
-      }
-
-      if (queueUsed >= maxQueue) {
-        log?.warn?.(`voice-tts queue=full max=${maxQueue} chars=${Array.from(text).length} voice=${limitedId}`);
-        return {ok: false, code: 'voice_busy', message: '语音合成队列已满，请稍后再试'};
-      }
-
-      const queuedMs = Date.now();
-      let dropped = false;
-      try {
-        await enqueue(async () => {
-          signal?.throwIfAborted();
-          if (Date.now() - queuedMs > staleWaitMs) {
-            dropped = true;
-            return;
-          }
-          // Recheck cache in case an earlier queued request synthesized the same text
-          if (await findCached(target)) return;
-          await ensureCacheDir(cacheRoot);
-          const timeoutMs = resolved.provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
-          const timeoutSignal = AbortSignal.timeout(timeoutMs);
-          const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-          const bytes = await withTimeout(
-            resolved.provider.synthesize({
-              text,
-              voice: resolved.voice.id,
-              rate: parsedRate.value,
-              signal: combinedSignal,
-            }),
-            timeoutMs,
-          );
-          if (!bytes || bytes.length === 0) {
-            throw Object.assign(Error('Voice provider returned empty audio'), {code: 'tts_empty_audio'});
-          }
-          await writeAtomically(target, bytes);
-          await pruneCache(cacheRoot, {maxFiles: maxCacheFiles, maxBytes: maxCacheBytes});
-        });
-      } catch (error) {
-        signal?.throwIfAborted();
-        log?.warn?.(`voice-tts failed chars=${Array.from(text).length} voice=${limitedId} ms=${Date.now() - queuedMs} code=${error?.code ?? 'generate_error'}`);
-        return {ok: false, code: error?.code ?? 'generate_error', message: '语音合成失败'};
-      }
-
-      if (dropped) {
-        log?.warn?.(`voice-tts dropped chars=${Array.from(text).length} voice=${limitedId} queuedMs=${Date.now() - queuedMs}`);
-        return {ok: false, code: 'voice_busy', message: '语音合成排队超时，已取消'};
-      }
-
-      log?.info?.(`voice-tts cache=miss chars=${Array.from(text).length} voice=${limitedId} ms=${Date.now() - queuedMs}`);
-      return {ok: true, file: target, contentType, voice: limitedId, cached: false};
+      return lastResult;
     },
   };
 }

@@ -10,6 +10,8 @@ import {
   DEEPSEEK_DEFAULT_VOICE,
   EDGE_DEFAULT_VOICE,
   MAX_TEXT_CHARS,
+  VOLC_ARK_DEFAULT_VOICE,
+  VOLC_ARK_TTS_MODEL,
 } from '../../packages/voice-tts/index.js';
 
 function tempDir(t) {
@@ -18,14 +20,14 @@ function tempDir(t) {
   return dir;
 }
 
-test('default registry exposes DeepSeek and Edge voices and rejects duplicates', () => {
+test('default registry exposes DeepSeek, Edge and Volcengine Ark voices and rejects duplicates', () => {
   const reg = createDefaultVoiceRegistry({resolveDeepseekKey: () => 'test-key'});
   const catalog = reg.list();
-  assert.equal(catalog.providers.length, 2);
-  assert.equal(catalog.providers[0].id, 'deepseek');
-  assert.equal(catalog.providers[1].id, 'edge');
+  assert.equal(catalog.providers.length, 3);
+  assert.deepEqual(catalog.providers.map(p => p.id), ['deepseek', 'edge', 'volc-ark']);
   assert.ok(reg.resolve(DEEPSEEK_DEFAULT_VOICE));
   assert.ok(reg.resolve(EDGE_DEFAULT_VOICE));
+  assert.ok(reg.resolve(VOLC_ARK_DEFAULT_VOICE));
   assert.equal(reg.resolve('unknown/voice'), undefined);
 
   assert.throws(() => reg.register({
@@ -150,4 +152,52 @@ test('service enforces max text length, rate validation, missing key, queue boun
   const missingKeyRes = await noKeyService.synthesize({text: 'hello'});
   assert.equal(missingKeyRes.ok, false);
   assert.equal(missingKeyRes.code, 'tts_key_missing');
+});
+
+test('Volcengine Ark TTS logs usage.duration_ms and serves as automatic fallback when primary fails', async t => {
+  const cacheRoot = path.join(tempDir(t), 'voice-cache-ark');
+  const calls = [];
+  const logs = [];
+  const fakeFetcher = async (url, init) => {
+    calls.push({url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body) : null});
+    if (url.endsWith('/contents/generations')) {
+      return new Response(JSON.stringify({
+        id: 'cg-test-1',
+        model: VOLC_ARK_TTS_MODEL,
+        content: {audios: [{url: 'https://ark-acg.example.test/audio/sample.wav'}]},
+        usage: {duration_ms: 2760, final_duration_ms: 2725},
+      }), {status: 200, headers: {'content-type': 'application/json'}});
+    }
+    return new Response(Buffer.from('RIFF-ark-wav-bytes'), {status: 200});
+  };
+  class FailingEdgeTTS {
+    async generate() { throw Object.assign(Error('edge unavailable'), {code: 'tts_upstream_error'}); }
+  }
+  const registry = createDefaultVoiceRegistry({
+    resolveVolcArkKey: () => 'sk-ark-sentinel',
+    resolveVolcArkBaseUrl: () => 'https://ark.example.test/api/v3',
+    fetcher: fakeFetcher,
+    loadEdgeTts: async () => FailingEdgeTTS,
+  });
+  const service = createVoiceService({
+    cacheRoot,
+    registry,
+    defaultVoice: 'edge/zh-CN-XiaoxiaoNeural',
+    fallbackVoices: [VOLC_ARK_DEFAULT_VOICE],
+    log: {info: msg => logs.push(msg), warn: msg => logs.push(msg)},
+  });
+
+  const res = await service.synthesize({text: '你好呀测试语音', rate: '+5%'});
+  assert.equal(res.ok, true);
+  assert.equal(res.voice, VOLC_ARK_DEFAULT_VOICE);
+  assert.equal(res.fallbackFrom, 'edge/zh-CN-XiaoxiaoNeural');
+  assert.equal(res.durationMs, 2760);
+  assert.equal(res.usage.finalDurationMs, 2725);
+  assert.equal(res.contentType, 'audio/wav');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://ark.example.test/api/v3/contents/generations');
+  assert.equal(calls[0].body.model, VOLC_ARK_TTS_MODEL);
+  assert.equal(calls[0].body.audio_config.speech_rate, 5);
+  assert.ok(logs.some(line => line.includes('durationMs=2760')));
+  assert.ok(logs.every(line => !line.includes('sk-ark-sentinel') && !line.includes('你好呀测试语音')));
 });

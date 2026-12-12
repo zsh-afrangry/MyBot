@@ -20,15 +20,15 @@ async function setup(t,deps={}) {
 }
 async function terminal(service,id) {for(let i=0;i<200;i++){const job=service.get(id);if(!['queued','running'].includes(job.status))return job;await new Promise(r=>setTimeout(r,5));}throw Error('test job timed out');}
 test('Explicit provider/model/effort; pages cannot silently truncate or execute',()=>{
-  assert.equal(resolveProfile().provider,'deepseek');assert.equal(resolveProfile().channel,'official');assert.equal(resolveProfile().model,'deepseek-flash');assert.equal(resolveProfile().effort,'high');
-  assert.equal(resolveProfile({effort:'MAX'}).effort,'max');
+  assert.equal(resolveProfile().provider,'volc-ark');assert.equal(resolveProfile().channel,'volc-ark');assert.equal(resolveProfile().model,'deepseek-v4-1-flash-economy-261017');assert.equal(resolveProfile().effort,'high');
   assert.equal(resolveProfile({provider:'deepseek',effort:'MAX'}).effort,'max');
+  assert.equal(resolveProfile({provider:'volc-ark',effort:'LOW'}).effort,'low');
   for(const args of [{provider:'grok'},{model:'gpt-5.6-sol'},{channel:'other'},{effort:'ultra'}]) assert.throws(()=>resolveProfile(args));
   assert.equal(normalizePages('3,1-2,2',8,3),'1,2,3');
   for(const range of ['0','3-1','1;curl x','1-10000'])assert.throws(()=>normalizePages(range,8,3));
   assert.throws(()=>normalizePages(null,31,30));
 });
-test('Explicit GPT jobs keep their own profile and never mutate the default DeepSeek settings',async t=>{
+test('Explicit GPT jobs keep their own profile and never mutate the default volc-ark settings',async t=>{
   let received;
   const {service,doc}=await setup(t,{runner:async request=>{
     received=request.profile;const files={};for(const kind of ['mono','dual']){files[kind]=path.join(request.work,kind+'.pdf');fs.writeFileSync(files[kind],pdf(kind));}return files;
@@ -38,7 +38,7 @@ test('Explicit GPT jobs keep their own profile and never mutate the default Deep
   assert.deepEqual(received,resolveProfile({provider:'openai'}));
   assert.deepEqual(service.get(job.id).profile,received);
   assert.throws(()=>service.submit({documentId:doc.id,delivery:'none'},{key:'deepseek'}),/different/);
-  assert.equal(resolveProfile().provider,'deepseek');assert.equal(resolveProfile().effort,'high');
+  assert.equal(resolveProfile().provider,'volc-ark');assert.equal(resolveProfile().effort,'high');
 });
 test('Lifecycle, immutable invocation identity and separate output/delivery state',async t=>{
   let files=0;const {service,doc,root}=await setup(t,{sendFile:async()=>{files++;return{status:'platform_accepted'};}});

@@ -810,7 +810,10 @@
       "voice": {
         "defaultVoice": "edge/zh-CN-XiaoxiaoNeural",
         "dailyLimit": 20,
-        "maxTextChars": 300
+        "maxTextChars": 300,
+        "fallbacks": [
+          "volc-ark/gentle"
+        ]
       }
     }
   },

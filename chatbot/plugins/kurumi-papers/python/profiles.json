@@ -1,6 +1,20 @@
 {
-  "defaultProvider": "deepseek",
+  "defaultProvider": "volc-ark",
   "providers": [
+    {
+      "provider": "volc-ark",
+      "channel": "volc-ark",
+      "protocol": "responses",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "defaultModel": "deepseek-v4-1-flash-economy-261017",
+      "defaultEffort": "high",
+      "batchFormat": "json_schema",
+      "maxOutputTokens": 32768,
+      "models": {
+        "deepseek-v4-1-flash-economy-261017": ["low", "medium", "high"]
+      },
+      "credentialIds": ["VOLC_ARK_API_KEY"]
+    },
     {
       "provider": "openai",
       "channel": "naiccc",

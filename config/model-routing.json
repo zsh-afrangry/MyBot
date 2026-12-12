@@ -206,7 +206,9 @@
     },
     "voice": {
       "defaultVoice": "edge/zh-CN-XiaoxiaoNeural",
-      "fallbacks": [],
+      "fallbacks": [
+        "volc-ark/gentle"
+      ],
       "dailyLimit": 20,
       "maxTextChars": 300
     },

@@ -18,11 +18,12 @@ export function createVoiceToolHandler({
   function serviceFor(a) {
     const cacheRoot = path.join(a.stateDir, 'voice-cache');
     const defaultVoice = a.voice?.defaultVoice ?? DEFAULT_VOICE_ID;
+    const fallbackVoices = Array.isArray(a.voice?.fallbacks) ? a.voice.fallbacks : [];
     const maxTextChars = a.voice?.maxTextChars ?? MAX_TEXT_CHARS;
-    const cacheKey = `${cacheRoot}|${defaultVoice}|${maxTextChars}`;
+    const cacheKey = `${cacheRoot}|${defaultVoice}|${fallbackVoices.join(',')}|${maxTextChars}`;
     let service = services.get(cacheKey);
     if (!service) {
-      service = createVoiceService({cacheRoot, registry, defaultVoice, maxTextChars, log});
+      service = createVoiceService({cacheRoot, registry, defaultVoice, fallbackVoices, maxTextChars, log});
       services.set(cacheKey, service);
     }
     return {service, cacheRoot};
@@ -67,6 +68,8 @@ export function createVoiceToolHandler({
         ok: true,
         voice: synth.voice,
         cached: synth.cached,
+        ...(Number.isFinite(synth.durationMs) ? {durationMs: synth.durationMs} : {}),
+        ...(synth.fallbackFrom ? {fallbackFrom: synth.fallbackFrom} : {}),
         ...receipt,
       };
     }

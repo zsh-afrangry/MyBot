@@ -279,6 +279,10 @@ export function compileModelRouting(runtimeConfig, routing) {
       ...(out.channels['kurumi-qq'].voice ?? {}),
       defaultVoice: voice.defaultVoice,
     };
+    if (Array.isArray(voice.fallbacks)) {
+      if (voice.fallbacks.length) nextVoice.fallbacks = [...voice.fallbacks];
+      else delete nextVoice.fallbacks;
+    }
     if (voice.dailyLimit !== undefined) nextVoice.dailyLimit = voice.dailyLimit;
     if (voice.maxTextChars !== undefined) nextVoice.maxTextChars = voice.maxTextChars;
     out.channels['kurumi-qq'].voice = nextVoice;

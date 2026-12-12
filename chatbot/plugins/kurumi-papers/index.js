@@ -83,7 +83,7 @@ export function createPaperPlugin({serviceFactory = (config, deps) => new PaperS
       }
       throw Error('Invalid document action');
     });
-    register('kurumi_translate', '按需翻译受管 PDF：start 返回后台任务 ID，主聊天可继续；status 按 jobId 核对生成结果及每份 PDF 的 QQ 和草稿反馈，list 查询任务摘要，cancel 取消。未指定时用 DeepSeek 官方 official/deepseek-flash/high（DeepSeek V4.1 Flash），可选 deepseek-v4-pro、强度 none/low/high/max；明确要求GPT时传 provider=openai，使用naiccc/gpt-6.1-sol/high（可显式指定 max）。none 较快但实际样式保留不稳，不能保证翻译成功。GPT 仅在014→030→040同模型同强度切换，不自动转DeepSeek。默认英文译中文、双语 PDF 发当前用户自身 QQ；纯译文用 output=mono，两份用 both。多篇分别start并排队，始终逐篇翻译，每完成一篇立即自动发送该篇，不等待整批。默认最多30页，可用 pages 选择页码；不默换模型或厂商。邮件仅限本人账号使用，使用完成后的产物 ID 调用 email_draft，再等待本人确认冻结预览、用 personal_confirmation 确认该草稿后 email_send。任务 succeeded 表示生成成功，逐份说明 feedback 中的投递证据。QQ 受理与邮件草稿关联只证明各自的步骤，收件和已读需另有证据。失败先读 failureSummary，按原因/阶段/用量说明，不能把本地预算上限说成账户没钱，也不自动重试。', {
+    register('kurumi_translate', '按需翻译受管 PDF：start 返回后台任务 ID，主聊天可继续；status 按 jobId 核对生成结果及每份 PDF 的 QQ 和草稿反馈，list 查询任务摘要，cancel 取消。未指定时默认使用火山方舟 volc-ark/deepseek-v4-1-flash-economy-261017/high（强度 low/medium/high），不跨厂商自动回退。默认英文译中文、双语 PDF 发当前用户自身 QQ；纯译文用 output=mono，两份用 both。多篇分别start并排队，始终逐篇翻译，每完成一篇立即自动发送该篇，不等待整批。默认最多30页，可用 pages 选择页码；不默换模型或厂商。邮件仅限本人账号使用，使用完成后的产物 ID 调用 email_draft，再等待本人确认冻结预览、用 personal_confirmation 确认该草稿后 email_send。任务 succeeded 表示生成成功，逐份说明 feedback 中的投递证据。QQ 受理与邮件草稿关联只证明各自的步骤，收件和已读需另有证据。失败先读 failureSummary，按原因/阶段/用量说明，不能把本地预算上限说成账户没钱，也不自动重试。', {
       action: {type: 'string', enum: ['start','status','list','cancel']}, documentId: {type: 'string'}, jobId: {type: 'string'},
       provider: {type: 'string'}, channel: {type: 'string'}, model: {type: 'string'}, effort: {type: 'string'},
       pages: {type: 'string', maxLength: 200}, sourceLang: {type: 'string'}, targetLang: {type: 'string'},

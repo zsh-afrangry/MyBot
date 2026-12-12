@@ -124,7 +124,7 @@ test('kurumi_voice lists voices, synthesizes and delivers record segment for own
   const listed = await execute(f.ownerCtx, f.cfg, 'call-1', {action: 'list'});
   assert.equal(listed.ok, true);
   assert.equal(listed.defaultVoice, 'deepseek/stella');
-  assert.equal(listed.providers.length, 2);
+  assert.equal(listed.providers.length, 3);
 
   // Owner speak -> synthesizes wav + sends OneBot record segment
   const spoken = await execute(f.ownerCtx, f.cfg, 'call-2', {action: 'speak', text: '早安主人'});

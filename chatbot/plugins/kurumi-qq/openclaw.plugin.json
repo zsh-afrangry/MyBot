@@ -112,6 +112,12 @@
               "defaultVoice": {
                 "type": "string"
               },
+              "fallbacks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "dailyLimit": {
                 "type": "integer",
                 "minimum": 1,

@@ -2,6 +2,7 @@
 import {createVoiceRegistry} from './registry.js';
 import {createDeepseekTtsProvider} from './providers/deepseek.js';
 import {createEdgeTtsProvider} from './providers/edge.js';
+import {createVolcArkTtsProvider} from './providers/volc-ark.js';
 
 export {
   createVoiceRegistry,
@@ -26,6 +27,14 @@ export {
   EDGE_VOICES,
 } from './providers/edge.js';
 export {
+  createVolcArkTtsProvider,
+  VOLC_ARK_DEFAULT_BASE_URL,
+  VOLC_ARK_DEFAULT_VOICE,
+  VOLC_ARK_TTS_MODEL,
+  VOLC_ARK_TTS_PROVIDER_ID,
+  VOLC_ARK_VOICES,
+} from './providers/volc-ark.js';
+export {
   createVoiceService,
   DEFAULT_PROVIDER_TIMEOUT_MS,
   DEFAULT_VOICE_ID,
@@ -34,7 +43,15 @@ export {
   STALE_WAIT_MS,
 } from './service.js';
 
-export function createDefaultVoiceRegistry({resolveDeepseekKey, deepseekEndpoint, fetcher, loadEdgeTts} = {}) {
+export function createDefaultVoiceRegistry({
+  resolveDeepseekKey,
+  deepseekEndpoint,
+  resolveVolcArkKey,
+  resolveVolcArkBaseUrl,
+  volcArkModel,
+  fetcher,
+  loadEdgeTts,
+} = {}) {
   const registry = createVoiceRegistry();
   registry.register(createDeepseekTtsProvider({
     ...(resolveDeepseekKey ? {resolveKey: resolveDeepseekKey} : {}),
@@ -43,6 +60,12 @@ export function createDefaultVoiceRegistry({resolveDeepseekKey, deepseekEndpoint
   }));
   registry.register(createEdgeTtsProvider({
     ...(loadEdgeTts ? {loadEdgeTts} : {}),
+  }));
+  registry.register(createVolcArkTtsProvider({
+    ...(resolveVolcArkKey ? {resolveKey: resolveVolcArkKey} : {}),
+    ...(resolveVolcArkBaseUrl ? {resolveBaseUrl: resolveVolcArkBaseUrl} : {}),
+    ...(volcArkModel ? {model: volcArkModel} : {}),
+    ...(fetcher ? {fetcher} : {}),
   }));
   return registry;
 }
