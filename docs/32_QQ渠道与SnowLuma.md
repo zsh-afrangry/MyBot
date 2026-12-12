@@ -33,7 +33,7 @@
 
 - **文档、文本与单图（`sendDocument`、`sendText`、`sendImage`）**：图片校验二进制签名和大小，使用独立滚动额度与持久回执。
 - **批量多图（`sendImages`）**：支持单轮 1–8 张图片（单图 ≤ 8 MiB，支持 PNG/JPEG/GIF/WEBP），整批前置魔数与 MIME 校验，可选附言（≤ 500 字）随首张图发送，后续图片按 `segmentDelayMs` 节流发出，逐张子键入账并共享图片分类日配额。
-- **受控文件（`sendFile`）**：脱离论文 PDF 库耦合，走 OneBot `upload_private_file`（上传超时 180 秒，单文件 ≤ 50 MiB），覆盖音频（`.mp3`/`.wav`/`.ogg`/`.m4a`）、视频（`.mp4`）与文档（`.json`/`.pdf`/`.txt`/`.md`/`.csv`/`.tsv`/`.xlsx`/`.docx`）；调用方须显式提供 `allowedRoots`，底层 `realpath` 复核普通文件并拦截符号链接逃逸，支持可选伴随文本、独立 `file:` 账本前缀与分类日配额。
+- **受控文件（`sendFile`）**：脱离论文 PDF 库耦合，走 OneBot `upload_private_file`（上传超时 180 秒，单文件 ≤ 50 MiB），覆盖音频（`.mp3`/`.wav`/`.ogg`/`.m4a`）、视频（`.mp4`）、文档（`.json`/`.pdf`/`.txt`/`.md`/`.csv`/`.tsv`/`.xlsx`/`.docx`）及主人通用工作区文件（`kind: 'workspace'`，任意非红线普通文件，见[文档41](41_通用文件处理与QQ文件收发.md)）；调用方须显式提供 `allowedRoots`，底层 `realpath` 复核普通文件并拦截符号链接逃逸，支持可选伴随文本、独立 `file:` 账本前缀与分类日配额。
 - **语音条（`sendVoice`，`voice.js`）**：接受受控目录内的本地音频文件（`.ogg`、`.mp3`、`.wav`、`.amr`、`.silk`，上限 10 MiB），经 OneBot `send_private_msg` 的单段 `record` 发送为 QQ 语音条（PTT），区别于 `sendFile` 发出的音频文件；同样支持幂等账本、分类日配额与每次发送前授权复核。
 
 ### 回合进度与静默兜底
@@ -59,7 +59,7 @@
 - `sendImages({ cfg, to, images, text, key, signal, dailyLimit = 20, assertDirectAdapterHandoff, feedback })` → `Promise<{ channel: 'kurumi-qq', messageIds: string[], replayed?: boolean }>`
 - `sendFile({ cfg, to, filePath, fileName, contentType, kind, text, key, signal, dailyLimit = 20, assertDirectAdapterHandoff, allowedRoots, apiCall })` → `Promise<{ channel: 'kurumi-qq', messageId?: string, fileId: string | null, replayed?: boolean }>`
 - `sendVoice({ cfg, to, filePath, contentType, key, signal, dailyLimit = 20, assertDirectAdapterHandoff, allowedRoots })` → `Promise<{ channel: 'kurumi-qq', messageId: string, replayed?: boolean }>`；`contentType` 为 `audio/ogg`、`audio/mpeg`、`audio/wav`、`audio/x-wav`、`audio/amr`、`audio/silk` 之一，账本前缀 `voice:` + `subjectDeliveryPrefix` + `key`
-- `MAX_WORKSPACE_FILE_BYTES`（20 MiB）、`MAX_PRIVATE_FILE_BYTES`（50 MiB）、`PRIVATE_FILE_KINDS`、`resolveControlledFile`
+- `MAX_WORKSPACE_FILE_BYTES`（50 MiB）、`MAX_PRIVATE_FILE_BYTES`（50 MiB）、`PRIVATE_FILE_KINDS`、`resolveControlledFile`
 
 ## 原理
 
@@ -93,7 +93,3 @@ node chatbot/scripts/log-query.mjs --since 20m --last-turns 8 --format table --n
 ```
 
 离线单测（`media-delivery` 6/6、`kurumi-sim` 13/13、`kurumi-qq` 175/175 含 `workspace-image-ingress` 与 `progress-transitions`）、`kurumi-sim` 真实模型入站图片脚本处理、隔离 Gateway 闭环，以及本人 QQ 真人连续多条防抖、多图批量发送、`.wav`/`.json`/H.264+AAC `.mp4` 私聊文件接收与播放，以及语音条 `record` 发送与客户端试听均已验收通过。
-
-## 进行中：通用文件处理与 QQ 文件收发
-
-- 主人 QQ 附件入站去后缀白名单与流式落盘、`video` 段兼容及通用出站文件支持见[文档41](41_通用文件处理与QQ文件收发.md#进行中通用文件处理与-qq-文件收发)。
