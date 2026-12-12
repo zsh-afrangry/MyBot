@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {createRuntimeConfigReader} from 'openclaw/plugin-sdk/runtime-config-snapshot';
 import {assertToolAccess} from '../../packages/access-control/index.js';
 import {resolveHostPathsConfig, validateHostPathsConfig, buildRedlineSet, resolveSafeUserPath, isRedlineFilename} from '../../packages/host-paths/index.js';
 import {createQqDelivery, MAX_PRIVATE_FILE_BYTES} from '../../packages/qq-delivery/index.js';
@@ -28,12 +29,13 @@ const hashFile = (fd, size) => {
 };
 
 export function registerQqSend(api, deliveryFactory = createQqDelivery) {
+  const currentConfig = createRuntimeConfigReader(api.config);
   const trace = createToolTrace(['kurumi_qq_send']); trace.attach(api);
   const stateRoot = api.runtime?.state?.resolveStateDir?.();
   const emit = api.registrationMode === undefined || api.registrationMode === 'full'
     ? createRuntimeTraceSink('trace-events.jsonl', {stateRoot}).emit : () => {};
   api.registerTool({contextVersion: 2, create: ctx => ({...KURUMI_QQ_SEND, async execute(callId, args = {}, signal) {
-    const currentCfg = () => ctx.getRuntimeConfig?.() ?? api.config;
+    const currentCfg = () => ctx.getRuntimeConfig?.() ?? currentConfig();
     const check = () => {
       const actor = assertToolAccess(ctx, currentCfg(), 'kurumi_qq_send', args);
       if (!actor.owner) throw Object.assign(Error('owner_only'), {code: 'capability_not_allowed'});

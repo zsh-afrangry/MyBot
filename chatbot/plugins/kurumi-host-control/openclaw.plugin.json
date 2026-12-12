@@ -279,7 +279,8 @@
   "contracts": {
     "tools": [
       "kurumi_proactive",
-      "office_read"
+      "office_read",
+      "kurumi_qq_send"
     ]
   },
   "toolMetadata": {
@@ -287,6 +288,9 @@
       "optional": true
     },
     "office_read": {
+      "optional": true
+    },
+    "kurumi_qq_send": {
       "optional": true
     }
   }
