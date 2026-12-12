@@ -15,7 +15,7 @@ export function registerMemorySystem(api) {
   if(api.pluginConfig.continuityStoreAdapter!=='records-sqlite')throw fail('memory_system_requires_records_adapter');
   if(options.organizer===true)throw fail('memory_organizer_requires_n3_trusted_background_authority');
   if(typeof options.hostDatabase!=='string' || !path.isAbsolute(options.hostDatabase))throw fail('memory_host_database_required');
-  const cfg=api.config,owner=cfg.channels?.['kurumi-qq']?.ownerId,key=`agent:main:kurumi-qq:direct:${owner}`,calls=new Map();let current;
+  const cfg=api.config,owner=cfg.channels?.['kurumi-qq']?.ownerId,key=`agent:main:kurumi-qq:direct:${owner}`,calls=new Map(),hostCursor={sessionSeq:new Map(),archives:new Map(),seeded:false};let current;
   const location=config=>({workspace:config.agents.entries.main.workspace,ownerId:owner});
   const use=(config,fn)=>{const store=new RecordStore(location(config));try{return fn(store);}finally{store.close();}};
   const full=api.registrationMode===undefined || api.registrationMode==='full';
@@ -39,7 +39,7 @@ export function registerMemorySystem(api) {
       if(request.runId && request.runId!==ctx.runId)return;request.runId=ctx.runId;request.sessionId=ctx.sessionId;
       if(!fresh(request))return;
       try{return use(cfg,store=>{
-        store.atomic(()=>{request.rawId=store.appendIngress(request);store.rebuild();});store.ingestHost(options.hostDatabase);
+        store.atomic(()=>{const appended=store.appendIngressTracked(request);request.rawId=appended.rawId;if(appended.inserted)store.indexRawRows([appended.row]);});store.ingestHost(options.hostDatabase,{cursor:hostCursor,seedFromStore:true});
         if(options.l0)store.updateRhythm();request.generation=store.aux().generation;
         const extra=options.raw && ctx.toolAuthority.allows('kurumi_memory_raw')?'只禁止找回被遗忘遮罩的内容；未整理但未遮罩的细节可用kurumi_memory_raw核对，外部来源不能当成用户陈述。原文引用使用真实rawId，不猜路径。':'';
         const recalled=options.l0?store.contextWithTrace(request.raw,api.pluginConfig.continuity.maxContextChars??6000)
@@ -57,7 +57,7 @@ export function registerMemorySystem(api) {
     api.on('after_tool_call',(event,ctx)=>{if(names.includes(target(event)))calls.delete(callKey(ctx,ctx.toolCallId??event.toolCallId));},{matcher:[...names,'tool_call','dispatch_action']});
     for(const hook of ['before_compaction','after_compaction','before_reset','session_end','agent_end'])api.on(hook,(event,ctx)=>{
       if((ctx.sessionKey??event.sessionKey)!==key)return;
-      try{use(cfg,store=>store.ingestHost(options.hostDatabase));}catch{api.logger?.warn?.('V3 raw mirror capture incomplete; no content logged');}
+      try{use(cfg,store=>store.ingestHost(options.hostDatabase,{cursor:hostCursor,seedFromStore:true}));}catch{api.logger?.warn?.('V3 raw mirror capture incomplete; no content logged');}
       if(['before_reset','session_end','agent_end'].includes(hook)){current=undefined;calls.clear();}
     });
   }

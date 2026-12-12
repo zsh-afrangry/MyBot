@@ -30,17 +30,24 @@ export class RecordStore {
   bump() {const aux = this.aux(); aux.revision++; this.saveAux(aux);}
   raw(rawId) {const row = this.db.prepare('SELECT * FROM memory_raw WHERE id=?').get(rawId); return row ? {...row, body: JSON.parse(row.body_json)} : null;}
   rawRows() {return this.db.prepare('SELECT * FROM memory_raw ORDER BY seq').all();}
-  appendRaw({rawId, sessionId, eventSeq = null, origin, body, at, runId = null, content}) {
+  appendRawTracked({rawId, sessionId, eventSeq = null, origin, body, at, runId = null, content}) {
     // Internal only: callers derive origin, never accept it in tool parameters.
     const rawText = content ?? '', json = JSON.stringify(body);
     const old = this.raw(rawId);
-    if (old) {if (old.body_json !== json || old.origin !== origin || old.session_id !== sessionId || old.text !== rawText) throw fail('raw_identity_conflict'); return old.id;}
+    if (old) {if (old.body_json !== json || old.origin !== origin || old.session_id !== sessionId || old.text !== rawText) throw fail('raw_identity_conflict'); return {rawId: old.id, inserted: false, row: old};}
     this.db.prepare('INSERT INTO memory_raw(id,session_id,event_seq,origin,text,body_json,at,run_id) VALUES(?,?,?,?,?,?,?,?)')
-      .run(rawId, sessionId, eventSeq, origin, rawText, json, at, runId); return rawId;
+      .run(rawId, sessionId, eventSeq, origin, rawText, json, at, runId); return {rawId, inserted: true, row: this.db.prepare('SELECT * FROM memory_raw WHERE id=?').get(rawId)};
   }
+  appendRaw(entry) { return this.appendRawTracked(entry).rawId; }
   sources(recordId, version) {return this.db.prepare('SELECT raw_id,record_ref FROM memory_sources WHERE record_id=? AND version=? ORDER BY position').all(recordId, version).map(s => s.raw_id ? {rawId: s.raw_id} : {recordId: s.record_ref});}
   record(recordId) {const row = this.db.prepare('SELECT * FROM memory_records WHERE id=?').get(recordId); return row ? rowRecord(row, this.sources(recordId,row.version)) : null;}
-  records() {return this.db.prepare('SELECT id FROM memory_records ORDER BY recorded_at,id').all().map(row => this.record(row.id));}
+  records() {
+    const rows = this.db.prepare('SELECT * FROM memory_records ORDER BY recorded_at,id').all();
+    const sources = this.db.prepare(`SELECT s.record_id,s.raw_id,s.record_ref FROM memory_sources s
+      JOIN memory_records r ON s.record_id=r.id AND s.version=r.version ORDER BY s.record_id,s.position`).all();
+    const grouped = new Map(); for (const source of sources) {const list=grouped.get(source.record_id)??[];list.push(source.raw_id?{rawId:source.raw_id}:{recordId:source.record_ref});grouped.set(source.record_id,list);}
+    return rows.map(row=>rowRecord(row,grouped.get(row.id)??[]));
+  }
   saveRecord(record, {actor = 'memory', runId, p2} = {}) {
     if (!runId || !actor) throw fail('memory_actor_required');
     this.db.prepare(`INSERT INTO memory_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET

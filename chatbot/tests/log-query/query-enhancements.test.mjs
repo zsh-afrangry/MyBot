@@ -8,6 +8,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {brotliCompressSync, zstdCompressSync} from 'node:zlib';
+import {readHostRecords} from '../../packages/session-records/index.js';
 import {
   buildTurnAudit,
   collectEvents,
@@ -22,6 +23,38 @@ import {cliArguments} from '../../plugins/kurumi-logs/query.js';
 import {parseLogQuery} from '../../admin-web/logs.mjs';
 
 const CLI = path.resolve('chatbot/scripts/log-query.mjs');
+
+test('cold archived empty transcript payloads are skipped; incremental watermarks and row issues are preserved', t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'kurumi-session-empty-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dir=path.join(root,'agents/main/agent');fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,'openclaw-agent.sqlite'),db=new DatabaseSync(file);
+  const t0=Date.parse('2026-12-12T02:00:00Z'),key='agent:main:kurumi-qq:direct:100000001';
+  db.exec(`CREATE TABLE session_windows(session_id TEXT,session_key TEXT,created_at INTEGER,updated_at INTEGER,channel TEXT,account_id TEXT,chat_type TEXT,primary_conversation_id TEXT);
+    CREATE TABLE transcript_events(session_id TEXT,seq INTEGER,event_json TEXT,event_zstd BLOB,created_at INTEGER);
+    CREATE TABLE session_transcript_archives(archive_name TEXT,session_id TEXT,session_key TEXT,archive_blob BLOB,archive_sha256 TEXT,encoding TEXT,created_at INTEGER);
+    CREATE TABLE trajectory_runtime_events(session_id TEXT,seq INTEGER,run_id TEXT,event_json TEXT,created_at INTEGER,event_payload BLOB,event_codec TEXT);`);
+  db.prepare('INSERT INTO session_windows VALUES(?,?,?,?,?,?,?,?)').run('sess',key,t0,t0+1000,'kurumi-qq','default','direct','owner');
+  const ins=db.prepare('INSERT INTO transcript_events VALUES(?,?,?,?,?)');
+  ins.run('sess',0,JSON.stringify({type:'model_change',provider:'test',modelId:'m0',timestamp:new Date(t0-1).toISOString()}),null,t0-1);
+  ins.run('sess',1,null,null,t0);ins.run('sess',2,'',null,t0+1);
+  ins.run('sess',3,JSON.stringify({type:'message',timestamp:new Date(t0+2).toISOString(),__openclaw:{runId:'run-empty-test'},message:{role:'user',content:'empty payload regression'}}),null,t0+2);
+  ins.run('sess',4,null,zstdCompressSync(Buffer.from(JSON.stringify({type:'message',timestamp:new Date(t0+3).toISOString(),message:{role:'assistant',content:[{type:'text',text:'decoded reply'}]}}))),t0+3);
+  db.prepare('INSERT INTO trajectory_runtime_events VALUES(?,?,?,?,?,?,?)').run('sess',1,'run-empty-test',JSON.stringify({type:'session.started',ts:new Date(t0+1).toISOString(),sessionKey:key,runId:'run-empty-test'}),t0+1,null,null);
+  db.close();
+  const read=readHostRecords(file,{from:t0-10,to:t0+100,sessionKey:key});assert.deepEqual(read.rows.map(r=>r.seq),[0,3,4]);
+  assert.deepEqual(readHostRecords(file,{from:t0-10,to:t0+100,sessionKey:key,afterSessionSeq:{sess:0}}).rows.map(r=>r.seq),[3,4]);
+  const events=collectEvents({runtimeRoot:root,from:t0-10,to:t0+100,sources:['openclaw-session','openclaw-trajectory']});
+  assert.equal(events.sourceStatus.find(s=>s.source==='openclaw-session').status,'available');
+  const audit=buildTurnAudit(events,{sessionKey:key,from:t0-10,to:t0+100});assert.equal(audit.trajectory.present,true);assert.equal(audit.inbound.agentInboundCount,1);
+  assert(events.some(e=>e.correlation.runId==='run-empty-test'&&e.source==='openclaw-session'));
+  assert(events.some(e=>e.correlation.runId==='run-empty-test'&&e.source==='openclaw-trajectory'));
+  const writable=new DatabaseSync(file);writable.prepare('INSERT INTO transcript_events VALUES(?,?,?,?,?)').run('sess',5,'{broken',null,t0+4);writable.close();
+  const issues=[],partial=readHostRecords(file,{from:t0-10,to:t0+100,sessionKey:key,onIssue:e=>issues.push(e)});
+  assert.equal(issues.length,1);assert.equal(partial.rows.length,3);
+  const partialEvents=collectEvents({runtimeRoot:root,from:t0-10,to:t0+100,sources:['openclaw-session']});
+  assert.equal(partialEvents.sourceStatus.find(s=>s.source==='openclaw-session').status,'partial');
+  assert(partialEvents.some(e=>e.kind==='agent.inbound'&&e.correlation.runId==='run-empty-test'));
+  assert.throws(()=>readHostRecords(file,{from:t0-10,to:t0+100,sessionKey:key}), /JSON/);
+});
 
 function makeEvent(overrides = {}) {
   const epochMs = overrides.epochMs ?? Date.parse('2026-12-12T02:00:00.000Z');

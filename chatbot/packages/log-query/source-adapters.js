@@ -346,11 +346,12 @@ function attachInboundRun(events) {
   }
 }
 
-function transcriptEvents(dbFile, from, to, {expand = false, fullContent = false, privateSessionKey} = {}) {
+function transcriptEvents(dbFile, from, to, {expand = false, fullContent = false, privateSessionKey, onIssue} = {}) {
   const event = input => normalizeQueryEvent(input,{fullContent});
   const output = [];
   try {
-    const {rows, windows} = readHostRecords(dbFile, {from, to, sessionKey: privateSessionKey});
+    const {rows, windows} = readHostRecords(dbFile, {from, to, sessionKey: privateSessionKey, onIssue});
+    const windowById = new Map(windows.map(window => [window.sessionId, window]));
     const privateWindows = privateSessionKey && windows.filter(window => window.sessionKey === privateSessionKey
       && window.channel === 'kurumi-qq' && window.accountId === 'default' && window.chatType === 'direct');
     const privateIds = privateWindows && new Set(privateWindows.map(window => window.sessionId));
@@ -358,7 +359,7 @@ function transcriptEvents(dbFile, from, to, {expand = false, fullContent = false
       if (privateIds && !privateIds.has(row.sessionId)) continue;
       const record = row.record;
       const message = record.message ?? {};
-      const window = windows.find((candidate) => candidate.sessionId === row.sessionId);
+      const window = windowById.get(row.sessionId);
       const baseCorrelation = correlationFrom({
         sessionId: row.sessionId,
         sessionKey: window?.sessionKey,

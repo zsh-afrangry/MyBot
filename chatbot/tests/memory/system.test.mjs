@@ -129,6 +129,38 @@ test('source-scoped mirrors retain rewritten/deleted host rows and archived comp
   assert.equal(readHostRecords(host.file,{archives:true}).rows.some(r=>r.window.sessionKey.includes('100002')),true,'developer view remains complete');
   host.db.prepare("UPDATE session_transcript_archives SET archive_sha256='wrong'").run();assert.throws(()=>f.store.ingestHost(host.file),/hash mismatch/);
 });
+test('host cursor skips unchanged transcript rows and known archives while indexing only new rows and preserving forget masks',t=>{
+  const f=fixture(t),host=hostDatabase(f);t.after(()=>host.db.close());const cursor={sessionSeq:new Map(),archives:new Map(),seeded:false};
+  host.append('host-owner',1,'增量游标旧内容');
+  assert.deepEqual(f.store.ingestHost(host.file,{cursor,seedFromStore:true}),{seen:1,retained:1});
+  assert.equal(cursor.sessionSeq.get('host-owner'),1);assert.equal(f.store.searchRaw('增量游标旧').length,1);
+  assert.deepEqual(f.store.ingestHost(host.file,{cursor,seedFromStore:true}),{seen:0,retained:1});
+  host.append('host-owner',2,'增量游标新内容');
+  const bytes=Buffer.from(JSON.stringify({type:'session',id:'archive-new'})+'\n'+JSON.stringify({type:'message',timestamp:when,message:{role:'assistant',content:'归档增量独特词条'}})+'\n'),packed=zstdCompressSync(bytes);
+  host.db.prepare('INSERT INTO session_transcript_archives VALUES(?,?,?,?,?,?,?)').run('archive-new','archive-new',key,packed,createHash('sha256').update(packed).digest('hex'),'zstd',Date.parse(when));
+  assert.equal(f.store.ingestHost(host.file,{cursor,seedFromStore:true}).seen,2);
+  assert.equal(f.store.searchRaw('增量游标新')[0].origin,'external');assert.equal(f.store.searchRaw('归档增量独')[0].origin,'she_said');
+  assert.equal(cursor.archives.get('archive-new').bytes,packed.length);
+  assert.equal(f.store.ingestHost(host.file,{cursor,seedFromStore:true}).seen,0);
+  const raw=f.store.searchRaw('归档增量独')[0],note=f.add('note','我记录了归档增量',raw.rawId);f.store.forget([note.id],{runId:'forget-cursor'});
+  assert.equal(f.store.searchRaw('归档增量独').length,0);
+  host.db.prepare("UPDATE session_transcript_archives SET archive_sha256='tampered' WHERE archive_name='archive-new'").run();
+  assert.throws(()=>f.store.ingestHost(host.file,{cursor,seedFromStore:true}),/hash mismatch/);
+});
+test('cold-start host cursor seeds existing event sequences and record FTS tracks writes, revisions, supersedes, rhythm and batches',t=>{
+  const f=fixture(t),host=hostDatabase(f);t.after(()=>host.db.close());host.append('host-owner',1,'已镜像的冷启动内容');f.store.ingestHost(host.file);
+  const cursor={sessionSeq:new Map(),archives:new Map(),seeded:false};host.append('host-owner',2,'冷启动后新增内容');
+  assert.equal(f.store.ingestHost(host.file,{cursor,seedFromStore:true}).seen,1);assert.equal(cursor.sessionSeq.get('host-owner'),2);
+  const raw=f.ingress('用于记录FTS事务来源');let rec=f.add('thread','原始记录独特三字',raw);assert.equal(f.store.search('原始记录').length,1);
+  rec=f.store.revise(rec.id,{action:'rewrite',text:'修订记录独特三字',expectedVersion:rec.version},{runId:'revise-fts'});
+  assert.equal(f.store.search('原始记录').length,0);assert.equal(f.store.search('修订记录').length,1);
+  const replacement=f.store.supersede(rec.id,rec.version,{kind:'thread',about:'owner',basis:'inferred',text:'替代记录独特词语',sources:[{rawId:raw}]},{runId:'supersede-fts'});
+  assert.equal(f.store.search('修订记录').length,0);assert.equal(f.store.search('替代记录').length,1);
+  const batch=f.store.nextBatch({runId:'batch-fts'});const committed=f.store.commitBatch(batch.batchId,[{kind:'episode',about:'owner',basis:'inferred',text:'批处理新增独特记录',sources:[{rawId:raw}]}],{runId:'batch-fts'});
+  assert.equal(f.store.search('批处理新增').length,1);assert.equal(f.store.search('替代记录').length,1);assert.equal(committed.records.length,1);
+  f.ingress('可信主人节律输入');const rhythm=f.store.updateRhythm();assert(rhythm);assert.equal(f.store.search('上海时间小时').length,1);
+  assert.equal(f.store.get(replacement.id).text,'替代记录独特词语');
+});
 test('organizer batches are incremental and atomic; no-op commits advance; stale batches, foreign sources and forgotten in-flight work cannot commit',t=>{
   const f=fixture(t),raw=f.ingress('周五的合成答辩'),other=f.ingress('另一段合成资料');f.store.rebuild();
   const batch=f.store.nextBatch({limit:1,runId:'organize'}),parallel=f.store.nextBatch({limit:1,runId:'other'});

@@ -23,16 +23,25 @@ function hostOrigin(record) {
   return 'external';
 }
 export class RecordApplication extends RecordStore {
-  appendIngress(request) {
+  appendIngressTracked(request) {
     if (request.ownerId !== this.ownerId || request.sessionKey !== `agent:main:kurumi-qq:direct:${this.ownerId}` || !request.messageId || !request.sessionId || !request.runId
       || typeof request.raw !== 'string' || request.raw.length > 2000 || !Number.isFinite(request.at)) throw fail('invalid_trusted_memory_ingress');
     const rawId = digest(canonical(['owner-ingress', request.sessionKey, request.messageId, request.raw]));
-    return this.appendRaw({rawId, sessionId: request.sessionId, origin: 'owner_said', content: request.raw,
+    return this.appendRawTracked({rawId, sessionId: request.sessionId, origin: 'owner_said', content: request.raw,
       body: {type: 'trusted_owner_ingress', messageId: request.messageId, raw: request.raw}, at: new Date(request.at).toISOString(), runId: request.runId});
   }
-  ingestHost(file) {
-    const result = readHostRecords(file, {sessionKey: `agent:main:kurumi-qq:direct:${this.ownerId}`, archives: true});
-    return this.atomic(() => {
+  appendIngress(request) { const result=this.appendIngressTracked(request);if(result.inserted)this.indexRawRows([result.row]);return result.rawId; }
+  ingestHost(file, {cursor, seedFromStore = false} = {}) {
+    if (cursor && seedFromStore && !cursor.seeded) {
+      for (const row of this.db.prepare('SELECT session_id,MAX(event_seq) AS max_seq FROM memory_raw WHERE event_seq IS NOT NULL GROUP BY session_id').all()) {
+        if (row.max_seq > (cursor.sessionSeq.get(row.session_id) ?? 0)) cursor.sessionSeq.set(row.session_id,row.max_seq);
+      }
+      cursor.seeded = true;
+    }
+    const result = readHostRecords(file, {sessionKey: `agent:main:kurumi-qq:direct:${this.ownerId}`, archives: true,
+      ...(cursor ? {afterSessionSeq:cursor.sessionSeq,knownArchives:cursor.archives} : {})});
+    const outcome = this.atomic(() => {
+      const insertedRows=[];
       for (const row of result.rows) {
         const record=row.record,message=record.message??{};
         let content=messageText(message.content),body=record;
@@ -49,23 +58,32 @@ export class RecordApplication extends RecordStore {
           // Bound the stored envelope too: details/JSON must not retain the discarded output.
           body={type:record.type,timestamp:record.timestamp,message:{role:message.role,toolName:message.toolName??message.name,toolCallId:message.toolCallId,content},__openclaw:{runId:record.__openclaw?.runId}};
         }
-        this.appendRaw({rawId: digest(canonical([row.sessionId,row.seq,row.eventHash])), sessionId: row.sessionId, eventSeq: row.seq,
+        const appended=this.appendRawTracked({rawId: digest(canonical([row.sessionId,row.seq,row.eventHash])), sessionId: row.sessionId, eventSeq: row.seq,
           origin: hostOrigin(record), content, body, at: new Date(row.createdAt).toISOString(), runId: record.__openclaw?.runId ?? null});
+        if(appended.inserted)insertedRows.push(appended.row);
       }
-      this.rebuild(); return {seen: result.rows.length, retained: this.db.prepare('SELECT count(*) AS n FROM memory_raw').get().n};
+      if(insertedRows.length)this.indexRawRows(insertedRows);
+      return {seen: result.rows.length, retained: this.db.prepare('SELECT count(*) AS n FROM memory_raw').get().n};
     });
+    if(cursor){for(const [sid,seq] of Object.entries(result.watermarks.sessionSeq))cursor.sessionSeq.set(sid,Math.max(cursor.sessionSeq.get(sid)??0,seq));for(const [name,archive] of Object.entries(result.watermarks.archives))cursor.archives instanceof Map?cursor.archives.set(name,archive):cursor.archives[name]=archive;}
+    return outcome;
   }
-  masked(raw) {
+  allMasks() { return this.db.prepare('SELECT * FROM memory_masks').all(); }
+  masked(raw, masks) {
     if (!raw) return true;
+    const list=masks??this.allMasks();if(!list.length)return false;
     const normalized = normalize(raw.text);
-    return this.db.prepare('SELECT * FROM memory_masks').all().some(m => m.raw_id === raw.id || m.text_hash === factDigest(raw.text) || (m.needle && normalized.includes(m.needle))
+    return list.some(m => m.raw_id === raw.id || m.text_hash === factDigest(raw.text) || (m.needle && normalized.includes(m.needle))
       || (m.raw_id?.startsWith('legacy-before:') && raw.at<=m.raw_id.slice(14) && JSON.parse(raw.body_json).type!=='p2_explicit_evidence'));
   }
-  visible(record, seen = new Set()) {
+  visible(record, seen = new Set(), masks) {
     if (!record || record.state === 'forgotten' || seen.has(record.id)) return false;
+    const list=masks??this.allMasks();
     seen = new Set([...seen, record.id]);
-    return record.sources.every(s => s.rawId ? !this.masked(this.raw(s.rawId)) : this.visible(this.record(s.recordId), seen));
+    return record.sources.every(s => s.rawId ? !this.masked(this.raw(s.rawId),list) : this.visible(this.record(s.recordId), seen,list));
   }
+  indexRawRows(rows,masks=this.allMasks()) {if(!rows.length)return;const stmt=this.db.prepare('INSERT INTO memory_raw_fts(id,text) VALUES(?,?)');for(const row of rows)if(!this.masked(row,masks))stmt.run(row.id,row.text);}
+  syncRecordFts(recordIds,masks=this.allMasks()) {const ids=[...new Set(recordIds)];if(!ids.length)return;const del=this.db.prepare('DELETE FROM memory_record_fts WHERE id=?'),ins=this.db.prepare('INSERT INTO memory_record_fts(id,text) VALUES(?,?)');for(const id of ids){del.run(id);const record=this.record(id);if(record&&this.visible(record,undefined,masks))ins.run(record.id,record.text);}}
   external(record,seen=new Set()) {
     if(!record || seen.has(record.id))return false;
     if(record.external)return true;seen=new Set([...seen,record.id]);
@@ -110,7 +128,7 @@ export class RecordApplication extends RecordStore {
     }
     return this.saveRecord(record, {actor,runId,p2});
   }
-  write(input, context) {return this.atomic(() => {const result = this.put(input, context); this.bump(); this.rebuild(); return result;});}
+  write(input, context) {return this.atomic(() => {const result = this.put(input, context); this.bump(); this.syncRecordFts([result.id]); return result;});}
   revise(recordId, {action, expectedVersion, text: value, find, replacement, sources, attrs}, context) {
     return this.atomic(() => {
       const old = this.record(recordId);
@@ -124,7 +142,7 @@ export class RecordApplication extends RecordStore {
         else if (action !== 'rewrite') throw fail('invalid_memory_revision');
         result = this.put({...old,text:value,sources:sources ?? old.sources,attrs:attrs ?? old.attrs},{...context,expectedVersion});
       }
-      this.bump(); this.rebuild(); return result;
+      this.bump(); this.syncRecordFts([result.id]); return result;
     });
   }
   supersede(recordId, expectedVersion, replacement, context) {
@@ -132,7 +150,7 @@ export class RecordApplication extends RecordStore {
       const old = this.record(recordId); if (!old || !this.visible(old) || old.state !== 'active' || old.version !== expectedVersion) throw fail('memory_version_conflict');
       if(old.kind==='rhythm')throw fail('program_memory_readonly');
       this.saveRecord({...old,version:old.version+1,state:'superseded',recorded_at:stamp()},context);
-      const result = this.put(replacement,{...context,expectedVersion:0}); this.bump(); this.rebuild(); return result;
+      const result = this.put(replacement,{...context,expectedVersion:0}); this.bump(); this.syncRecordFts([recordId,result.id]); return result;
     });
   }
   forgetInternal(ids, context) {
@@ -159,8 +177,9 @@ export class RecordApplication extends RecordStore {
   history(recordId) {return this.get(recordId) ? this.db.prepare('SELECT body_json,actor,run_id,at FROM memory_versions WHERE id=? ORDER BY version').all(recordId).map(row => ({...JSON.parse(row.body_json),actor:row.actor,runId:row.run_id,at:row.at})).filter(row=>this.visible(row)) : [];}
   rebuild() {
     this.db.exec('DELETE FROM memory_record_fts; DELETE FROM memory_raw_fts;');
-    for (const r of this.records()) if (this.visible(r)) this.db.prepare('INSERT INTO memory_record_fts VALUES(?,?)').run(r.id,r.text);
-    for (const r of this.rawRows()) if (!this.masked(r)) this.db.prepare('INSERT INTO memory_raw_fts VALUES(?,?)').run(r.id,r.text);
+    const masks=this.allMasks(),recordInsert=this.db.prepare('INSERT INTO memory_record_fts VALUES(?,?)'),rawInsert=this.db.prepare('INSERT INTO memory_raw_fts VALUES(?,?)');
+    for (const r of this.records()) if (this.visible(r,undefined,masks)) recordInsert.run(r.id,r.text);
+    for (const r of this.rawRows()) if (!this.masked(r,masks)) rawInsert.run(r.id,r.text);
   }
   search(query = '', {kind, from, to, limit = 20, history = false} = {}) {
     if (typeof query !== 'string' || query.length > 300 || !Number.isInteger(limit) || limit < 1 || limit > 50) throw fail('invalid_memory_query');
@@ -181,7 +200,7 @@ export class RecordApplication extends RecordStore {
   }
   context(raw, maxContextChars = 6000) {return this.contextWithTrace(raw,maxContextChars).context;}
   contextWithTrace(raw, maxContextChars = 6000) {
-    const active = this.records().filter(r=>r.state==='active' && this.visible(r));
+    const masks=this.allMasks(),active = this.records().filter(r=>r.state==='active' && this.visible(r,undefined,masks));
     const groups = [active.filter(r=>r.kind==='portrait' && r.about==='self'),active.filter(r=>r.kind==='portrait' && r.about==='owner'),
       active.filter(r=>r.kind==='thread').sort((a,b)=>(a.attrs.due??'9999').localeCompare(b.attrs.due??'9999'))];
     const topics = new Map(); for (const r of active.filter(r=>r.kind==='episode')) for (const tag of Array.isArray(r.attrs.topics)?r.attrs.topics:[]) if (typeof tag==='string') {const old=topics.get(tag); topics.set(tag,{topic:tag,count:(old?.count??0)+1,recent:old?.recent>r.valid_from?old.recent:r.valid_from});}
@@ -206,7 +225,7 @@ export class RecordApplication extends RecordStore {
     return {context:result,trace:{revision,generation,recordCount:result.records.length,injectedChars:JSON.stringify(result).length,hits:sanitizeMemoryHits(hits)}};
   }
   updateRhythm() {
-    const rows=this.rawRows().filter(r=>r.origin==='owner_said' && JSON.parse(r.body_json).type==='trusted_owner_ingress' && !this.masked(r));
+    const masks=this.allMasks(),rows=this.db.prepare("SELECT id,at,text,body_json FROM memory_raw WHERE origin='owner_said' ORDER BY seq").all().filter(r=>JSON.parse(r.body_json).type==='trusted_owner_ingress' && !this.masked(r,masks));
     if(!rows.length)return null;
     const hourly=Array(24).fill(0),days={};const format=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});
     for(const row of rows){const parts=Object.fromEntries(format.formatToParts(new Date(row.at)).map(p=>[p.type,p.value]));hourly[Number(parts.hour)]++;const day=parts.year+'-'+parts.month+'-'+parts.day;days[day]=(days[day]??0)+1;}
@@ -214,7 +233,7 @@ export class RecordApplication extends RecordStore {
     if(old && canonical(old.attrs)===canonical(attrs))return old;
     // Mechanical statistics use their own record version, not the fact-command revision captured
     // by the parallel P2 prompt hook. No personality/sleep interpretation is inferred here.
-    return this.atomic(()=>{const result=this.put({...(old?{id:old.id}:{}),kind:'rhythm',about:'owner',basis:'observed',text:`已记录${rows.length}条本人账号的可信私聊；上海时间小时分布：${hourly.map((n,h)=>n?h+'时='+n:null).filter(Boolean).join('，')}`,attrs,sources:rows.map(r=>({rawId:r.id}))},{runId:'mechanical-rhythm',actor:'program',program:true,expectedVersion:old?.version??0});this.rebuild();return result;});
+    return this.atomic(()=>{const result=this.put({...(old?{id:old.id}:{}),kind:'rhythm',about:'owner',basis:'observed',text:`已记录${rows.length}条本人账号的可信私聊；上海时间小时分布：${hourly.map((n,h)=>n?h+'时='+n:null).filter(Boolean).join('，')}`,attrs,sources:rows.map(r=>({rawId:r.id}))},{runId:'mechanical-rhythm',actor:'program',program:true,expectedVersion:old?.version??0});this.syncRecordFts([result.id],masks);return result;});
   }
   nextBatch({name='main',limit=50,runId}) {
     if (!runId || !Number.isInteger(limit) || limit<1 || limit>100 || !/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw fail('invalid_memory_batch');
@@ -236,7 +255,7 @@ export class RecordApplication extends RecordStore {
       const allowed=new Set(JSON.parse(batch.raw_ids_json)),results=[];
       for(const command of commands){if(!command.sources?.every(s=>s.recordId || allowed.has(s.rawId)))throw fail('memory_source_outside_batch');results.push(this.put(command,{...context,actor:'organizer',expectedVersion:command.expectedVersion??0}));}
       this.db.prepare('INSERT INTO memory_cursors VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET after_seq=excluded.after_seq,version=excluded.version').run(batch.cursor_name,batch.through_seq,cursor.version+1);
-      this.db.prepare("UPDATE memory_batches SET state='committed' WHERE id=?").run(batchId);this.bump();this.rebuild();return {ok:true,records:results,cursorVersion:cursor.version+1};
+      this.db.prepare("UPDATE memory_batches SET state='committed' WHERE id=?").run(batchId);this.bump();this.syncRecordFts(results.map(r=>r.id));return {ok:true,records:results,cursorVersion:cursor.version+1};
     });
   }
 }
