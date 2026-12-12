@@ -34,3 +34,9 @@ node chatbot/scripts/access-control.mjs --check
 ```
 
 离线单测（`voice-tts` 5/5、`qq-delivery` 6/6、`access-control` 全量、`kurumi-sim` 13/13、`kurumi-qq` 82/82）、`kurumi-sim` 三轮真实模型验证（DeepSeek 海星、Edge 晓伊、成员隔离，0 错误/0 越权）、四项收尾自检以及本人 QQ 客户端双音色对比与生产实聊发语音均已验收通过。
+
+## 进行中：voice-tts 补声明 package.json exports
+
+- 发现日期：2026-12-12（运行 `chatbot/tests/backend-boundaries/dependencies.test.mjs` 时顺手发现）。
+- 现象与影响：`chatbot/packages/voice-tts/package.json` 未声明 `exports` 公共入口，导致后端边界依赖测试 `dependencies.test.mjs` 报错阻断。
+- 待办：按共享包规范在 `chatbot/packages/voice-tts/package.json` 补齐 `exports` 并复测 `dependencies.test.mjs` 与 `kurumi-qq` 测试。

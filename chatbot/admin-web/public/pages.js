@@ -399,7 +399,7 @@ function detailLog(row, labels, params) {
       hours: params.get('hours') ?? 2, [key]: row.correlation[key],
     }), {arrow: true}));
   const el = dialog('链路事件详情', (labels[row.source] ?? row.source) + ' · ' + time(row.at, true),
-    h('dl', {class: 'data-pairs'}, [['类型', row.kind], ['工具', row.tool], ['状态', row.status],
+    h('dl', {class: 'data-pairs'}, [['类型', row.kind], ['严重性', row.severity], ['工具', row.tool], ['状态', row.status],
       ['错误码', row.code], ['级别', row.level], ['用时', row.duration == null ? null : row.duration + ' ms'], ['事件引用', row.ref],
       ...keys].filter(([, value]) => value !== null && value !== undefined).map(([key, value]) =>
       [h('dt', null, key), h('dd', null, mono(value))])),
@@ -417,14 +417,15 @@ export async function logs(ctx) {
   const period = select([['1', '近 1 小时'], ['2', '近 2 小时'], ['6', '近 6 小时'], ['24', '近 24 小时'], ['72', '近 3 天'], ['168', '近 7 天']],
     param.get('hours') ?? '2');
   const focus = select([['', '全部来源'], ...sources], param.get('source') ?? '');
+  const severity = select([['', '全部严重性'], ['warn', '警告及以上'], ['error', '仅错误']], param.get('minSeverity') ?? '');
   const view = select([['events', '全部事件'], ['errors', '失败与警告']], param.get('view') ?? 'events');
   const q = h('input', {type: 'search', placeholder: '类型、错误码、关联 ID…', maxlength: '125', value: param.get('q') ?? ''});
   const key = Object.keys(logKeys).find(key => param.has(key));
   const form = h('form', {class: 'filters', onsubmit: event => {
     event.preventDefault();
-    ctx.go(routeOf('logs', {hours: period.value, source: focus.value, view: view.value, q: q.value.trim(),
+    ctx.go(routeOf('logs', {hours: period.value, source: focus.value, minSeverity: severity.value, view: view.value, q: q.value.trim(),
       ...(key ? {[key]: param.get(key)} : {})}));
-  }}, field('时间范围', period), field('来源', focus), field('视图', view), field('检索元数据', q),
+  }}, field('时间范围', period), field('来源', focus), field('严重性', severity), field('视图', view), field('检索元数据', q),
     button('查找', undefined, {submit: true, kind: 'primary', icon: 'search'}));
   let results;
   if (data.error) results = panel('查询结果', null,

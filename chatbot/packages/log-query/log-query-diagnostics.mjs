@@ -9,6 +9,7 @@ import {normalizeQueryEvent} from './log-query-privacy.mjs';
 import {allowedMembers,sessionFor} from '../access-control/index.js';
 import {pairCalls,collectErrors,localTime,groupTurns} from './log-query-views.mjs';
 import {backgroundUsage} from './execution-tree.js';
+import {bucketDurationMs,eventSeverity,floorShanghaiBucket} from './query-filters.mjs';
 const readJson = file => JSON.parse(fs.readFileSync(file,'utf8'));
 const exists = file => fs.existsSync(file);
 export function database(file,work) {
@@ -107,7 +108,29 @@ export function selectRecentTurns(events,count){
   return chosen.has(list[low-1]);
  });
 }
-export function queryStatistics(events){
+function bucketStatistics(events, bucket) {
+ const ms=bucketDurationMs(bucket),map=new Map();
+ for(const e of events){
+  const start=floorShanghaiBucket(e.epochMs,ms);
+  let row=map.get(start);
+  if(!row){row={bucketStart:new Date(start).toISOString(),bucketEnd:new Date(start+ms).toISOString(),label:localTime(start),events:0,errors:0,warnings:0,modelTokens:0,backgroundTokens:0,_events:[]};map.set(start,row);}
+  row.events++;
+  const sev=eventSeverity(e);
+  if(sev==='error')row.errors++;else if(sev==='warn')row.warnings++;
+  if(e.kind==='agent.model_usage'){
+   const u=e.data?.usage??{};
+   const total=Number.isFinite(u.totalTokens)?u.totalTokens:((Number.isFinite(u.inputTokens)?u.inputTokens:Number(u.input??0))+(Number.isFinite(u.outputTokens)?u.outputTokens:Number(u.output??0)));
+   if(Number.isFinite(total)&&total>0)row.modelTokens+=total;
+  }
+  row._events.push(e);
+ }
+ return [...map.entries()].sort((a,b)=>a[0]-b[0]).map(([,row])=>{
+  const bg=backgroundUsage(row._events)?.backgroundUsage?.totalTokens??0;
+  const {_events,...clean}=row;
+  return {...clean,backgroundTokens:bg};
+ });
+}
+export function queryStatistics(events, {bucket} = {}){
  const sourceMap=new Map(),errorEvents=new Set(collectErrors(events).items.map(e=>JSON.stringify([e.at,e.source,e.kind,e.correlation])));
  for(const e of events){const r=sourceMap.get(e.source)??{source:e.source,count:0,failures:0};r.count++;if(errorEvents.has(JSON.stringify([e.at,e.source,e.kind,e.correlation])))r.failures++;sourceMap.set(e.source,r);}
  const sourceByCall=new Map(events.filter(e=>e.correlation.toolCallId).map(e=>[e.correlation.toolCallId,e.source]));
@@ -123,9 +146,9 @@ export function queryStatistics(events){
   return{at:turn.at,sessionKey:turn.session,runId:turn.runId,models:[...unique.values()],usage,usageAvailable:samples.some(e=>e.data.usageAvailable),compacted:members.some(e=>e.kind==='session.compaction'),fallbackKnown:false};
  });
  const rates=rows=>rows.map(r=>({...r,failureRate:r.failures/r.count,...(r.measured?{averageDurationMs:r.durationMs/r.measured}:{})}));
- return {view:'stats',total:events.length,...backgroundUsage(events),sources:rates([...sourceMap.values()]),tools:rates([...toolMap.values()]),modelTurns,models:events.filter(e=>e.kind==='agent.model_usage').map(e=>({at:e.at,correlation:e.correlation,...e.data}))};
+ return {view:'stats',total:events.length,...backgroundUsage(events),sources:rates([...sourceMap.values()]),tools:rates([...toolMap.values()]),modelTurns,models:events.filter(e=>e.kind==='agent.model_usage').map(e=>({at:e.at,correlation:e.correlation,...e.data})),...(bucket?{bucket,buckets:bucketStatistics(events,bucket)}:{})};
 }
-const columns={time:e=>localTime(e.epochMs),source:e=>e.source,kind:e=>e.kind,tool:e=>e.data?.tool??'',outcome:e=>e.data?.businessOutcome??e.data?.status??e.data?.decision??'',durationMs:e=>e.data?.durationMs??'',runId:e=>e.correlation.runId??'',messageId:e=>e.correlation.qqMessageId??''};
+const columns={time:e=>localTime(e.epochMs),source:e=>e.source,kind:e=>e.kind,severity:e=>eventSeverity(e),tool:e=>e.data?.tool??'',outcome:e=>e.data?.businessOutcome??e.data?.status??e.data?.decision??'',durationMs:e=>e.data?.durationMs??'',runId:e=>e.correlation.runId??'',messageId:e=>e.correlation.qqMessageId??''};
 export function tabularEvents(events,{fields='time,source,kind,tool,outcome',format='table'}={}){
  const names=fields.split(',');if(!names.length||new Set(names).size!==names.length||names.some(n=>!Object.hasOwn(columns,n)))throw Error('Invalid table fields');
  const escape=value=>String(value).replace(/[\x00-\x1f\x7f]/g,' ').replaceAll('|','\\|');

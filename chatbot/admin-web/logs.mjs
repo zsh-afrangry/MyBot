@@ -3,14 +3,17 @@ import {bad, loadModule, Problem} from './common.mjs';
 import {runningConfig} from './inventory.mjs';
 
 export const logSources = [
-  ['openclaw-runtime', '宿主'], ['openclaw-receipt', '宿主回执'],
+  ['openclaw-runtime', '宿主'], ['openclaw-trajectory', '宿主轨迹'], ['openclaw-receipt', '宿主回执'],
   ['cron-runs', 'Cron'], ['channel-delivery', 'QQ 投递'],
-  ['access-control', '访问控制'], ['trace-events', '业务链路'],
+  ['access-control', '访问控制'], ['host-admin', '主机管理'], ['trace-events', '业务链路'],
   ['personal-reminders', '个人提醒'], ['personal-reminder-list', '待办播报'],
-  ['kurumi-memory', '记忆'], ['e7', '第七史诗'], ['papers', '论文'],
+  ['kurumi-memory', '记忆'], ['e7', '第七史诗'], ['flights', '航班'], ['papers', '论文'],
   ['knowledgemap', 'KnowledgeMap'], ['proactive', '主动唤醒'],
 ];
 const names = logSources.map(([key]) => key);
+const SEVERITIES = ['info', 'warn', 'error'];
+const CHANNELS = ['qq', 'cron', 'proactive', 'subagent'];
+const DOMAINS = ['openclaw', 'qq', 'memory', 'reminders', 'papers', 'knowledgemap', 'bills', 'mail', 'media', 'flights', 'e7', 'promilia', 'host', 'access', 'proactive'];
 const PAGE = 45;
 const HOUR = 3600000;
 const visible = x => typeof x === 'string' && /^[\w.:-]{1,125}$/u.test(x) ? x : null;
@@ -18,12 +21,13 @@ const correlation = ({runId, taskId, cronJobId, toolCallId, qqMessageId} = {}) =
   Object.fromEntries(Object.entries({runId, taskId, cronJobId, toolCallId, qqMessageId})
     .map(([key, value]) => [key, visible(value)]).filter(([, value]) => value !== null));
 
-function project(event, problem = false) {
+function project(event, severityOf, problem = false) {
   const data = event.data ?? {};
   return {
     at: typeof event.at === 'string' && Number.isFinite(Date.parse(event.at)) ? new Date(event.at).toISOString() : null,
     source: visible(event.source) ?? 'trace-events',
     kind: visible(event.kind ?? event.type) ?? 'event',
+    severity: visible(severityOf ? severityOf(event) : null) ?? (problem ? 'error' : 'info'),
     tool: visible(data.tool ?? event.tool),
     code: visible(data.code ?? data.failureCode ?? event.code),
     level: visible(data.level),
@@ -35,16 +39,24 @@ function project(event, problem = false) {
 }
 
 async function query({sourceRoot, runtimeRoot, params}) {
-  const {collectEvents, filterEvents, renderQuery} = await loadModule(sourceRoot, 'chatbot/packages/log-query/index.js');
+  const {collectEvents, filterEvents, renderQuery, eventSeverity, sourcesForDomains} = await loadModule(sourceRoot, 'chatbot/packages/log-query/index.js');
   const {eventReference} = await loadModule(sourceRoot, 'chatbot/packages/log-query/log-query-privacy.mjs');
-  const [from, to] = [params.to - params.hours * HOUR, params.to];
+  const from = params.from ?? (params.to - params.hours * HOUR);
+  const to = params.to;
   const config = runningConfig(runtimeRoot);
   if (!config) throw Error('Runtime not readable');
-  const events = collectEvents({from, to, runtimeRoot, sources: params.source ? [params.source] : names});
+  const selectedSources = params.source ? [params.source]
+    : params.domain ? sourcesForDomains([params.domain], {allowed: names}) : names;
+  const events = collectEvents({from, to, runtimeRoot, sources: selectedSources.length ? selectedSources : names});
   const filters = {};
   if (params.runId) filters.runId = params.runId;
   if (params.cronJobId) filters.cronJobId = params.cronJobId;
-  const matchMetadata = e => !params.find || [e.source, e.kind, e.tool, e.code, e.status, e.level, e.ref,
+  if (params.domain) filters.domains = [params.domain];
+  if (params.channel) filters.channels = [params.channel];
+  if (params.severity) filters.severities = [params.severity];
+  if (params.minSeverity) filters.minSeverity = params.minSeverity;
+  if (params.tool) filters.tools = [params.tool];
+  const matchMetadata = e => !params.find || [e.source, e.kind, e.severity, e.tool, e.code, e.status, e.level, e.ref,
     ...Object.values(e.correlation)].some(value => value?.toLowerCase().includes(params.find));
   const view = {from, to, noText: true, raw: true};
   const base = filterEvents(events, filters).filter(event => !params.taskId || event.correlation?.taskId === params.taskId);
@@ -60,7 +72,7 @@ async function query({sourceRoot, runtimeRoot, params}) {
       const {json: page} = upper > lower
         ? renderQuery(base, {...view, errors: true, offset: lower, limit: upper - lower}) : {json: {items: []}};
       return {
-        ok: true, count, entries: (page.items ?? []).map(row => project(row, true)).reverse(),
+        ok: true, count, entries: (page.items ?? []).map(row => project(row, null, true)).reverse(),
         to, next: lower > 0 ? params.offset + PAGE : null, sourceStatus: summarizeSources(events.sourceStatus),
       };
     }
@@ -71,14 +83,14 @@ async function query({sourceRoot, runtimeRoot, params}) {
     const start = Math.max(0, count - cap);
     for (let i = start; i < count; i += 500) {
       const {json: page} = renderQuery(base, {...view, errors: true, offset: i, limit: 500});
-      all.push(...(page.items ?? []).map(row => project(row, true)).filter(matchMetadata));
+      all.push(...(page.items ?? []).map(row => project(row, null, true)).filter(matchMetadata));
     }
     all.reverse();
     return finish(all, params, events.sourceStatus, count > cap);
   }
   // Only serialize the explicitly mapped metadata; the source event may
   // carry text, payloads, filesystem paths and tool parameters.
-  all = base.map(row => project({...row, eventRef: eventReference(row)})).filter(matchMetadata).reverse();
+  all = base.map(row => project({...row, eventRef: eventReference(row)}, eventSeverity)).filter(matchMetadata).reverse();
   return finish(all, params, events.sourceStatus, false);
 }
 
@@ -104,14 +116,21 @@ function finish(items, params, status, scanLimited) {
 export function parseLogQuery(query, now = Date.now()) {
   const hours = Number(query.get('hours') ?? 2), offset = Number(query.get('offset') ?? 0);
   const to = Number(query.get('to') ?? now);
+  const rawFrom = query.get('from');
+  const from = rawFrom === null || rawFrom === '' ? null : Number(rawFrom);
   const source = query.get('source'), view = query.get('view') ?? 'events';
+  const severity = query.get('severity') || null, minSeverity = query.get('minSeverity') || null;
+  const domain = query.get('domain') || null, channel = query.get('channel') || null, tool = query.get('tool') || null;
   const runId = query.get('runId'), cronJobId = query.get('cronJobId'), taskId = query.get('taskId');
   const find = (query.get('q') ?? '').trim().toLowerCase();
   if (![1, 2, 6, 24, 72, 168].includes(hours) || !Number.isInteger(offset) || offset < 0 || offset > 20000 ||
-      !Number.isInteger(to) || to > now + 1000 || to < now - 7 * 24 * HOUR ||
+      !Number.isInteger(to) || to > now + 1000 || to < now - 30 * 24 * HOUR ||
+      (from !== null && (!Number.isInteger(from) || from > to || to - from > 30 * 24 * HOUR)) ||
       (source && !names.includes(source)) || !['events', 'errors'].includes(view) ||
-      [runId, cronJobId, taskId].some(value => value && !visible(value)) || find.length > 125) throw bad('日志筛选条件无效。');
-  return {hours, offset, to, source, errors: view === 'errors', runId, cronJobId, taskId, find};
+      (severity && !SEVERITIES.includes(severity)) || (minSeverity && !SEVERITIES.includes(minSeverity)) ||
+      (domain && !DOMAINS.includes(domain)) || (channel && !CHANNELS.includes(channel)) ||
+      [runId, cronJobId, taskId, tool].some(value => value && !visible(value)) || find.length > 125) throw bad('日志筛选条件无效。');
+  return {hours, from, offset, to, source, domain, channel, severity, minSeverity, tool, errors: view === 'errors', runId, cronJobId, taskId, find};
 }
 
 let inFlight = 0;

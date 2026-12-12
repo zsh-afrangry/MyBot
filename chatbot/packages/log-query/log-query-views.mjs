@@ -219,6 +219,10 @@ export function eventError(item, {fullContent = false} = {}) {
   if (item.kind === 'agent.model_error') return {type: 'model_error', code: `model_${data.stopReason ?? 'error'}`};
   if (item.kind === 'agent.prompt_error') return {type: 'model_error', code: 'prompt_error'};
   if (item.kind === 'agent.turn_aborted') return {type: 'turn_aborted', code: 'turn_aborted'};
+  if (item.kind === 'trajectory.prompt_observed' && data.matchesAssembledPrompt === false) return {type: 'host_warning', code: 'trajectory_prompt_mismatch'};
+  if (['trajectory.session_ended', 'trajectory.model_completed'].includes(item.kind) && data.timedOut === true) {
+    return {type: 'model_error', code: data.timedOutFlags?.[0] ? `trajectory_${data.timedOutFlags[0]}` : 'trajectory_timed_out'};
+  }
   if (item.kind === 'qq.inbound_failed') return {type: 'business_error', code: 'qq_inbound_failed'};
   if (item.kind === 'access.tool' && data.decision === 'deny') return {type: 'access_denied', code: data.code ?? 'denied'};
   if (item.source === 'openclaw-runtime' && WARN_LEVELS.has(String(data.level ?? '').toUpperCase())) return {type: 'host_warning', code: item.kind === 'openclaw.log' ? `${subsystemCode(data.subsystem)}:${String(data.level).toUpperCase()}` : item.kind};
@@ -305,11 +309,38 @@ function markerText(item) {
     : `上下文压缩 tokens ${data.tokensBefore ?? '?'}→${data.tokensAfter ?? '?'}，摘要 ${data.summaryChars ?? 0} 字`;
 }
 
+function trajectoryText(item) {
+  const d = item.data ?? {};
+  if (item.kind === 'trajectory.session_started') return `trigger=${d.trigger ?? '?'} agent=${d.agentId ?? '?'} tools=${d.toolCount ?? '?'}`;
+  if (item.kind === 'trajectory.metadata') {
+    const r = d.systemPromptReport;
+    return [d.model?.provider && d.model?.name ? `${d.model.provider}/${d.model.name}` : d.model,
+      r?.systemPromptChars != null ? `sysPrompt=${r.systemPromptChars}c` : null,
+      d.availableSkills ? `skills=${d.availableSkills.length}` : null,
+      r?.truncatedFiles?.length ? `truncated=[${r.truncatedFiles.join(',')}]` : null].filter(Boolean).join(' ');
+  }
+  if (item.kind === 'trajectory.context_compiled') {
+    return `sys=${d.systemPromptChars ?? '?'}c prompt=${d.promptChars ?? '?'}c msgs=${d.messageCount ?? 0} visibleTools=[${(d.providerVisibleTools ?? []).join(',')}]`;
+  }
+  if (item.kind === 'trajectory.prompt_submitted') return `sys=${d.systemPromptChars ?? '?'}c prompt=${d.promptChars ?? '?'}c msgs=${d.messageCount ?? 0}`;
+  if (item.kind === 'trajectory.prompt_observed') return `${d.egress ?? '?'} expected=${d.expectedChars ?? '?'} observed=${d.observedChars ?? '?'} match=${d.matchesAssembledPrompt}`;
+  if (item.kind === 'trajectory.model_completed') {
+    return [`stop=${d.stopReason ?? '?'}`, d.timedOut ? `timedOut=[${(d.timedOutFlags ?? []).join(',')}]` : null,
+      d.aborted ? 'aborted' : null, d.promptCacheObservation ? `cacheBroke=${d.promptCacheObservation.broke}` : null].filter(Boolean).join(' ');
+  }
+  if (item.kind === 'trajectory.session_ended') {
+    return [`status=${d.status ?? '?'}`, `stop=${d.stopReason ?? '?'}`, d.timedOut ? `timedOut=[${(d.timedOutFlags ?? []).join(',')}]` : null, d.aborted ? 'aborted' : null].filter(Boolean).join(' ');
+  }
+  if (item.kind === 'trajectory.artifacts') return `final=${d.finalStatus ?? '?'} compactions=${d.compactionCount ?? 0} tools=${d.toolMetas?.length ?? 0}`;
+  return '';
+}
+
 export function formatEvent(eventValue, {full = false} = {}) {
   const ids = idsText(eventValue.correlation);
   const data = eventValue.data;
   const body = eventValue.source === 'access-control'
     ? [data.tool, data.permission, data.decision, data.code].filter(Boolean).join(' ')
+    : eventValue.source === 'openclaw-trajectory' ? trajectoryText(eventValue)
     : MARKERS.has(eventValue.kind) ? markerText(eventValue)
     : data.snapshotOfCurrentState ? JSON.stringify(data)
     : data.text ?? data.textPreview ?? data.content ?? data.message ?? data.tool ?? data.result ?? '';

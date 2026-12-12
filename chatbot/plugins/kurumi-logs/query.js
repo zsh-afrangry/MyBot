@@ -33,10 +33,15 @@ export function cliArguments(config, q, {ownerId} = {}) {
   }
   args.push('--snowluma-root',config.snowlumaRoot,'--full-content','--show-known');
   for (const source of q.sources) args.push('--source',source);
+  for (const domain of q.domains ?? []) args.push('--domain',domain);
+  for (const channel of q.channels ?? []) args.push('--channel',channel);
   for (const [key,flag] of [['runId','--run-id'],['messageId','--message-id'],['kind','--kind'],['eventRef','--event-ref'],['eventKey','--event-key'],['cronJobId','--cron-job-id'],['code','--code'],['nodeId','--node-id'],['executionId','--execution-id'],['detail','--detail']]) if (q[key] !== undefined) args.push(`${flag}=${q[key]}`);
-  for (const [key,flag] of [['contains','--contains'],['keywordMode','--keyword-mode'],['contextBefore','--context-before'],['contextAfter','--context-after'],['contentOffset','--content-offset'],['contentHash','--content-hash']]) if(q[key] !== undefined)args.push(`${flag}=${q[key]}`);
+  for (const [key,flag] of [['contains','--contains'],['search','--search'],['keywordMode','--keyword-mode'],['minSeverity','--min-severity'],['order','--order'],['minDurationMs','--min-duration'],['bucket','--bucket'],['contextBefore','--context-before'],['contextAfter','--context-after'],['contentOffset','--content-offset'],['contentHash','--content-hash']]) if(q[key] !== undefined)args.push(`${flag}=${q[key]}`);
   for (const keyword of q.keywords ?? []) args.push(`--keyword=${keyword}`);
+  for (const excluded of q.excludeKeywords ?? []) args.push(`--exclude-keyword=${excluded}`);
   for (const level of q.levels ?? []) args.push(`--level=${level}`);
+  for (const severity of q.severities ?? []) args.push(`--severity=${severity}`);
+  for (const tool of q.tools ?? []) args.push(`--tool=${tool}`);
   for (const [key,flag] of [['noText','--no-text'],['expand','--expand'],['raw','--raw']]) if(q[key])args.push(flag);
   if (q.view === 'stats') args.push('--stats');
   else if(q.view==='tree')args.push('--tree','--limit',String(q.limit),'--offset',String(q.offset));

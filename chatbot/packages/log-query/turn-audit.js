@@ -137,6 +137,30 @@ export function buildTurnAudit(events, options = {}) {
     hits:recalls.flatMap(item=>item.hits),
     toolCalls:tools.filter(item=>['kurumi_memory','kurumi_memory_records','kurumi_memory_raw'].includes(item.tool)).map(item=>({tool:item.tool,outcome:item.outcome,businessOutcome:item.businessOutcome})),
     recordChanges:events.filter(item=>item.kind==='memory.record_changed').map(item=>sanitizeMemoryChange(item.data))};
+  const traj = events.filter(item=>item.source==='openclaw-trajectory');
+  const compiled = traj.filter(item=>item.kind==='trajectory.context_compiled');
+  const meta = traj.filter(item=>item.kind==='trajectory.metadata');
+  const observed = traj.filter(item=>item.kind==='trajectory.prompt_observed');
+  const completed = traj.filter(item=>item.kind==='trajectory.model_completed');
+  const ended = traj.filter(item=>item.kind==='trajectory.session_ended');
+  const timedOutFlags = unique([...completed, ...ended].flatMap(item=>item.data?.timedOutFlags?.length ? item.data.timedOutFlags : item.data?.timedOut ? ['timedOut'] : []));
+  const truncatedBootstrapFiles = unique(meta.flatMap(item=>item.data?.systemPromptReport?.truncatedFiles ?? []));
+  const promptMatches = observed.map(item=>item.data?.matchesAssembledPrompt).filter(v=>typeof v==='boolean');
+  const cacheObs = completed.map(item=>item.data?.promptCacheObservation?.broke).filter(v=>typeof v==='boolean');
+  const sysPromptChars = meta.map(item=>item.data?.systemPromptReport?.systemPromptChars).concat(compiled.map(item=>item.data?.systemPromptChars)).filter(Number.isFinite);
+  const trajectory = {
+    present: traj.length > 0,
+    compiledCount: compiled.length,
+    systemPromptChars: sysPromptChars.length ? Math.max(...sysPromptChars) : null,
+    exposedTools: unique(compiled.flatMap(item=>item.data?.tools ?? [])),
+    providerVisibleTools: unique(compiled.flatMap(item=>item.data?.providerVisibleTools ?? [])),
+    skills: unique(meta.flatMap(item=>item.data?.availableSkills ?? [])),
+    truncatedBootstrapFiles,
+    promptMatchesAssembled: promptMatches.length ? promptMatches.every(Boolean) : null,
+    timedOutFlags,
+    compactionCount: Math.max(0, ...completed.map(item=>Number(item.data?.compactionCount ?? 0)), ...traj.filter(item=>item.kind==='trajectory.artifacts').map(item=>Number(item.data?.compactionCount ?? 0))),
+    promptCacheBroke: cacheObs.length ? cacheObs.some(Boolean) : null,
+  };
   // One entry per assistant transcript record, in order: shows which model actually served the turn
   // and every failed attempt before a fallback. Text and error messages never enter this list.
   const modelAttempts = events.filter(item=>item.kind==='agent.model_usage' && item.data?.provider!=='openclaw')
@@ -152,12 +176,14 @@ export function buildTurnAudit(events, options = {}) {
   if (accessDenials.length) reasons.push('access_denied');
   if (inbound.aborted) reasons.push('turn_aborted');
   if (outbound.silentDropSuspected) reasons.push('silent_drop_suspected');
+  if (timedOutFlags.length) reasons.push('run_timed_out');
   const failed = reasons.length>0;
   if (recovered && modelErrors.length) reasons.push('model_fallback');
+  if (trajectory.promptMatchesAssembled === false) reasons.push('prompt_mismatch');
   if (warnings.length) reasons.push('host_warnings');
   if (tools.some(tool=>tool.outcome==='pending')) reasons.push('pending_tools');
   if (subagents.some(item=>!succeeded(item.status))) reasons.push('subagent_not_succeeded');
-  return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,modelAttempts,warnings,errors,accessDenials,
+  return {inbound,outbound,tools,subagents,hostAdmin,memoryTrace,trajectory,modelAttempts,warnings,errors,accessDenials,
     verdict:{status:failed?'failed':reasons.length?'warn':'clean',reasons}};
 }
 
@@ -177,6 +203,14 @@ export function formatTurnAudit(report) {
     `入站 ${report.inbound.count}，出站 ${report.outbound.count}，工具 ${report.tools.length}，子代理 ${report.subagents.length}，主机管理 ${report.hostAdmin.length}`,
     `错误 ${report.errors.length}，警告 ${report.warnings.length}，权限拒绝 ${report.accessDenials.length}`,
     `记忆召回 ${report.memoryTrace.recalledCount}，注入 ${report.memoryTrace.injectedChars} 字符，记忆工具 ${report.memoryTrace.toolCalls.length}，记录变更 ${report.memoryTrace.recordChanges.length}`,
+    ...(report.trajectory?.present ? [[`运行轨迹 编译 ${report.trajectory.compiledCount}`,
+      report.trajectory.systemPromptChars != null ? `sysPrompt ${report.trajectory.systemPromptChars} 字符` : null,
+      report.trajectory.providerVisibleTools.length ? `可见工具 [${report.trajectory.providerVisibleTools.join(',')}]` : null,
+      report.trajectory.skills.length ? `技能 ${report.trajectory.skills.length}` : null,
+      report.trajectory.promptMatchesAssembled !== null ? `prompt一致=${report.trajectory.promptMatchesAssembled}` : null,
+      report.trajectory.promptCacheBroke !== null ? `缓存失效=${report.trajectory.promptCacheBroke}` : null,
+      report.trajectory.timedOutFlags.length ? `超时=[${report.trajectory.timedOutFlags.join(',')}]` : null,
+      report.trajectory.truncatedBootstrapFiles.length ? `截断文件=[${report.trajectory.truncatedBootstrapFiles.join(',')}]` : null].filter(Boolean).join('，')] : []),
     ...(report.modelAttempts?.length ? [`模型尝试 ${report.modelAttempts.length}：`
       + collapseAttempts(report.modelAttempts).map(run=>run.label+(run.count>1?` ×${run.count}`:'')).join(' → ')] : []),
     ...report.tools.map(item=>`工具 ${item.tool} ${item.outcome} business=${item.businessOutcome}`

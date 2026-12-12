@@ -13,7 +13,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {readDeliveryRows,replyFeedbackData} from '../qq-delivery/private-text-feedback.js';
 import {readImageFeedback} from '../qq-delivery/image-feedback.js';
-import {readHostRecords} from '../session-records/index.js';
+import {readHostRecords, readTrajectoryRecords} from '../session-records/index.js';
 import {sanitizeMemoryRecall,sanitizeMemoryChange} from '../observability/memory-trace.js';
 import {sanitizeProactiveEvent} from './proactive-stats.js';
 import {
@@ -709,5 +709,208 @@ export function readChannelDelivery(file, from, to, options = {}) {
   } finally { db.close(); }
 }
 
+
+const TIMEOUT_FLAGS = ['timedOut', 'idleTimedOut', 'timedOutDuringCompaction', 'timedOutDuringToolExecution', 'timedOutByRunBudget'];
+
+function extractToolNames(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map(item => typeof item === 'string' ? item : item?.name ?? item?.id).filter(v => typeof v === 'string' && v))];
+}
+
+function activeTimeoutFlags(data = {}) {
+  return TIMEOUT_FLAGS.filter(flag => data?.[flag] === true);
+}
+
+function summarizePromptReport(report) {
+  if (!report || typeof report !== 'object') return undefined;
+  const injected = Array.isArray(report.injectedWorkspaceFiles)
+    ? report.injectedWorkspaceFiles.map(file => ({
+        name: typeof file?.name === 'string' ? file.name : path.basename(String(file?.path ?? file?.filePath ?? '')),
+        ...(Number.isFinite(file?.rawChars) ? {rawChars: file.rawChars} : {}),
+        ...(Number.isFinite(file?.injectedChars) ? {injectedChars: file.injectedChars} : {}),
+        ...(file?.truncated === true ? {truncated: true} : {}),
+        ...(file?.missing === true ? {missing: true} : {}),
+      }))
+    : undefined;
+  const trunc = report.bootstrapTruncation;
+  return {
+    ...(report.systemPrompt && typeof report.systemPrompt === 'object' ? {
+      systemPromptChars: report.systemPrompt.chars ?? null,
+      systemPromptHash: report.systemPrompt.hash ?? null,
+      projectContextChars: report.systemPrompt.projectContextChars ?? null,
+      nonProjectContextChars: report.systemPrompt.nonProjectContextChars ?? null,
+    } : {}),
+    ...(trunc && typeof trunc === 'object' ? {
+      truncatedFiles: Array.isArray(trunc.truncatedFiles) ? trunc.truncatedFiles.map(String) : [],
+      nearLimitFiles: Array.isArray(trunc.nearLimitFiles) ? trunc.nearLimitFiles.map(String) : [],
+      warningShown: trunc.warningShown === true,
+    } : {}),
+    ...(report.skills && typeof report.skills === 'object' ? {skillsPromptChars: report.skills.promptChars ?? null} : {}),
+    ...(report.tools && typeof report.tools === 'object' ? {
+      toolsListChars: report.tools.listChars ?? null,
+      toolsSchemaChars: report.tools.schemaChars ?? null,
+      deferredToolsCount: Array.isArray(report.tools.deferred) ? report.tools.deferred.length : undefined,
+    } : {}),
+    ...(injected ? {injectedWorkspaceFiles: injected} : {}),
+  };
+}
+
+function projectTrajectoryRecord(record, {expand = false, fullContent = false} = {}) {
+  const type = String(record?.type ?? '');
+  const d = record?.data && typeof record.data === 'object' ? record.data : {};
+  // tool.call / tool.result are already authoritative in openclaw-session; skip duplicates.
+  if (type === 'tool.call' || type === 'tool.result') return undefined;
+  const baseMeta = {
+    ...(record.provider ? {provider: record.provider} : {}),
+    ...(record.modelId ? {model: record.modelId} : {}),
+    ...(record.modelApi ? {modelApi: record.modelApi} : {}),
+  };
+  if (type === 'session.started') {
+    return {
+      kind: 'trajectory.session_started',
+      data: {...baseMeta, trigger: d.trigger ?? null, agentId: d.agentId ?? null, messageChannel: d.messageChannel ?? null,
+        localModelLean: d.localModelLean === true, toolCount: d.toolCount ?? null, clientToolCount: d.clientToolCount ?? null},
+    };
+  }
+  if (type === 'trace.metadata') {
+    const model = d.model && typeof d.model === 'object'
+      ? {provider: d.model.provider ?? null, name: d.model.name ?? null, api: d.model.api ?? null,
+         fastMode: d.model.fastMode === true, thinkLevel: d.model.thinkLevel ?? null, reasoningLevel: d.model.reasoningLevel ?? null}
+      : undefined;
+    const skillEntries = Array.isArray(d.skills?.entries) ? d.skills.entries : [];
+    const availableSkills = skillEntries.filter(s => s?.available !== false && s?.disableModelInvocation !== true)
+      .map(s => String(s?.name ?? s?.id ?? '')).filter(Boolean);
+    const promptReport = summarizePromptReport(d.prompting?.systemPromptReport);
+    return {
+      kind: 'trajectory.metadata',
+      data: {...baseMeta, ...(model ? {model} : {}),
+        skillsSnapshotVersion: d.skills?.snapshotVersion ?? null,
+        skillCount: skillEntries.length,
+        availableSkills,
+        pluginCount: Array.isArray(d.plugins?.importedRuntimePluginIds) ? d.plugins.importedRuntimePluginIds.length : null,
+        ...(promptReport ? {systemPromptReport: promptReport} : {})},
+    };
+  }
+  if (type === 'context.compiled') {
+    const tools = extractToolNames(d.tools);
+    const providerVisibleTools = extractToolNames(d.providerVisibleTools);
+    return {
+      kind: 'trajectory.context_compiled',
+      data: {...baseMeta,
+        systemPromptChars: typeof d.systemPrompt === 'string' ? d.systemPrompt.length : null,
+        promptChars: typeof d.prompt === 'string' ? d.prompt.length : null,
+        messageCount: Array.isArray(d.messages) ? d.messages.length : 0,
+        imagesCount: d.imagesCount ?? 0,
+        tools,
+        providerVisibleTools,
+        streamStrategy: d.streamStrategy ?? null,
+        transport: d.transport ?? null,
+        transcriptLeafId: d.transcriptLeafId ?? null,
+        ...(fullContent && expand ? {expanded: redactValue({
+          systemPrompt: typeof d.systemPrompt === 'string' ? d.systemPrompt : undefined,
+          prompt: typeof d.prompt === 'string' ? d.prompt : undefined,
+        })} : {})},
+    };
+  }
+  if (type === 'prompt.submitted') {
+    return {
+      kind: 'trajectory.prompt_submitted',
+      data: {...baseMeta,
+        systemPromptChars: typeof d.systemPrompt === 'string' ? d.systemPrompt.length : null,
+        promptChars: typeof d.prompt === 'string' ? d.prompt.length : null,
+        messageCount: Array.isArray(d.messages) ? d.messages.length : 0,
+        imagesCount: d.imagesCount ?? 0},
+    };
+  }
+  if (type === 'provider.prompt.observed') {
+    return {
+      kind: 'trajectory.prompt_observed',
+      data: {...baseMeta, egress: d.egress ?? null, payloadVariant: d.payloadVariant ?? null,
+        promptSource: d.promptSource ?? null, expectedChars: d.expectedChars ?? null,
+        observedChars: d.observedChars ?? null, matchesAssembledPrompt: d.matchesAssembledPrompt ?? null},
+    };
+  }
+  if (type === 'model.completed') {
+    const timedOutFlags = activeTimeoutFlags(d);
+    const usage = d.usage && typeof d.usage === 'object' ? {
+      input: d.usage.input ?? null, output: d.usage.output ?? null,
+      cacheRead: d.usage.cacheRead ?? null, cacheWrite: d.usage.cacheWrite ?? null,
+      reasoningTokens: d.usage.reasoningTokens ?? null, total: d.usage.total ?? null,
+    } : undefined;
+    const cacheObs = d.promptCache?.observation && typeof d.promptCache.observation === 'object'
+      ? {broke: d.promptCache.observation.broke === true,
+         previousCacheRead: d.promptCache.observation.previousCacheRead ?? null,
+         cacheRead: d.promptCache.observation.cacheRead ?? null}
+      : undefined;
+    return {
+      kind: 'trajectory.model_completed',
+      data: {...baseMeta, stopReason: d.stopReason ?? null, aborted: d.aborted === true, externalAbort: d.externalAbort === true,
+        timedOut: d.timedOut === true || timedOutFlags.length > 0, timedOutFlags,
+        compactionCount: d.compactionCount ?? 0,
+        messagesSnapshotCount: Array.isArray(d.messagesSnapshot) ? d.messagesSnapshot.length : null,
+        ...(usage ? {usage} : {}),
+        ...(cacheObs ? {promptCacheObservation: cacheObs} : {}),
+        ...(d.promptErrorSource ? {promptErrorSource: redactValue(d.promptErrorSource)} : {})},
+    };
+  }
+  if (type === 'session.ended') {
+    const timedOutFlags = activeTimeoutFlags(d);
+    return {
+      kind: 'trajectory.session_ended',
+      data: {...baseMeta, status: d.status ?? null, stopReason: d.stopReason ?? null,
+        aborted: d.aborted === true, externalAbort: d.externalAbort === true,
+        timedOut: d.timedOut === true || timedOutFlags.length > 0, timedOutFlags},
+    };
+  }
+  if (type === 'trace.artifacts') {
+    const timedOutFlags = activeTimeoutFlags(d);
+    const toolMetas = Array.isArray(d.toolMetas) ? d.toolMetas.map(m => ({
+      toolName: m?.toolName ?? null, isError: m?.isError === true, replaySafe: m?.replaySafe === true,
+    })) : undefined;
+    return {
+      kind: 'trajectory.artifacts',
+      data: {...baseMeta, finalStatus: d.finalStatus ?? null, stopReason: d.stopReason ?? null,
+        aborted: d.aborted === true, timedOut: d.timedOut === true || timedOutFlags.length > 0, timedOutFlags,
+        compactionCount: d.compactionCount ?? 0,
+        ...(d.itemLifecycle && typeof d.itemLifecycle === 'object' ? {itemLifecycle: d.itemLifecycle} : {}),
+        ...(toolMetas ? {toolMetas} : {}),
+        didSendViaMessagingTool: d.didSendViaMessagingTool === true,
+        successfulCronAdds: d.successfulCronAdds ?? 0},
+    };
+  }
+  return undefined;
+}
+
+export function trajectoryEvents(dbFile, from, to, {expand = false, fullContent = false, onIssue} = {}) {
+  const event = input => normalizeQueryEvent(input, {fullContent});
+  const output = [];
+  try {
+    const {rows, windows} = readTrajectoryRecords(dbFile, {from, to, onIssue});
+    for (const row of rows) {
+      const projected = projectTrajectoryRecord(row.record, {expand, fullContent});
+      if (!projected) continue;
+      const correlation = correlationFrom({
+        sessionId: row.sessionId,
+        sessionKey: row.record.sessionKey ?? row.window?.sessionKey,
+        runId: row.runId ?? row.record.runId,
+        traceId: row.record.traceId,
+        conversationId: row.window?.conversationId,
+      });
+      const ref = sourceRef(dbFile, row.seq, {table: 'trajectory_runtime_events', sessionId: row.sessionId});
+      output.push(event({
+        at: row.createdAt,
+        source: 'openclaw-trajectory',
+        kind: projected.kind,
+        correlation,
+        data: projected.data,
+        sourceRef: ref,
+      }));
+    }
+    return {events: output, windows};
+  } catch (error) {
+    if (error.code === 'ENOENT') return {events: output, windows: []};
+    throw error;
+  }
+}
 
 export {transcriptEvents,agentDatabases,readReminderDatabase,readTraceFile,attachSessionCorrelation,safeRead};
