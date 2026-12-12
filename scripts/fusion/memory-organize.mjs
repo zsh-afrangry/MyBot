@@ -198,7 +198,7 @@ function configuredModel(config, prodRoot, options) {
     if (providerName && providerName !== prefix) throw fail('memory_organizer_model_provider_mismatch');
     providerName = prefix; modelId = modelId.slice(slash + 1);
   }
-  const compatible = provider => provider && (!provider.api || provider.api === 'openai-completions');
+  const compatible = provider => provider && (!provider.api || provider.api === 'openai-completions' || provider.api === 'openai-responses');
   const primary = config.agents?.entries?.main?.model?.primary ?? config.agents?.defaults?.model?.primary;
   const primaryProvider = typeof primary === 'string' ? primary.split('/')[0] : undefined;
   providerName ??= compatible(providers.deepseek) ? 'deepseek' : compatible(providers[primaryProvider]) ? primaryProvider
@@ -213,22 +213,47 @@ function configuredModel(config, prodRoot, options) {
   if (typeof key !== 'string' || !key.trim()) throw fail('memory_organizer_credential_unavailable');
   const endpoint = new URL(expand(provider.baseUrl));
   if (!['https:', 'http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw fail('memory_organizer_invalid_endpoint');
+  const api = provider.api === 'openai-responses' ? 'openai-responses' : 'openai-completions';
   const basePath = endpoint.pathname.replace(/\/+$/u, '');
-  endpoint.pathname = basePath.endsWith('/chat/completions') ? basePath : basePath + '/chat/completions';
+  if (api === 'openai-responses') {
+    endpoint.pathname = basePath.endsWith('/responses') ? basePath : basePath + '/responses';
+  } else {
+    endpoint.pathname = basePath.endsWith('/chat/completions') ? basePath : basePath + '/chat/completions';
+  }
   const entry = models.find(model => model.id === modelId);
   const maxTokens = Number.isInteger(entry?.maxTokens) && entry.maxTokens >= 8192 ? Math.min(entry.maxTokens, 16384) : 8192;
-  return {endpoint: endpoint.href, key, modelId, maxTokens};
+  return {endpoint: endpoint.href, api, key, modelId, maxTokens};
 }
 
 function modelSummarizer(model, fetchImpl) {
   return async ({systemPrompt, ...data}) => {
+    const isResponses = model.api === 'openai-responses';
+    const payload = isResponses
+      ? {model: model.modelId, instructions: systemPrompt, input: JSON.stringify(data),
+        max_output_tokens: model.maxTokens ?? 8192, text: {format: {type: 'json_object'}}, store: false}
+      : {model: model.modelId, stream: false, temperature: 0.2, max_tokens: model.maxTokens ?? 8192,
+        response_format: {type: 'json_object'}, messages: [{role: 'system', content: systemPrompt}, {role: 'user', content: JSON.stringify(data)}]};
     const response = await fetchImpl(model.endpoint, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180000),
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + model.key},
-      body: JSON.stringify({model: model.modelId, stream: false, temperature: 0.2, max_tokens: model.maxTokens ?? 8192,
-        response_format: {type: 'json_object'}, messages: [{role: 'system', content: systemPrompt}, {role: 'user', content: JSON.stringify(data)}]})});
+      body: JSON.stringify(payload)});
     // Never include an HTTP body, model reply or transport exception in output.
     if (!response.ok) throw fail('memory_organizer_model_http_failed');
-    const result = await response.json(), choice = result.choices?.[0];
+    const result = await response.json();
+    if (isResponses) {
+      if (result.status === 'incomplete' && result.incomplete_details?.reason === 'max_output_tokens') {
+        throw fail('memory_organizer_model_output_truncated');
+      }
+      const outputs = Array.isArray(result.output) ? result.output : [];
+      if (outputs.some(item => item?.type === 'function_call')) throw fail('memory_organizer_model_tools_forbidden');
+      const text = typeof result.output_text === 'string' && result.output_text.trim()
+        ? result.output_text
+        : outputs.flatMap(item => Array.isArray(item?.content) ? item.content : [])
+          .filter(part => part?.type === 'output_text' && typeof part.text === 'string')
+          .map(part => part.text).join('');
+      if (!text.trim()) throw fail('memory_organizer_invalid_response');
+      try {return JSON.parse(text);} catch {throw fail('memory_organizer_invalid_response');}
+    }
+    const choice = result.choices?.[0];
     if (choice?.finish_reason === 'length') throw fail('memory_organizer_model_output_truncated');
     if (choice?.message?.tool_calls?.length) throw fail('memory_organizer_model_tools_forbidden');
     if (typeof choice?.message?.content !== 'string') throw fail('memory_organizer_invalid_response');

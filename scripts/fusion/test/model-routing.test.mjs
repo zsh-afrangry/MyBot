@@ -152,3 +152,20 @@ test('syncRouting --apply updates runtime.config.json and syncConfig blocks when
   assert.equal(syncRouting({repoRoot, args: [], log: logCheck}), 0);
   assert.match(logCheck.text(), /model-routing in sync/u);
 });
+
+test('disabled channels keep route and extraEnvKeys reserved without entering active providers', () => {
+  const routing = JSON.parse(fs.readFileSync(path.join(REPO, 'config/model-routing.json'), 'utf8'));
+  const baseRuntime = JSON.parse(fs.readFileSync(path.join(REPO, 'config/runtime.config.json'), 'utf8'));
+  const compiled = compileModelRouting(baseRuntime, routing);
+
+  assert.equal(Object.hasOwn(compiled.models.providers, 'cortex'), false);
+  assert.ok(Object.hasOwn(compiled.models.providers, 'volc-ark'));
+  assert.ok(Object.hasOwn(compiled.models.providers, 'naiccc-1'));
+  assert.ok(Object.hasOwn(compiled.models.providers, 'naiccc-2'));
+
+  const refs = extractRoutingEnvRefs(routing);
+  assert.equal(refs.runtimeRequiredKeys.includes('BASEURL3_APIKEY1'), false);
+  assert.equal(refs.runtimeRequiredKeys.includes('BASEURL3_APIKEY2'), false);
+  assert.deepEqual(refs.reservedKeys, ['BASEURL3', 'BASEURL3_APIKEY1', 'BASEURL3_APIKEY2']);
+  assert.deepEqual(refs.urlKeys, ['BASEURL1', 'BASEURL2', 'BASEURL3']);
+});

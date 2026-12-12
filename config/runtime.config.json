@@ -40,26 +40,34 @@
     "defaults": {
       "workspace": "/home/afrangry/.openclaw-fusion/workspace",
       "model": {
-        "primary": "cortex-high/gpt-6.1-sol",
+        "primary": "naiccc-1/gpt-6.1-sol",
         "fallbacks": [
-          "volc-ark/deepseek-v4-1-flash-economy-261017",
-          "cortex/gpt-6.1-sol",
-          "cortex-gemini/gemini-4-neon"
+          "naiccc-2/gpt-6.1-sol",
+          "volc-ark/deepseek-v4-1-flash-economy-261017"
         ]
       },
       "models": {
-        "cortex-high/gpt-6.1-sol": {
+        "naiccc-1/gpt-6.1-sol": {
+          "params": {
+            "thinking": "high"
+          }
+        },
+        "naiccc-2/gpt-6.1-sol": {
           "params": {
             "thinking": "high"
           }
         },
         "volc-ark/deepseek-v4-1-flash-economy-261017": {},
-        "cortex/gpt-6.1-sol": {
+        "naiccc-1/gpt-6.3-astra": {
           "params": {
-            "thinking": "max"
+            "thinking": "high"
           }
         },
-        "cortex-gemini/gemini-4-neon": {}
+        "naiccc-2/gpt-6.3-astra": {
+          "params": {
+            "thinking": "high"
+          }
+        }
       },
       "systemAgent": {
         "agentId": "main"
@@ -74,8 +82,8 @@
         "maxSpawnDepth": 1,
         "maxChildrenPerAgent": 5,
         "maxConcurrent": 4,
-        "model": "cortex/gpt-6.1-sol",
-        "thinking": "max"
+        "model": "naiccc-1/gpt-6.1-sol",
+        "thinking": "high"
       }
     },
     "entries": {
@@ -163,16 +171,15 @@
           }
         },
         "model": {
-          "primary": "cortex-high/gpt-6.1-sol",
+          "primary": "naiccc-1/gpt-6.1-sol",
           "fallbacks": [
-            "volc-ark/deepseek-v4-1-flash-economy-261017",
-            "cortex/gpt-6.1-sol",
-            "cortex-gemini/gemini-4-neon"
+            "naiccc-2/gpt-6.1-sol",
+            "volc-ark/deepseek-v4-1-flash-economy-261017"
           ]
         },
         "subagents": {
-          "model": "cortex/gpt-6.1-sol",
-          "thinking": "max",
+          "model": "naiccc-1/gpt-6.1-sol",
+          "thinking": "high",
           "allowAgents": [
             "main"
           ]
@@ -208,35 +215,13 @@
   },
   "models": {
     "providers": {
-      "deepseek": {
-        "baseUrl": "https://api.deepseek.com",
-        "api": "openai-completions",
-        "apiKey": {
-          "source": "env",
-          "provider": "default",
-          "id": "DEEPSEEK_API_KEY"
-        },
-        "models": [
-          {
-            "id": "deepseek-flash",
-            "name": "DeepSeek Flash",
-            "reasoning": true,
-            "input": [
-              "text",
-              "image"
-            ],
-            "contextWindow": 1048576,
-            "maxTokens": 32768
-          }
-        ]
-      },
       "volc-ark": {
-        "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+        "baseUrl": "${BASEURL1}",
         "api": "openai-completions",
         "apiKey": {
           "source": "env",
           "provider": "default",
-          "id": "VOLC_ARK_API_KEY"
+          "id": "BASEURL1_APIKEY1"
         },
         "models": [
           {
@@ -252,105 +237,143 @@
           }
         ]
       },
-      "cortex-high": {
-        "baseUrl": "https://cortexlane.net/v1",
+      "naiccc-1": {
+        "baseUrl": "${BASEURL2}",
+        "api": "openai-responses",
         "apiKey": {
           "source": "env",
           "provider": "default",
-          "id": "CORTEX_API_KEY_2"
+          "id": "BASEURL2_APIKEY1"
         },
-        "api": "openai-responses",
         "models": [
           {
             "id": "gpt-6.1-sol",
-            "name": "GPT 6.1 Sol High (Cortex)",
+            "name": "GPT-6.1 Sol (naiccc Key 1)",
             "reasoning": true,
             "input": [
               "text",
               "image"
             ],
-            "cost": {
-              "input": 0,
-              "output": 0,
-              "cacheRead": 0,
-              "cacheWrite": 0
+            "contextWindow": 1050000,
+            "contextTokens": 272000,
+            "maxTokens": 128000,
+            "thinkingLevelMap": {
+              "off": null,
+              "minimal": "low",
+              "xhigh": "xhigh",
+              "max": "max"
             },
-            "contextWindow": 272000,
-            "maxTokens": 32000,
             "compat": {
               "supportsReasoningEffort": true,
               "supportedReasoningEfforts": [
-                "none",
-                "minimal",
                 "low",
                 "medium",
                 "high",
                 "xhigh",
                 "max"
-              ]
+              ],
+              "supportsTemperature": false
             }
-          }
-        ]
-      },
-      "cortex": {
-        "baseUrl": "https://cortexlane.net/v1",
-        "apiKey": {
-          "source": "env",
-          "provider": "default",
-          "id": "CORTEX_API_KEY"
-        },
-        "api": "openai-responses",
-        "models": [
+          },
           {
-            "id": "gpt-6.1-sol",
-            "name": "GPT 6.1 Sol MAX (Cortex)",
+            "id": "gpt-6.3-astra",
+            "name": "GPT-6.3 Astra (naiccc Key 1)",
             "reasoning": true,
             "input": [
               "text",
               "image"
             ],
-            "cost": {
-              "input": 0,
-              "output": 0,
-              "cacheRead": 0,
-              "cacheWrite": 0
+            "contextWindow": 1050000,
+            "contextTokens": 272000,
+            "maxTokens": 128000,
+            "thinkingLevelMap": {
+              "off": null,
+              "minimal": "low",
+              "xhigh": "xhigh",
+              "max": "max"
             },
-            "contextWindow": 272000,
-            "maxTokens": 32000,
             "compat": {
+              "defaultThinkingLevel": "medium",
               "supportsReasoningEffort": true,
               "supportedReasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
                 "max"
-              ]
+              ],
+              "supportsTemperature": false
             }
           }
         ]
       },
-      "cortex-gemini": {
-        "baseUrl": "https://cortexlane.net/v1",
+      "naiccc-2": {
+        "baseUrl": "${BASEURL2}",
+        "api": "openai-responses",
         "apiKey": {
           "source": "env",
           "provider": "default",
-          "id": "CORTEX_GEMINI_API_KEY"
+          "id": "BASEURL2_APIKEY2"
         },
-        "api": "openai-completions",
         "models": [
           {
-            "id": "gemini-4-neon",
-            "name": "Gemini 4 Neon (Cortex)",
-            "reasoning": false,
+            "id": "gpt-6.1-sol",
+            "name": "GPT-6.1 Sol (naiccc Key 2)",
+            "reasoning": true,
             "input": [
               "text",
               "image"
             ],
-            "cost": {
-              "input": 0,
-              "output": 0,
-              "cacheRead": 0,
-              "cacheWrite": 0
+            "contextWindow": 1050000,
+            "contextTokens": 272000,
+            "maxTokens": 128000,
+            "thinkingLevelMap": {
+              "off": null,
+              "minimal": "low",
+              "xhigh": "xhigh",
+              "max": "max"
             },
-            "contextWindow": 1000000,
-            "maxTokens": 32768
+            "compat": {
+              "supportsReasoningEffort": true,
+              "supportedReasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "supportsTemperature": false
+            }
+          },
+          {
+            "id": "gpt-6.3-astra",
+            "name": "GPT-6.3 Astra (naiccc Key 2)",
+            "reasoning": true,
+            "input": [
+              "text",
+              "image"
+            ],
+            "contextWindow": 1050000,
+            "contextTokens": 272000,
+            "maxTokens": 128000,
+            "thinkingLevelMap": {
+              "off": null,
+              "minimal": "low",
+              "xhigh": "xhigh",
+              "max": "max"
+            },
+            "compat": {
+              "defaultThinkingLevel": "medium",
+              "supportsReasoningEffort": true,
+              "supportedReasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "supportsTemperature": false
+            }
           }
         ]
       }
@@ -466,7 +489,7 @@
             "revision": 1,
             "intervalMs": 1800000,
             "timeoutMs": 180000,
-            "model": "cortex/gpt-6.1-sol",
+            "model": "naiccc-1/gpt-6.1-sol",
             "fallbackModels": [
               "volc-ark/deepseek-v4-1-flash-economy-261017"
             ],
@@ -564,7 +587,7 @@
             "l0": true,
             "organizer": false,
             "hostDatabase": "/home/afrangry/.openclaw-fusion/agents/main/agent/openclaw-agent.sqlite",
-            "organizerModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
+            "organizerModel": "naiccc-1/gpt-6.1-sol"
           }
         },
         "hooks": {
@@ -785,7 +808,7 @@
       "inboundDebounceMaxWaitMs": 15000,
       "replyToMode": "off",
       "voice": {
-        "defaultVoice": "deepseek/stella",
+        "defaultVoice": "edge/zh-CN-XiaoxiaoNeural",
         "dailyLimit": 20,
         "maxTextChars": 300
       }

@@ -28,6 +28,7 @@ export function validateModelRouting(routing) {
   for (const [id, ch] of Object.entries(routing.channels)) {
     if (!CHANNEL_ID.test(id)) throw Error(`Invalid channel id: ${id}`);
     if (!isRecord(ch)) throw Error(`Channel ${id} must be an object`);
+    const enabled = ch.enabled !== false;
     const hasLiteralUrl = typeof ch.baseUrl === 'string' && ch.baseUrl.trim().length > 0;
     const hasEnvUrl = typeof ch.baseUrlEnv === 'string' && ch.baseUrlEnv.trim().length > 0;
     if (hasLiteralUrl === hasEnvUrl) {
@@ -41,14 +42,21 @@ export function validateModelRouting(routing) {
       try { parsed = new URL(ch.baseUrl); } catch { throw Error(`Channel ${id} has invalid baseUrl`); }
       if (!['http:', 'https:'].includes(parsed.protocol)) throw Error(`Channel ${id} baseUrl must be http/https`);
     }
-    if (!SUPPORTED_APIS.has(ch.api)) {
-      throw Error(`Channel ${id} has unsupported api protocol: ${ch.api}`);
+    if (enabled || ch.api !== undefined) {
+      if (!SUPPORTED_APIS.has(ch.api)) {
+        throw Error(`Channel ${id} has unsupported api protocol: ${ch.api}`);
+      }
     }
     if (typeof ch.apiKeyEnv !== 'string' || !ENV_KEY.test(ch.apiKeyEnv)) {
       throw Error(`Channel ${id} requires a valid apiKeyEnv`);
     }
-    if (!Array.isArray(ch.models) || !ch.models.length) {
-      throw Error(`Channel ${id} requires a non-empty models array`);
+    if (ch.extraEnvKeys !== undefined) {
+      if (!Array.isArray(ch.extraEnvKeys) || ch.extraEnvKeys.some(k => typeof k !== 'string' || !ENV_KEY.test(k))) {
+        throw Error(`Channel ${id} has invalid extraEnvKeys`);
+      }
+    }
+    if (!Array.isArray(ch.models) || (enabled && !ch.models.length)) {
+      throw Error(`Channel ${id} requires a ${enabled ? 'non-empty ' : ''}models array`);
     }
     const seen = new Set();
     for (const m of ch.models) {
@@ -57,7 +65,7 @@ export function validateModelRouting(routing) {
       }
       if (seen.has(m.id)) throw Error(`Channel ${id} has duplicate model id: ${m.id}`);
       seen.add(m.id);
-      knownModelRefs.add(`${id}/${m.id}`);
+      if (enabled) knownModelRefs.add(`${id}/${m.id}`);
     }
   }
 
@@ -128,13 +136,25 @@ export function validateModelRouting(routing) {
 export function extractRoutingEnvRefs(routing) {
   validateModelRouting(routing);
   const runtimeRequiredKeys = new Set();
+  const reservedKeys = new Set();
   const urlKeys = new Set();
 
   for (const ch of Object.values(routing.channels)) {
-    runtimeRequiredKeys.add(ch.apiKeyEnv);
-    if (ch.baseUrlEnv) {
-      runtimeRequiredKeys.add(ch.baseUrlEnv);
-      urlKeys.add(ch.baseUrlEnv);
+    const enabled = ch.enabled !== false;
+    if (enabled) {
+      runtimeRequiredKeys.add(ch.apiKeyEnv);
+      if (ch.baseUrlEnv) {
+        runtimeRequiredKeys.add(ch.baseUrlEnv);
+        urlKeys.add(ch.baseUrlEnv);
+      }
+      for (const k of ch.extraEnvKeys ?? []) runtimeRequiredKeys.add(k);
+    } else {
+      reservedKeys.add(ch.apiKeyEnv);
+      if (ch.baseUrlEnv) {
+        reservedKeys.add(ch.baseUrlEnv);
+        urlKeys.add(ch.baseUrlEnv);
+      }
+      for (const k of ch.extraEnvKeys ?? []) reservedKeys.add(k);
     }
   }
 
@@ -154,6 +174,7 @@ export function extractRoutingEnvRefs(routing) {
 
   return {
     runtimeRequiredKeys: [...runtimeRequiredKeys].sort(),
+    reservedKeys: [...reservedKeys].sort(),
     urlKeys: [...urlKeys].sort(),
     paperCredentialMap,
   };
@@ -183,10 +204,11 @@ export function compileModelRouting(runtimeConfig, routing) {
   validateModelRouting(routing);
   const out = structuredClone(runtimeConfig);
 
-  // 1. models.providers
+  // 1. models.providers (only enabled channels are emitted to OpenClaw runtime)
   out.models ??= {};
   out.models.providers = {};
   for (const [id, ch] of Object.entries(routing.channels)) {
+    if (ch.enabled === false) continue;
     out.models.providers[id] = buildProviderBlock(ch);
   }
 

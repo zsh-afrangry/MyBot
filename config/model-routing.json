@@ -1,30 +1,11 @@
 {
   "version": 1,
   "channels": {
-    "deepseek": {
-      "comment": "DeepSeek 官方渠道（当前未入主对话链，仅保留给 TTS deepseek/stella；后续可直接替换为新渠道）",
-      "baseUrl": "https://api.deepseek.com",
-      "api": "openai-completions",
-      "apiKeyEnv": "DEEPSEEK_API_KEY",
-      "models": [
-        {
-          "id": "deepseek-flash",
-          "name": "DeepSeek Flash",
-          "reasoning": true,
-          "input": [
-            "text",
-            "image"
-          ],
-          "contextWindow": 1048576,
-          "maxTokens": 32768
-        }
-      ]
-    },
     "volc-ark": {
-      "comment": "火山方舟（当前承担 Fallback 1、主动唤醒 Fallback、记忆整理器、媒体巡航视觉）",
-      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "comment": "第 1 个渠道（BASEURL1）：火山方舟；文本 DeepSeek V4.1 Flash Economy，后续可扩展音频模型",
+      "baseUrlEnv": "BASEURL1",
       "api": "openai-completions",
-      "apiKeyEnv": "VOLC_ARK_API_KEY",
+      "apiKeyEnv": "BASEURL1_APIKEY1",
       "models": [
         {
           "id": "deepseek-v4-1-flash-economy-261017",
@@ -39,150 +20,200 @@
         }
       ]
     },
-    "cortex-high": {
-      "comment": "当前主对话主力渠道（支持后续改用 baseUrlEnv 引用 credentials.env 中的 BASEURL1）",
-      "baseUrl": "https://cortexlane.net/v1",
-      "apiKeyFirst": true,
+    "naiccc-1": {
+      "comment": "第 2 个渠道（BASEURL2 · 接口 1）：c.naiccc.com 便宜偏慢接口；日常主力与子代理/主动唤醒/记忆整理",
+      "baseUrlEnv": "BASEURL2",
       "api": "openai-responses",
-      "apiKeyEnv": "CORTEX_API_KEY_2",
+      "apiKeyEnv": "BASEURL2_APIKEY1",
       "models": [
         {
           "id": "gpt-6.1-sol",
-          "name": "GPT 6.1 Sol High (Cortex)",
+          "name": "GPT-6.1 Sol (naiccc Key 1)",
           "reasoning": true,
           "input": [
             "text",
             "image"
           ],
-          "cost": {
-            "input": 0,
-            "output": 0,
-            "cacheRead": 0,
-            "cacheWrite": 0
+          "contextWindow": 1050000,
+          "contextTokens": 272000,
+          "maxTokens": 128000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": "low",
+            "xhigh": "xhigh",
+            "max": "max"
           },
-          "contextWindow": 272000,
-          "maxTokens": 32000,
           "compat": {
             "supportsReasoningEffort": true,
             "supportedReasoningEfforts": [
-              "none",
-              "minimal",
               "low",
               "medium",
               "high",
               "xhigh",
               "max"
-            ]
+            ],
+            "supportsTemperature": false
           }
-        }
-      ]
-    },
-    "cortex": {
-      "comment": "当前 Fallback 2 / Subagents / 主动唤醒主模型渠道",
-      "baseUrl": "https://cortexlane.net/v1",
-      "apiKeyFirst": true,
-      "api": "openai-responses",
-      "apiKeyEnv": "CORTEX_API_KEY",
-      "models": [
+        },
         {
-          "id": "gpt-6.1-sol",
-          "name": "GPT 6.1 Sol MAX (Cortex)",
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra (naiccc Key 1)",
           "reasoning": true,
           "input": [
             "text",
             "image"
           ],
-          "cost": {
-            "input": 0,
-            "output": 0,
-            "cacheRead": 0,
-            "cacheWrite": 0
+          "contextWindow": 1050000,
+          "contextTokens": 272000,
+          "maxTokens": 128000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": "low",
+            "xhigh": "xhigh",
+            "max": "max"
           },
-          "contextWindow": 272000,
-          "maxTokens": 32000,
           "compat": {
+            "defaultThinkingLevel": "medium",
             "supportsReasoningEffort": true,
             "supportedReasoningEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
               "max"
-            ]
+            ],
+            "supportsTemperature": false
           }
         }
       ]
     },
-    "cortex-gemini": {
-      "comment": "当前 Fallback 3 渠道",
-      "baseUrl": "https://cortexlane.net/v1",
-      "apiKeyFirst": true,
-      "api": "openai-completions",
-      "apiKeyEnv": "CORTEX_GEMINI_API_KEY",
+    "naiccc-2": {
+      "comment": "第 2 个渠道（BASEURL2 · 接口 2）：c.naiccc.com 稳定快速接口；Fallback 1",
+      "baseUrlEnv": "BASEURL2",
+      "api": "openai-responses",
+      "apiKeyEnv": "BASEURL2_APIKEY2",
       "models": [
         {
-          "id": "gemini-4-neon",
-          "name": "Gemini 4 Neon (Cortex)",
-          "reasoning": false,
+          "id": "gpt-6.1-sol",
+          "name": "GPT-6.1 Sol (naiccc Key 2)",
+          "reasoning": true,
           "input": [
             "text",
             "image"
           ],
-          "cost": {
-            "input": 0,
-            "output": 0,
-            "cacheRead": 0,
-            "cacheWrite": 0
+          "contextWindow": 1050000,
+          "contextTokens": 272000,
+          "maxTokens": 128000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": "low",
+            "xhigh": "xhigh",
+            "max": "max"
           },
-          "contextWindow": 1000000,
-          "maxTokens": 32768
+          "compat": {
+            "supportsReasoningEffort": true,
+            "supportedReasoningEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "supportsTemperature": false
+          }
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra (naiccc Key 2)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1050000,
+          "contextTokens": 272000,
+          "maxTokens": 128000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": "low",
+            "xhigh": "xhigh",
+            "max": "max"
+          },
+          "compat": {
+            "defaultThinkingLevel": "medium",
+            "supportsReasoningEffort": true,
+            "supportedReasoningEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "supportsTemperature": false
+          }
         }
       ]
+    },
+    "cortex": {
+      "enabled": false,
+      "comment": "第 3 个渠道（BASEURL3）：cortexlane.net 暂存备用，保留 URL 与两个密钥槽位，不写具体模型，暂不编译进运行态",
+      "baseUrlEnv": "BASEURL3",
+      "apiKeyEnv": "BASEURL3_APIKEY1",
+      "extraEnvKeys": [
+        "BASEURL3_APIKEY2"
+      ],
+      "models": []
     }
   },
   "slots": {
     "chat": {
-      "primary": "cortex-high/gpt-6.1-sol",
+      "primary": "naiccc-1/gpt-6.1-sol",
       "fallbacks": [
-        "volc-ark/deepseek-v4-1-flash-economy-261017",
-        "cortex/gpt-6.1-sol",
-        "cortex-gemini/gemini-4-neon"
+        "naiccc-2/gpt-6.1-sol",
+        "volc-ark/deepseek-v4-1-flash-economy-261017"
       ],
       "modelParams": {
-        "cortex-high/gpt-6.1-sol": {
+        "naiccc-1/gpt-6.1-sol": {
+          "thinking": "high"
+        },
+        "naiccc-2/gpt-6.1-sol": {
           "thinking": "high"
         },
         "volc-ark/deepseek-v4-1-flash-economy-261017": {},
-        "cortex/gpt-6.1-sol": {
-          "thinking": "max"
+        "naiccc-1/gpt-6.3-astra": {
+          "thinking": "high"
         },
-        "cortex-gemini/gemini-4-neon": {}
+        "naiccc-2/gpt-6.3-astra": {
+          "thinking": "high"
+        }
       }
     },
     "subagents": {
-      "model": "cortex/gpt-6.1-sol",
-      "thinking": "max"
+      "model": "naiccc-1/gpt-6.1-sol",
+      "thinking": "high"
     },
     "proactive": {
-      "model": "cortex/gpt-6.1-sol",
+      "model": "naiccc-1/gpt-6.1-sol",
       "fallbacks": [
         "volc-ark/deepseek-v4-1-flash-economy-261017"
       ]
     },
     "memory": {
-      "organizerModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
+      "organizerModel": "naiccc-1/gpt-6.1-sol"
     },
     "media": {
       "visionModel": "volc-ark/deepseek-v4-1-flash-economy-261017"
     },
     "voice": {
-      "defaultVoice": "deepseek/stella",
+      "defaultVoice": "edge/zh-CN-XiaoxiaoNeural",
+      "fallbacks": [],
       "dailyLimit": 20,
       "maxTextChars": 300
     },
     "papers": {
-      "comment": "论文翻译 Python 进程保持 Bubblewrap 窄注入隔离；sync-credentials.mjs 按此映射从总表 credentials.env 抽取所需键写入 paper-credentials.json",
+      "comment": "论文翻译仅使用火山方舟 deepseek-v4-1-flash-economy-261017，不做跨厂商回退；窄注入到 paper-credentials.json",
       "credentialMap": {
-        "DEEPSEEK_API_KEY": "DEEPSEEK_API_KEY",
-        "OPENAI_API_KEY1_014": "OPENAI_API_KEY1_014",
-        "OPENAI_API_KEY2_030": "OPENAI_API_KEY2_030",
-        "OPENAI_API_KEY3_040": "OPENAI_API_KEY3_040"
+        "VOLC_ARK_API_KEY": "BASEURL1_APIKEY1"
       }
     }
   }
