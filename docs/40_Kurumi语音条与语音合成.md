@@ -39,4 +39,4 @@ node chatbot/scripts/access-control.mjs --check
 
 - 发现日期：2026-12-12（运行 `chatbot/tests/backend-boundaries/dependencies.test.mjs` 时顺手发现）。
 - 现象与影响：`chatbot/packages/voice-tts/package.json` 未声明 `exports` 公共入口，导致后端边界依赖测试 `dependencies.test.mjs` 报错阻断。
-- 待办：按共享包规范在 `chatbot/packages/voice-tts/package.json` 补齐 `exports` 并复测 `dependencies.test.mjs` 与 `kurumi-qq` 测试。
+- 进展（2026-12-13）：已在 `chatbot/packages/voice-tts/package.json` 补齐 `"exports": { ".": "./index.js" }`，`voice-tts` 与 `kurumi-qq` 离线测试全过，`dependencies.test.mjs` 已越过 `voice-tts` 公共入口检查（随后暴露 `kurumi-host-control/proactive/adapters.js` 的 5 处既有边界违规，另行登记于[文档 21](21_后端职责分层与可插拔实现.md)）；待主人复核后收口删除本节。
